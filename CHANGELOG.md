@@ -2,6 +2,12 @@
 
 本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
 
+## [Unreleased]
+
+### Fixed
+
+- Windows 上找不到 Muse Code：`muse` 官方安装的是 `muse.cmd` + 版本化的 `muse-bin-<ver>.exe`，而查找只认 `muse.exe`，导致 `engine: "muse"` 一律报「Muse Code CLI not found」。现在按 `muse.exe` → `muse.cmd` → `muse.bat` 依次查找（真 `.exe` 优先于 `.cmd` 转发脚本），并在同目录兜底识别版本化二进制。
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

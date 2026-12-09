@@ -156,12 +156,25 @@ export function inScope(path: string, globs: string[]): boolean {
 function findOnPath(envName: string, binBase: string): string | null {
   const env = Deno.env.get(envName);
   if (env) return env;
-  const name = IS_WIN ? `${binBase}.exe` : binBase;
-  const candidates = [join(HOME, ".local", "bin", name)];
+  // On Windows a CLI ships as muse.exe, or as muse.cmd + a versioned muse-bin-<ver>.exe (Muse Code
+  // does the latter). Accept every shape, preferring a real .exe over the .cmd shim.
+  const names = IS_WIN ? [`${binBase}.exe`, `${binBase}.cmd`, `${binBase}.bat`] : [binBase];
+  const dirs: string[] = [join(HOME, ".local", "bin")];
   // GUI apps on macOS inherit a minimal PATH without Homebrew, so check the well-known spots too.
-  if (!IS_WIN) candidates.push(join("/opt/homebrew/bin", name), join("/usr/local/bin", name));
-  for (const dir of (Deno.env.get("PATH") ?? "").split(IS_WIN ? ";" : ":")) if (dir) candidates.push(join(dir, name));
-  for (const c of candidates) if (exists(c)) return c;
+  if (!IS_WIN) dirs.push("/opt/homebrew/bin", "/usr/local/bin");
+  for (const dir of (Deno.env.get("PATH") ?? "").split(IS_WIN ? ";" : ":")) if (dir) dirs.push(dir);
+  const found: string[] = [];
+  // Name-major so a real .exe anywhere on PATH beats a .cmd shim earlier in PATH.
+  for (const name of names) for (const dir of dirs) if (exists(join(dir, name))) found.push(join(dir, name));
+  if (found.length) return found[0];
+  if (!IS_WIN) return null;
+  // Last resort: the versioned binary Muse Code keeps beside its .cmd launcher.
+  for (const dir of dirs) {
+    let entries: string[] = [];
+    try { entries = [...Deno.readDirSync(dir)].map((e) => e.name); } catch { continue; }
+    const bins = entries.filter((n) => n.startsWith(`${binBase}-bin-`) && n.toLowerCase().endsWith(".exe")).sort().reverse();
+    if (bins.length) return join(dir, bins[0]);
+  }
   return null;
 }
 
