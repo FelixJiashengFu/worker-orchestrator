@@ -11,7 +11,21 @@
       ],
       "env": {
         "DENO_NO_UPDATE_CHECK": "1"
-      }
+      },
+      "env_vars": [
+        "DS_WORKERS_CODEX",
+        "DS_WORKERS_GEMINI",
+        "DS_WORKERS_OPENCODE",
+        "DS_WORKERS_ZCODE",
+        "DS_WORKERS_KIMI",
+        "DS_WORKERS_MINIMAX_BIN",
+        "DS_WORKERS_MINIMAX_BASE_URL",
+        "MINIMAX_API_KEY",
+        "DS_WORKERS_CUSTOM_ENGINES",
+        "DS_WORKERS_DEPTH",
+        "DS_WORKERS_MAX_DEPTH",
+        "DS_WORKERS_NESTED"
+      ]
     }
   }
 }

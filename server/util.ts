@@ -153,7 +153,7 @@ export function inScope(path: string, globs: string[]): boolean {
   });
 }
 
-function findOnPath(envName: string, binBase: string): string | null {
+export function findOnPath(envName: string, binBase: string): string | null {
   const env = Deno.env.get(envName);
   if (env) return env;
   // On Windows a CLI ships as muse.exe, or as muse.cmd + a versioned muse-bin-<ver>.exe (Muse Code
@@ -321,16 +321,20 @@ export function findDsh(): DshLauncher | null {
   return null;
 }
 
-export type Engine = "dsh" | "claude" | "muse";
+// Open set of engine ids (see server/engines.ts for the registry). Legacy engines are
+// "dsh" | "claude" | "muse"; generic/claude-api/custom engines are plain strings.
+export type Engine = string;
 
-/** Which model family an engine's workers run: dsh/claude are DeepSeek, muse is Meta/Muse. */
-export function engineFamily(engine: Engine): "deepseek" | "muse" {
-  return engine === "muse" ? "muse" : "deepseek";
+/** Which model family an engine's workers run: dsh/claude are DeepSeek, muse is Meta/Muse, everything else is its own. */
+export function engineFamily(engine: Engine): "deepseek" | "muse" | "other" {
+  if (engine === "muse") return "muse";
+  if (engine === "dsh" || engine === "claude") return "deepseek";
+  return "other";
 }
 
 export function defaultEngine(): Engine {
-  const e = Deno.env.get("DS_WORKERS_ENGINE");
-  if (e === "dsh" || e === "claude" || e === "muse") return e;
+  const e = Deno.env.get("DS_WORKERS_ENGINE")?.trim();
+  if (e) return e; // validated against the registry (server/engines.ts) at dispatch
   if (findDsh()) return "dsh";
   if (findClaudeOpt()) return "claude";
   if (findMuseOpt()) return "muse";

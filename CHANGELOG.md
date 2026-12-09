@@ -2,6 +2,18 @@
 
 本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
 
+## [0.7.0] - 2026-12-09
+
+### Added
+
+- **多引擎工人注册表**：新增 `server/engines.ts` 作为唯一引擎目录——内置引擎从三种扩到九种：`dsh`、`claude`、`muse` 之外新增 `codex`（`codex exec --json`，推理档位走 `-c model_reasoning_effort=`）、`gemini`（`-p` + stream-json，无档位 flag）、`opencode`（`opencode run`，模型必须写 `provider/model`）、`zcode`（`-p --cwd ... --mode edit`，不传模型、走其配置的 GLM）、`kimi`（`-p`，best-effort）、`minimax`（借 Claude Code 二进制打 `https://api.minimax.io/anthropic`，key 取 `MINIMAX_API_KEY`，默认 `MiniMax-M2.5`；`mmx` 不是编程智能体）。通用引擎（二进制覆盖、提示词投递、沙箱 flag）全部声明在规格里，规格没写的 flag 不乱传。
+- **按任务混合引擎**：`dispatch` 的每个任务可单独写 `engine`（以及 `model` / `effort`），run 级 `engine` 降级为只是默认；第二波任务也可以加入别的引擎，不再是每个 run 固定一种。模型前缀指向别的引擎仍会被拒绝并给出正确用法，`provider/model` 的冒号则保留完整传入。
+- **`engines` 工具**：列出本机引擎清单（每个引擎的规格要点、二进制是否找到及实际路径），调度方派发前先看这台机器实际有什么，不要派给不存在的引擎。
+- **自定义引擎**：环境变量 `DS_WORKERS_CUSTOM_ENGINES` 可注册新引擎（JSON 数组，或 `.json` 文件路径），支持通用 CLI 规格（`kind: "generic"`）与 Anthropic 兼容服务商规格（`kind: "claude-api"`）。id 须为小写字母开头、最长 40 字符、不能与内置 id 撞名；规格不合法在生成任何工人之前报错。
+- **嵌套调度（对称编排）**：跑在 `claude`、`claude-api`、`codex` 引擎上的工人也能拿到 harness 工具再分发子工人。深度由 `DS_WORKERS_DEPTH`（当前深度）与 `DS_WORKERS_MAX_DEPTH`（上限，默认 3）守护，`DS_WORKERS_NESTED=off` 可完全关闭。结构上任何宿主既能当调度方也能当工人。
+- **OpenCode 调度方宿主**：仓库根目录新增 `opencode.json`，把同一份 harness 服务器注册为 OpenCode 的本地 MCP 服务器。至此五种宿主（DSH、Claude Code、Antigravity、Codex、OpenCode）共用同一服务与 `deliver` 技能。Codex 与 Antigravity 的 MCP 配置同时扩展了引擎相关环境变量的转发（`DS_WORKERS_CODEX` 等二进制覆盖、`MINIMAX_API_KEY`、`DS_WORKERS_CUSTOM_ENGINES`、`DS_WORKERS_DEPTH` / `DS_WORKERS_MAX_DEPTH` / `DS_WORKERS_NESTED`）。
+- **面板按任务改引擎**：工人卡片与设置弹窗现在能显示并修改单个工人的引擎（与模型、推理档位一起），在下一次启动或重试时生效。
+
 ## [Unreleased]
 
 ### Added

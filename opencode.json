@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "harness": {
+      "type": "local",
+      "command": ["deno", "run", "-A", "--no-config", "--quiet", "./server/main.ts"],
+      "environment": { "DENO_NO_UPDATE_CHECK": "1" },
+      "enabled": true
+    }
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "deepseek-harness",
-  "description": "DeepSeek Harness: parallel DeepSeek-powered Claude Code workers for faster delivery.",
+  "description": "DeepSeek Harness: parallel multi-engine workers (DeepSeek, Muse, Codex, Gemini, OpenCode, ZCode, Kimi, MiniMax, custom engines) for faster delivery.",
   "owner": {
     "name": "Jiasheng Fu"
   },
@@ -8,7 +8,7 @@
     {
       "name": "deepseek-harness",
       "source": "./",
-      "description": "Parallel DeepSeek workers in git worktrees for faster delivery of large tasks."
+      "description": "Parallel multi-engine workers in git worktrees for faster delivery of large tasks."
     }
   ]
 }

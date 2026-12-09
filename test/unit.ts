@@ -13,6 +13,7 @@ Deno.env.set("DEEPSEEK_API_KEY", "sk-test-fake-not-real");
 const U = await import("../server/util.ts");
 const G = await import("../server/git.ts");
 const H = await import("../server/harness.ts");
+const E = await import("../server/engines.ts");
 
 function eq(actual: unknown, expected: unknown, msg = "") {
   const a = JSON.stringify(actual), e = JSON.stringify(expected);
@@ -149,35 +150,6 @@ Deno.test("dispatch rejects invalid input before spawning anything", async () =>
   await throws(() => H.dispatch({ repo, tasks: [one], maxParallel: 0 }), /maxParallel must be a positive/);
 });
 
-Deno.test("dispatch enforces the per-run engine on a second wave", async () => {
-  const runId = "unitfix1";
-  // A pre-existing run (as loadRuns would adopt it), driven by the claude engine.
-  const dir = U.join(U.STATE_HOME, "runs", runId);
-  U.ensureDir(dir);
-  Deno.writeTextFileSync(U.join(dir, "run.json"), JSON.stringify({
-    id: runId,
-    repo: await G.repoRoot(repo),
-    createdAt: Date.now(),
-    baseSha: head,
-    baseLabel: "HEAD",
-    link: [],
-    allowedTools: [],
-    permissionMode: "acceptEdits",
-    maxParallel: 6,
-    engine: "claude",
-    tasks: [],
-  }));
-  try {
-    await H.loadRuns();
-    await throws(
-      () => H.dispatch({ repo, runId, engine: "dsh", tasks: [{ id: "wave2", prompt: "more work" }] }),
-      /fixed per run/,
-    );
-  } finally {
-    Deno.removeSync(dir, { recursive: true });
-  }
-});
-
 Deno.test("worker model resolution across engines", () => {
   eq(U.resolveWorkerModel("dsh"), "deepseek-flash");
   eq(U.resolveWorkerModel("dsh", "flash"), "deepseek-flash");
@@ -203,6 +175,83 @@ Deno.test("worker model resolution across engines", () => {
   throwsSync(() => U.resolveWorkerModel("muse", "deepseek:spark"), /targets deepseek models/);
   throwsSync(() => U.resolveWorkerModel("dsh", "muse:wonder"), /targets muse models/);
   throwsSync(() => U.resolveWorkerModel("muse", "gpt-whatever"), /Unknown Muse model/);
+});
+
+Deno.test("engine registry: builtin ids, lookup and families", () => {
+  eq(
+    E.BUILTIN_ENGINES.map((e) => e.id).sort(),
+    ["claude", "codex", "dsh", "gemini", "kimi", "minimax", "muse", "opencode", "zcode"],
+  );
+  eq(E.getEngine("codex")?.label, "Codex CLI");
+  eq(E.getEngine("nope"), undefined);
+  ok(E.isKnownEngine("codex"));
+  ok(!E.isKnownEngine("nope"));
+  eq(E.familyOf("dsh"), "deepseek");
+  eq(E.familyOf("claude"), "deepseek");
+  eq(E.familyOf("muse"), "muse");
+  eq(E.familyOf("codex"), "other");
+});
+
+Deno.test("engine model resolution via resolveEngineModel", () => {
+  // Generic engines: pass-through, declared-qualifier stripping, foreign-qualifier rejection.
+  eq(E.resolveEngineModel("codex", "gpt-5-codex"), "gpt-5-codex");
+  eq(E.resolveEngineModel("codex", "openai:gpt-5"), "gpt-5");
+  eq(E.resolveEngineModel("codex", ""), "", "empty spec means the CLI's own default");
+  throwsSync(() => E.resolveEngineModel("codex", "deepseek:pro"), /targets engine/);
+  eq(E.resolveEngineModel("kimi", "moonshot:kimi-k2"), "kimi-k2");
+  eq(E.resolveEngineModel("opencode", "anthropic/claude-sonnet-4-5"), "anthropic/claude-sonnet-4-5", "provider/model ids stay whole");
+  // claude-api: the spec default and its case-insensitive aliases.
+  eq(E.resolveEngineModel("minimax", ""), "MiniMax-M2.5");
+  eq(E.resolveEngineModel("minimax", "m2.1"), "MiniMax-M2.1");
+  eq(E.resolveEngineModel("minimax", "minimax:MiniMax-M2"), "MiniMax-M2");
+  throwsSync(() => E.resolveEngineModel("bogus", "x"), /Unknown engine/);
+  // Legacy engines delegate to resolveWorkerModel unchanged.
+  eq(E.resolveEngineModel("muse", "ember"), "muse-ember-1.1");
+  eq(E.resolveEngineModel("dsh", "flash"), "deepseek-flash");
+});
+
+Deno.test("engine effort values per engine spec", () => {
+  const codex = E.getEngine("codex")!;
+  eq(E.engineEffortValue(codex, "max"), "xhigh");
+  eq(E.engineEffortValue(codex, "none"), "minimal");
+  eq(E.engineEffortValue(codex, "high"), "high");
+  eq(E.engineEffortValue(E.getEngine("gemini")!, "high"), null, "gemini takes no effort flag");
+  eq(E.engineEffortValue(E.getEngine("zcode")!, "high"), null, "zcode takes no effort flag");
+});
+
+Deno.test("engine registry: custom engines from DS_WORKERS_CUSTOM_ENGINES", () => {
+  const saved = Deno.env.get("DS_WORKERS_CUSTOM_ENGINES");
+  const spec = (over: Record<string, unknown>) =>
+    JSON.stringify([{ id: "aiderx", label: "AiderX", kind: "generic", bin: "aiderx", promptDelivery: "arg", eventFormat: "plain", ...over }]);
+  try {
+    Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", spec({}));
+    const found = E.getEngine("aiderx");
+    ok(found, "custom engine is registered");
+    eq(found!.custom, true);
+    ok(E.isKnownEngine("aiderx"));
+    ok(E.customEngines().some((c) => c.id === "aiderx"));
+    eq(E.resolveEngineModel("aiderx", "some-model"), "some-model");
+    Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", spec({ id: "codex" }));
+    throwsSync(() => E.customEngines(), /collides/);
+    Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", spec({ id: "badx", kind: "weird" }));
+    throwsSync(() => E.customEngines(), /kind must be/);
+  } finally {
+    // The custom-engine cache is keyed by the raw env value, so deleting the env reads clean again.
+    Deno.env.delete("DS_WORKERS_CUSTOM_ENGINES");
+    if (saved !== undefined) Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", saved);
+  }
+  if (saved === undefined) eq(E.customEngines(), []);
+});
+
+Deno.test("present engines: every builtin reported with an availability flag", () => {
+  const present = E.presentEngines();
+  for (const spec of E.BUILTIN_ENGINES) {
+    const row = present.find((p) => p.id === spec.id);
+    ok(row, `presentEngines includes ${spec.id}`);
+    eq(typeof row!.available, "boolean", `${spec.id} availability is a boolean`);
+  }
+  const codex = present.find((p) => p.id === "codex")!;
+  ok(codex.path === undefined || typeof codex.path === "string", "codex path is a string or absent (machine-dependent)");
 });
 
 Deno.test("effort tiers map onto each engine", () => {
@@ -305,12 +354,160 @@ Deno.test("muse event parsing (session, turns, tools, usage, terminal)", () => {
   eq(a2.subtype, "failed");
 });
 
+// The generic-engine parsers share onMuseEvent's (task, attempt, line) shape. They are looked
+// up by name (not statically) because this worktree's harness.ts may predate the multi-engine
+// core change; without the export each test fails loudly instead of passing empty.
+type FakeTask = {
+  id: string;
+  worktree: string;
+  sessionId?: string;
+  progress: { turns: number; tools: number; last?: string; lastText?: string; at?: number };
+};
+type FakeAttempt = {
+  n: number;
+  startedAt: number;
+  sessionId?: string;
+  model?: string;
+  resultText?: string;
+  isError?: boolean;
+  subtype?: string;
+  turns?: number;
+  usage?: { input: number; output: number; cacheRead: number };
+};
+type ParserFn = (t: FakeTask, a: FakeAttempt, line: string) => void;
+function parser(name: string): ParserFn {
+  const fn = (H as unknown as Record<string, unknown>)[name];
+  if (typeof fn !== "function") {
+    throw new Error(`harness.ts does not export ${name} yet (core multi-engine change not in this worktree)`);
+  }
+  return fn as ParserFn;
+}
+const fakeTask = (id: string): FakeTask => ({ id, worktree: "/wt", progress: { turns: 0, tools: 0 } });
+const fakeAttempt = (): FakeAttempt => ({ n: 1, startedAt: Date.now() });
+
+Deno.test("engine parsers: onPlainEvent tolerates garbage and JSON text lines", () => {
+  const onPlainEvent = parser("onPlainEvent");
+  const t = fakeTask("p1");
+  const a = fakeAttempt();
+  onPlainEvent(t, a, "plain hello from nowhere {{{");
+  ok(t.progress.lastText?.includes("plain hello"), `garbage line became progress text, got ${JSON.stringify(t.progress.lastText)}`);
+  onPlainEvent(t, a, JSON.stringify({ type: "text", text: "json text line", content: "json text line", message: "json text line" }));
+  ok(t.progress.lastText?.includes("json text line"), t.progress.lastText);
+  ok(a.resultText?.includes("json text line"), a.resultText);
+});
+
+Deno.test("engine parsers: onCodexEvent session, agent message and usage", () => {
+  const onCodexEvent = parser("onCodexEvent");
+  const t = fakeTask("cx1");
+  const a = fakeAttempt();
+  onCodexEvent(t, a, JSON.stringify({ type: "thread.started", thread_id: "thr-42", session_id: "thr-42" }));
+  eq(t.sessionId, "thr-42");
+  eq(a.sessionId, "thr-42");
+  onCodexEvent(t, a, JSON.stringify({
+    type: "item.completed",
+    item: { id: "i1", type: "agent_message", text: "codex says hi", content: "codex says hi" },
+  }));
+  eq(a.resultText, "codex says hi");
+  onCodexEvent(t, a, JSON.stringify({
+    type: "turn.completed",
+    usage: {
+      input_tokens: 120, output_tokens: 30, cached_input_tokens: 12, cache_read_input_tokens: 12, cached_tokens: 12,
+      inputTokens: 120, outputTokens: 30, cachedInputTokens: 12, cacheReadTokens: 12, cachedTokens: 12,
+      input: 120, output: 30, cacheRead: 12,
+    },
+  }));
+  eq(a.usage, { input: 120, output: 30, cacheRead: 12 });
+});
+
+Deno.test("engine parsers: onGeminiEvent result event completes the attempt text", () => {
+  const onGeminiEvent = parser("onGeminiEvent");
+  const t = fakeTask("gm1");
+  const a = fakeAttempt();
+  onGeminiEvent(t, a, JSON.stringify({
+    type: "result", status: "success", response: "gemini done", text: "gemini done", result: "gemini done", content: "gemini done",
+  }));
+  eq(a.resultText, "gemini done");
+  eq(a.isError, false);
+});
+
 Deno.test("dispatch rejects models from the other family", async () => {
   const one = { id: "m1", prompt: "do a thing" };
   await throws(() => H.dispatch({ repo, engine: "muse", tasks: [{ ...one, model: "flash" }] }), /is a DeepSeek model/);
   await throws(() => H.dispatch({ repo, engine: "muse", tasks: [{ ...one, model: "gpt-whatever" }] }), /Unknown Muse model/);
   await throws(() => H.dispatch({ repo, engine: "dsh", tasks: [{ ...one, model: "spark" }] }), /is a Muse model/);
   await throws(() => H.dispatch({ repo, engine: "claude", tasks: [{ ...one, model: "muse:wonder" }] }), /targets muse models/);
+});
+
+Deno.test("engine dispatch: mixed codex+gemini run, second wave, guards", async () => {
+  if (Deno.build.os === "windows") return; // the fake-CLI stand-in is a POSIX shell script
+  // Needs the core multi-engine harness (per-task engine, exported parsers, depth guard).
+  // Fail loudly without it instead of dispatching against the old fixed-per-run harness.
+  for (const name of ["onCodexEvent", "onGeminiEvent", "onPlainEvent"]) parser(name);
+  const dispatchAny = H.dispatch as unknown as (a: Record<string, unknown>) => Promise<string>;
+  const savedEnv = {
+    codex: Deno.env.get("DS_WORKERS_CODEX"),
+    gemini: Deno.env.get("DS_WORKERS_GEMINI"),
+    depth: Deno.env.get("DS_WORKERS_DEPTH"),
+  };
+  const restoreEnv = (name: string, v: string | undefined) => {
+    if (v === undefined) Deno.env.delete(name);
+    else Deno.env.set(name, v);
+  };
+  let runId = "";
+  // A silent exit-0 stand-in binary ("/bin/true" does not exist on macOS).
+  const fakeBin = `${scratch}/fake-cli`;
+  Deno.writeTextFileSync(fakeBin, "#!/bin/sh\nexit 0\n");
+  Deno.chmodSync(fakeBin, 0o755);
+  Deno.env.set("DS_WORKERS_CODEX", fakeBin);
+  Deno.env.set("DS_WORKERS_GEMINI", fakeBin);
+  Deno.env.delete("DS_WORKERS_DEPTH");
+  try {
+    await throws(
+      () => dispatchAny({ repo, tasks: [{ id: "badeng", engine: "bogus", prompt: "noop" }] }),
+      /Unknown engine/,
+    );
+    await throws(
+      () => dispatchAny({ repo, tasks: [{ id: "mixmodel", engine: "codex", model: "deepseek:pro", prompt: "noop" }] }),
+      /targets engine/,
+    );
+    Deno.env.set("DS_WORKERS_DEPTH", "3");
+    await throws(
+      () => dispatchAny({ repo, tasks: [{ id: "deep1", engine: "codex", prompt: "noop" }] }),
+      /depth/i,
+    );
+    Deno.env.delete("DS_WORKERS_DEPTH");
+
+    // The fake CLI exits 0 and says nothing, so the run completes on the exit code alone.
+    const started = await dispatchAny({
+      repo,
+      tasks: [
+        { id: "cx1", engine: "codex", prompt: "noop" },
+        { id: "gm1", engine: "gemini", prompt: "noop" },
+      ],
+    });
+    runId = started.match(/run (\S+);/)![1];
+    const w = await H.wait({ runId, timeoutSec: 60 });
+    ok(w.includes("have finished"), w);
+    const stateOf = (id: string) =>
+      H.panelSnapshot().runs.find((r) => r.id === runId)!.tasks.find((t) => t.id === id)!.state;
+    eq(stateOf("cx1"), "done", "codex task in a mixed run finishes");
+    eq(stateOf("gm1"), "done", "gemini task in a mixed run finishes");
+    const savedRun = JSON.parse(Deno.readTextFileSync(U.join(U.STATE_HOME, "runs", runId, "run.json"))) as {
+      tasks: { id: string; engine: string }[];
+    };
+    eq(savedRun.tasks.find((t) => t.id === "cx1")!.engine, "codex", "per-task engine persisted");
+    eq(savedRun.tasks.find((t) => t.id === "gm1")!.engine, "gemini", "per-task engine persisted");
+
+    // A second wave may add tasks of either engine: the run is not locked to one engine.
+    await dispatchAny({ repo, runId, tasks: [{ id: "cx2", engine: "codex", prompt: "noop" }] });
+    ok((await H.wait({ runId, timeoutSec: 60 })).includes("have finished"));
+    eq(stateOf("cx2"), "done", "second-wave codex task finishes");
+  } finally {
+    restoreEnv("DS_WORKERS_CODEX", savedEnv.codex);
+    restoreEnv("DS_WORKERS_GEMINI", savedEnv.gemini);
+    restoreEnv("DS_WORKERS_DEPTH", savedEnv.depth);
+    if (runId) await H.cleanup({ runId }).catch(() => {});
+  }
 });
 
 Deno.test({

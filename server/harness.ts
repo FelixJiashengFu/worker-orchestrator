@@ -1,20 +1,35 @@
 // Runs, tasks and the worker scheduler. Each task is one headless agent process, working in its
-// own git worktree on branch dsh/<run>/<task>: DeepSeek Harness's `dsh --profile headless` (engine
-// "dsh", the default when DSH is installed), `claude -p` against DeepSeek (engine "claude"), or
-// `muse exec` against Meta's Muse models (engine "muse").
+// own git worktree on branch dsh/<run>/<task>, on the task's own engine (see server/engines.ts for
+// the registry): DeepSeek Harness's `dsh --profile headless` (engine "dsh", the default when DSH is
+// installed), `claude -p` against DeepSeek (engine "claude"), `muse exec` against Meta's Muse models
+// (engine "muse"), declarative generic CLIs (codex, gemini, ...), or claude-api engines that reuse
+// the Claude Code binary against another provider. Tasks in one run may mix engines.
 
 import { dirname } from "node:path";
+import {
+  claudeApiEnv,
+  claudeApiKey,
+  type EngineSpec,
+  engineEffortValue,
+  findEngineBinary,
+  getEngine,
+  knownEngineIds,
+  maxWorkerDepth,
+  nestedAllowed,
+  pickDefaultEngine,
+  requireEngineBinary,
+  resolveEngineModel,
+  workerDepth,
+} from "./engines.ts";
 import * as G from "./git.ts";
 import {
   cleanEnv,
   clip,
   claudeEffort,
   deepseekKey,
-  defaultEngine,
   dshEffort,
   EFFORT_TIERS,
   type Engine,
-  engineFamily,
   STATE_HOME,
   ensureDir,
   envDefaultEffort,
@@ -28,6 +43,7 @@ import {
   findMuse,
   fmtMs,
   fmtTokens,
+  HOME,
   inScope,
   isBinary,
   IS_WIN,
@@ -128,6 +144,8 @@ export interface Task {
   pid?: number;
   cancelRequested?: boolean;
   timedOut?: boolean;
+  /** True when this launch hands the worker the harness MCP tools so it can dispatch sub-workers. */
+  nestedHarness?: boolean;
 }
 
 interface Integration {
@@ -326,7 +344,7 @@ export function setPanelWorkerSettings(
   if (!task || run.cleaned) return { status: 404, error: "找不到这个工人，任务可能已清理。" };
   let model: string;
   try {
-    model = resolveWorkerModel(task.engine, settings.model);
+    model = resolveEngineModel(task.engine, settings.model);
   } catch {
     return { status: 400, error: "请选择与本任务引擎匹配的模型。" };
   }
@@ -385,6 +403,8 @@ function systemPrompt(run: Run, t: Task): string {
   const links = run.link.length
     ? `\n- These paths are shared links into the main checkout: ${run.link.join(", ")}. Treat them as read-only: never delete, reinstall or modify them.`
     : "";
+  const spec = getEngine(t.engine);
+  const label = spec?.label ?? t.engine;
   return [
     `You are worker "${t.id}" on a parallel team coordinated by DeepSeek Harness. Other workers are changing other parts of the same project at the same time, each in its own git worktree. An orchestrator reviews and merges everyone's work afterwards.`,
     `Rules:`,
@@ -392,6 +412,11 @@ function systemPrompt(run: Run, t: Task): string {
     `- Your scope: ${scope}. Change files outside it only when the task cannot be done otherwise, keep such changes minimal, and list them in your report.`,
     `- Do not commit, push, merge, rebase, switch branches, reset or stash. The harness commits your work when you finish.`,
     `- Nobody can answer questions while you work. When something is unclear, pick the most reasonable option, note the assumption, and keep going.`,
+    ...(t.nestedHarness
+      ? [
+        `- The harness MCP tools are available to you (mcp__harness__*: dispatch, wait, status, result, retry, cancel, integrate, land, cleanup, engines), so you can dispatch sub-workers of your own. You MAY dispatch sub-workers only for a sub-part of this task that itself splits into 3+ independent parts that can run in parallel in separate worktrees (a depth limit applies: DS_WORKERS_DEPTH / DS_WORKERS_MAX_DEPTH). Otherwise work directly. At the depth limit you must work directly. The parent orchestrator reviews and merges your work afterwards.`,
+      ]
+      : []),
     t.engine === "dsh"
       ? sandboxOn(run.permissionMode, t.sandbox)
         ? `- A sandbox lets you write only inside this worktree and a private temp folder, and it blocks named pipes, so some test runners (for example \`deno test\`) crash inside it. Nobody can approve sandbox escalation, so do not request it. If a check cannot run in the sandbox, verify another way (type-check, run the code directly) and say so in your report.${links}`
@@ -400,11 +425,15 @@ function systemPrompt(run: Run, t: Task): string {
       ? sandboxOn(run.permissionMode, t.sandbox)
         ? `- You run headless under Muse Code with approvals disabled and its sandbox on, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. If a check cannot run under the sandbox (it restricts paths and network), verify another way (type-check, run the code directly) and say so in your report.${links}`
         : `- You run headless under Muse Code with approvals disabled and its shell sandbox disabled, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. Shell commands run unsandboxed — run your checks yourself, but keep every command inside this worktree.${links}`
+      : spec?.kind === "generic"
+      ? sandboxOn(run.permissionMode, t.sandbox)
+        ? `- You run headless under ${label}, gated to this worktree by its sandbox. Stay inside this worktree. If a check cannot run under the sandbox (it restricts paths and network), verify another way (type-check, run the code directly) and say so in your report.${links}`
+        : `- You run headless under ${label} with its sandbox disabled. Stay inside this worktree anyway: the orchestrator merges only the changes here, and anything you change elsewhere is lost.${links}`
       : t.sandbox === "off"
       ? `- You run with permissions bypassed: shell commands are not limited to an allow list. Keep every command inside this worktree anyway.${links}`
       : `- Shell commands outside the allowed list are denied automatically. If one is denied, use another way instead of retrying it.${links}`,
     t.verify
-      ? `- When you finish, the orchestrator runs \`${t.verify}\` in your worktree${t.engine === "claude" ? "" : " outside the sandbox"}. Run it yourself first and fix what fails.`
+      ? `- When you finish, the orchestrator runs \`${t.verify}\` in your worktree${t.engine === "claude" || spec?.kind === "claude-api" ? "" : " outside the sandbox"}. Run it yourself first and fix what fails.`
       : `- Check your work before finishing (run the project's tests or build when there are any).`,
     `- End with a short report: files changed, how you verified, assumptions, anything left undone.`,
   ].join("\n");
@@ -560,6 +589,131 @@ export function onMuseEvent(t: Task, a: Attempt, line: string) {
   }
 }
 
+// `codex exec --json`: thread/turn/item events. An agent_message item carries the worker's text;
+// a command_execution item means a shell command ran. Usage arrives once, on turn.completed.
+export function onCodexEvent(t: Task, a: Attempt, line: string) {
+  t.progress.at = Date.now();
+  const e = parseEvent(line);
+  if (!e) return;
+  if (e.type === "thread.started") {
+    if (typeof e.thread_id === "string") t.sessionId = a.sessionId = e.thread_id;
+  } else if (e.type === "turn.started") {
+    a.turns = t.progress.turns = (a.turns ?? 0) + 1;
+  } else if (e.type === "item.completed" && e.item && typeof e.item === "object") {
+    const item = e.item;
+    if (item.type === "agent_message" && typeof item.text === "string") {
+      a.resultText = item.text;
+      const text = item.text.trim().replace(/\s+/g, " ").slice(0, 160);
+      if (text) t.progress.lastText = text;
+    } else if (item.type === "command_execution") {
+      t.progress.tools++;
+      if (typeof item.command === "string" && item.command.trim()) {
+        t.progress.last = item.command.trim().replace(/\s+/g, " ").slice(0, 160);
+      }
+    }
+  } else if (e.type === "turn.completed") {
+    if (e.usage && typeof e.usage === "object") {
+      a.usage = {
+        input: e.usage.input_tokens ?? 0,
+        output: e.usage.output_tokens ?? 0,
+        cacheRead: e.usage.cached_input_tokens ?? 0,
+      };
+    }
+  } else if (e.type === "turn.failed" || e.type === "error") {
+    a.isError = true;
+    a.subtype = typeof e.error?.code === "string" ? e.error.code : e.type;
+    const msg = typeof e.error?.message === "string"
+      ? e.error.message
+      : typeof e.message === "string"
+      ? e.message
+      : typeof e.error === "string"
+      ? e.error
+      : "";
+    if (msg) a.resultText = msg;
+  }
+}
+
+// Gemini CLI `--output-format stream-json` is shaped like claude's stream: init, message/assistant
+// content, tool_use blocks, and a final result record.
+export function onGeminiEvent(t: Task, a: Attempt, line: string) {
+  t.progress.at = Date.now();
+  const e = parseEvent(line);
+  if (!e) return;
+  const noteText = (text: unknown) => {
+    if (typeof text === "string" && text.trim()) t.progress.lastText = text.trim().replace(/\s+/g, " ").slice(0, 160);
+  };
+  // deno-lint-ignore no-explicit-any
+  const walkContent = (content: any) => {
+    if (typeof content === "string") {
+      noteText(content);
+    } else if (Array.isArray(content)) {
+      for (const c of content) {
+        if (!c || typeof c !== "object") continue;
+        if (c.type === "tool_use") {
+          t.progress.tools++;
+          t.progress.last = describeTool(t, typeof c.name === "string" ? c.name : "tool", c.input ?? {});
+        } else if (c.type === "text") {
+          noteText(c.text);
+        }
+      }
+    }
+  };
+  if (e.type === "init") {
+    if (typeof e.session_id === "string") t.sessionId = a.sessionId = e.session_id;
+    else if (typeof e.sessionId === "string") t.sessionId = a.sessionId = e.sessionId;
+    if (typeof e.model === "string") a.model = e.model;
+  } else if (e.type === "message" || e.type === "assistant") {
+    walkContent(e.message?.content ?? e.content);
+    noteText(e.text);
+  } else if (e.type === "tool_use") {
+    t.progress.tools++;
+    t.progress.last = describeTool(t, typeof e.name === "string" ? e.name : "tool", e.input ?? e.args ?? {});
+  } else if (e.type === "result") {
+    const r = e.result ?? e.message ?? "";
+    a.resultText = typeof r === "string" ? r : JSON.stringify(r);
+    a.isError = !!e.error;
+    if (typeof e.subtype === "string") a.subtype = e.subtype;
+    if (e.usage && typeof e.usage === "object") {
+      a.usage = {
+        input: e.usage.input_tokens ?? e.usage.inputTokens ?? e.usage.promptTokenCount ?? 0,
+        output: e.usage.output_tokens ?? e.usage.outputTokens ?? e.usage.candidatesTokenCount ?? 0,
+        cacheRead: e.usage.cache_read_input_tokens ?? e.usage.cacheReadTokens ?? e.usage.cached_input_tokens ?? e.usage.cachedContentTokenCount ?? 0,
+      };
+    }
+    if (typeof e.session_id === "string") t.sessionId = a.sessionId = e.session_id;
+  }
+}
+
+// Plain-text CLIs (and opencode's shifting JSON shapes): keep any text we can find, otherwise keep
+// the raw line. The exit code is the authority for these workers (see finish()).
+export function onPlainEvent(t: Task, a: Attempt, line: string) {
+  t.progress.at = Date.now();
+  let text: string | undefined;
+  try {
+    const parsed = JSON.parse(line) as Record<string, unknown> | null;
+    if (parsed && typeof parsed === "object") {
+      // deno-lint-ignore no-explicit-any
+      const p = parsed as Record<string, any>;
+      if (typeof p.part?.text === "string") text = p.part.text;
+      else if (typeof p.text === "string") text = p.text;
+      else if (typeof p.message === "string") text = p.message;
+    }
+  } catch { /* not JSON: fall through to the plain handling below */ }
+  if (text !== undefined) {
+    const collapsed = text.trim().replace(/\s+/g, " ").slice(0, 160);
+    if (collapsed) t.progress.lastText = collapsed;
+    if (text) a.resultText = ((a.resultText ?? "") + text).slice(-20000);
+    return;
+  }
+  if (!line.trim()) return;
+  t.progress.lastText = line.trim().replace(/\s+/g, " ").slice(-160);
+  a.resultText = ((a.resultText ?? "") + line + "\n").slice(-20000);
+}
+
+export function onOpencodeEvent(t: Task, a: Attempt, line: string) {
+  onPlainEvent(t, a, line);
+}
+
 // ---------- links (shared dependency folders) ----------
 
 async function makeLink(target: string, linkPath: string) {
@@ -644,13 +798,50 @@ interface Launch {
   args: string[];
   env: Record<string, string>;
   onLine: (line: string) => void;
-  /** False when the worker takes its prompt from a file instead of stdin (muse exec). */
+  /** False when the worker takes its prompt from a file/arg instead of stdin (muse exec, generic CLIs). */
   feedStdin?: boolean;
+  /** Text to feed on stdin when it differs from the task input (generic stdin-delivery CLIs). */
+  stdinText?: string;
 }
 
-function claudeLaunch(run: Run, t: Task, a: Attempt, key: string, resume: boolean): Launch {
+// Tools handed to a nested worker so it can dispatch sub-workers of its own.
+const NESTED_MCP_TOOLS = [
+  "mcp__harness__dispatch", "mcp__harness__wait", "mcp__harness__status", "mcp__harness__result",
+  "mcp__harness__retry", "mcp__harness__cancel", "mcp__harness__integrate", "mcp__harness__land",
+  "mcp__harness__cleanup", "mcp__harness__engines",
+];
+
+function claudeLaunch(
+  run: Run,
+  t: Task,
+  a: Attempt,
+  key: string,
+  resume: boolean,
+  overrides?: { bin?: string; env?: Record<string, string> },
+): Launch {
   // Claude has no separate sandbox flag: the sandbox column maps onto its permission mode.
   const permissionMode = t.sandbox === "off" ? "bypassPermissions" : t.sandbox === "on" ? "acceptEdits" : run.permissionMode;
+  // Nested dispatch: when allowed, this worker gets the harness MCP server (see engines.ts) and
+  // may dispatch sub-workers. The flag is set before systemPrompt() runs so its prompt says so.
+  let mcpFile: string | null = null;
+  if (nestedAllowed()) {
+    mcpFile = join(runDir(run.id), `${t.id}.mcp.json`);
+    ensureDir(runDir(run.id));
+    Deno.writeTextFileSync(mcpFile, JSON.stringify({
+      mcpServers: {
+        harness: {
+          command: "deno",
+          args: ["run", "-A", "--no-config", "--quiet", join(run.repo, "server/main.ts")],
+          env: {
+            DENO_NO_UPDATE_CHECK: "1",
+            DS_WORKERS_DEPTH: String(workerDepth() + 1),
+            DS_WORKERS_HOME: STATE_HOME,
+          },
+        },
+      },
+    }));
+    t.nestedHarness = true;
+  }
   const args = [
     "-p", "--output-format", "stream-json", "--verbose",
     "--permission-mode", permissionMode, "--permission-prompts", "none",
@@ -662,7 +853,141 @@ function claudeLaunch(run: Run, t: Task, a: Attempt, key: string, resume: boolea
     "--allowedTools", ...DEFAULT_ALLOWED, ...run.allowedTools,
     "--disallowedTools", ...DEFAULT_DENIED,
   ];
-  return { cmd: findClaude(), args, env: workerEnv(resolveWorkerModel("claude", t.model), key), onLine: (l) => onClaudeEvent(t, a, l) };
+  let env: Record<string, string>;
+  if (mcpFile) {
+    const strictAt = args.indexOf("--strict-mcp-config");
+    if (strictAt >= 0) args.splice(strictAt, 1, "--strict-mcp-config", "--mcp-config", mcpFile);
+    else args.push("--strict-mcp-config", "--mcp-config", mcpFile);
+    const deniedAt = args.indexOf("--disallowedTools");
+    args.splice(deniedAt >= 0 ? deniedAt : args.length, 0, ...NESTED_MCP_TOOLS);
+    env = { ...(overrides?.env ?? workerEnv(resolveWorkerModel("claude", t.model), key)), DS_WORKERS_DEPTH: String(workerDepth() + 1) };
+  } else {
+    env = overrides?.env ?? workerEnv(resolveWorkerModel("claude", t.model), key);
+  }
+  return { cmd: overrides?.bin ?? findClaude(), args, env, onLine: (l) => onClaudeEvent(t, a, l) };
+}
+
+// Claude-API engines (e.g. minimax): the Claude Code binary against another provider's
+// Anthropic-compatible endpoint, with that provider's key and base URL in the env.
+function claudeApiLaunch(run: Run, t: Task, a: Attempt, resume: boolean): Launch {
+  const spec = getEngine(t.engine)!;
+  const bin = findEngineBinary(spec) ?? findClaude();
+  const env = claudeApiEnv(spec, t.model, claudeApiKey(spec));
+  return claudeLaunch(run, t, a, "", resume, { bin, env });
+}
+
+function parserFor(format: EngineSpec["eventFormat"], t: Task, a: Attempt): (line: string) => void {
+  switch (format) {
+    case "codex":
+      return (l) => onCodexEvent(t, a, l);
+    case "gemini":
+      return (l) => onGeminiEvent(t, a, l);
+    case "claude":
+      return (l) => onClaudeEvent(t, a, l);
+    case "dsh":
+      return (l) => onDshEvent(t, a, l);
+    case "muse":
+      return (l) => onMuseEvent(t, a, l);
+    case "opencode":
+    case "plain":
+    default:
+      return (l) => onPlainEvent(t, a, l);
+  }
+}
+
+// Best-effort nested dispatch for codex workers: codex reads MCP servers from its config.toml, so
+// give this worker a private CODEX_HOME that copies the user's config (and auth) and appends the
+// harness server. Any failure launches without MCP instead of failing the task.
+function prepareCodexNested(run: Run, t: Task): string | null {
+  if (t.engine !== "codex" || !nestedAllowed()) return null;
+  try {
+    const home = join(runDir(run.id), `codex-home-${t.id}`);
+    ensureDir(home);
+    const realHome = Deno.env.get("CODEX_HOME")?.trim() || join(HOME, ".codex");
+    let cfg = "";
+    try {
+      cfg = Deno.readTextFileSync(join(realHome, "config.toml"));
+    } catch { /* no readable config: start from empty */ }
+    const mcpArgs = ["run", "-A", "--no-config", "--quiet", join(run.repo, "server/main.ts")];
+    const section = [
+      "[mcp_servers.harness]",
+      `command = ${JSON.stringify("deno")}`,
+      `args = [${mcpArgs.map((x) => JSON.stringify(x)).join(", ")}]`,
+      "",
+      "[mcp_servers.harness.env]",
+      `DENO_NO_UPDATE_CHECK = ${JSON.stringify("1")}`,
+      `DS_WORKERS_DEPTH = ${JSON.stringify(String(workerDepth() + 1))}`,
+      `DS_WORKERS_HOME = ${JSON.stringify(STATE_HOME)}`,
+      "",
+    ].join("\n");
+    const body = (cfg && !cfg.endsWith("\n") ? cfg + "\n" : cfg) + (cfg ? "\n" : "") + section;
+    Deno.writeTextFileSync(join(home, "config.toml"), body);
+    const authSrc = join(realHome, "auth.json");
+    if (exists(authSrc)) Deno.writeFileSync(join(home, "auth.json"), Deno.readFileSync(authSrc));
+    t.nestedHarness = true;
+    return home;
+  } catch {
+    t.nestedHarness = false;
+    return null;
+  }
+}
+
+// Generic engines have no system-prompt channel: runWorker prepends the worker rules to
+// promptText (systemPrompt + task input) and each spec says how that text reaches the CLI.
+function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: string, codexHome?: string | null): Launch {
+  const spec = getEngine(t.engine)!;
+  const cmd = requireEngineBinary(spec);
+  let args: string[] = [...(spec.prefixArgs ?? [])];
+  const effortValue = engineEffortValue(spec, t.effort);
+  if (effortValue !== null) {
+    if (spec.effortConfigKey) args.push("-c", spec.effortConfigKey + "=" + effortValue);
+    else if (spec.effortFlag) args.push(spec.effortFlag, effortValue);
+  }
+  if (t.model && spec.modelFlag) args.push(spec.modelFlag, t.model);
+  if (spec.jsonFlag) args.push(spec.jsonFlag, ...(spec.jsonFlagValue !== undefined ? [spec.jsonFlagValue] : []));
+  if (spec.alwaysArgs?.length) args.push(...spec.alwaysArgs);
+  const sandboxArgs = sandboxOn(run.permissionMode, t.sandbox) ? spec.sandboxOnArgs : spec.sandboxOffArgs;
+  if (sandboxArgs?.length) args.push(...sandboxArgs);
+  if (spec.cwdFlag) args.push(spec.cwdFlag, t.worktree);
+  if (resume && t.sessionId) {
+    if (spec.resumeArgs) args = spec.resumeArgs.map((x) => x.replaceAll("{session}", t.sessionId!));
+    else if (spec.resumeFlag) args.push(spec.resumeFlag, t.sessionId);
+  }
+  let feedStdin: boolean | undefined;
+  let stdinText: string | undefined;
+  switch (spec.promptDelivery) {
+    case "arg":
+      args.push(promptText);
+      feedStdin = false;
+      break;
+    case "prompt-arg":
+      args.push(spec.promptFlag!, promptText);
+      feedStdin = false;
+      break;
+    case "prompt-file": {
+      const file = join(runDir(run.id), `${t.id}.prompt.txt`);
+      ensureDir(runDir(run.id));
+      Deno.writeTextFileSync(file, promptText);
+      args.push(spec.promptFlag ?? "--prompt-file", file);
+      feedStdin = false;
+      break;
+    }
+    case "stdin":
+    default:
+      stdinText = promptText;
+      break;
+  }
+  const env: Record<string, string> = { ...cleanEnv() };
+  if (nestedAllowed()) env.DS_WORKERS_DEPTH = String(workerDepth() + 1);
+  if (codexHome) env.CODEX_HOME = codexHome;
+  return {
+    cmd,
+    args,
+    env,
+    onLine: parserFor(spec.eventFormat, t, a),
+    ...(feedStdin === false ? { feedStdin: false } : {}),
+    ...(stdinText !== undefined ? { stdinText } : {}),
+  };
 }
 
 // Each DSH worker gets its own DSH_HOME: an isolated session store, and an AGENTS.md there that
@@ -739,8 +1064,11 @@ function museLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: 
 }
 
 async function runWorker(run: Run, t: Task) {
-  // Muse workers bill to the machine's Muse sign-in, not to a DeepSeek key.
-  const key = t.engine === "muse" ? "" : await deepseekKey();
+  const spec = getEngine(t.engine);
+  const kind = spec?.kind ?? "claude"; // unknown legacy engine id: historical claude launch
+  // Only the DeepSeek engines bill to a DeepSeek key; claude-api fetches its own provider key in
+  // its launch, and generic/muse workers need none here.
+  const key = kind === "dsh" || kind === "claude" ? await deepseekKey() : "";
   const settingsChanged = applyPanelSettings(run, t);
   const wasResuming = !!(t.resume && t.sessionId);
   const resume = wasResuming && !settingsChanged;
@@ -754,12 +1082,20 @@ async function runWorker(run: Run, t: Task) {
   t.resume = false;
   t.timedOut = false;
   t.progress = { turns: 0, tools: 0, at: Date.now() };
-  // Muse has no system-prompt channel, so the worker rules ride at the top of its prompt file.
-  const museInput = t.engine === "muse" ? `${systemPrompt(run, t)}\n\n---\n\n${input}` : input;
-  const launch = t.engine === "dsh"
+  // Codex nesting is prepared before the prompt is built so a successful setup is announced in it.
+  const codexHome = kind === "generic" ? prepareCodexNested(run, t) : null;
+  // Muse and generic CLIs have no system-prompt channel, so the worker rules ride at the top of
+  // the prompt text for every delivery mode (file for muse, spec delivery for generic).
+  const museInput = kind === "muse" ? `${systemPrompt(run, t)}\n\n---\n\n${input}` : input;
+  const genericInput = kind === "generic" ? `${systemPrompt(run, t)}\n\n---\n\n${input}` : input;
+  const launch = kind === "dsh"
     ? dshLaunch(run, t, a, key, resume)
-    : t.engine === "muse"
+    : kind === "muse"
     ? museLaunch(run, t, a, resume, museInput)
+    : kind === "claude-api"
+    ? claudeApiLaunch(run, t, a, resume)
+    : kind === "generic"
+    ? genericLaunch(run, t, a, resume, genericInput, codexHome)
     : claudeLaunch(run, t, a, key, resume);
   const child = new Deno.Command(launch.cmd, {
     args: launch.args,
@@ -780,7 +1116,7 @@ async function runWorker(run: Run, t: Task) {
   if (launch.feedStdin !== false) {
     (async () => {
       const w = child.stdin.getWriter();
-      await w.write(new TextEncoder().encode(input));
+      await w.write(new TextEncoder().encode(launch.stdinText ?? input));
       await w.close();
     })().catch(() => {});
   }
@@ -840,7 +1176,7 @@ async function finish(run: Run, t: Task, a: Attempt) {
     t.error = `${t.error ? t.error + " " : ""}${recordError}`;
   }
   if (t.state !== "finishing") return;
-  const workerOk = a.exitCode === 0 && a.isError === false;
+  const workerOk = a.exitCode === 0 && a.isError !== true;
   if (t.verify && t.changed?.length && !recordError) {
     t.verifyResult = await runCheck(t.verify, t.worktree, join(runDir(run.id), `${t.id}.verify.txt`));
   }
@@ -889,7 +1225,19 @@ function nowText(t: Task): string {
 }
 
 export function engineLabel(engine: Engine | undefined): string {
-  return engine === "muse" ? "Muse Code" : engine === "dsh" ? "DSH" : "Claude Code";
+  if (!engine) return "Claude Code";
+  return getEngine(engine)?.label ?? engine;
+}
+
+// Distinct task engines in first-appearance order, and their display label for run headers.
+function runEngines(run: Run): string[] {
+  return [...new Set(run.tasks.map((t) => t.engine))];
+}
+
+function runEngineLabel(run: Run): string {
+  const engines = runEngines(run);
+  if (engines.length > 1) return `mixed (${engines.map((e) => engineLabel(e)).join(", ")})`;
+  return engineLabel(engines[0] ?? run.engine);
 }
 
 export function statusText(run: Run, note = ""): string {
@@ -911,7 +1259,7 @@ export function statusText(run: Run, note = ""): string {
   const work = run.tasks.reduce((s, t) => s + taskTime(t), 0);
   const u = run.tasks.map(usageOf).reduce((x, y) => ({ input: x.input + y.input, output: x.output + y.output, cacheRead: x.cacheRead + y.cacheRead }), { input: 0, output: 0, cacheRead: 0 });
   const lines = [
-    `Run ${run.id} · ${run.repo} · base ${run.baseSha.slice(0, 8)} (${run.baseLabel}) · ${engineLabel(run.engine)} workers${run.cleaned ? " · cleaned up" : ""}`,
+    `Run ${run.id} · ${run.repo} · base ${run.baseSha.slice(0, 8)} (${run.baseLabel}) · ${runEngineLabel(run)} workers${run.cleaned ? " · cleaned up" : ""}`,
     fmt(head),
     ...rows.map(fmt),
     `done ${count("done")} · running ${count("running") + count("preparing") + count("finishing")} · queued ${count("queued")} · failed ${count("failed") + count("timeout")} · cancelled ${count("cancelled")}` +
@@ -958,6 +1306,8 @@ export interface PanelTask {
   changed: number;
   verify: "passed" | "failed" | "skipped" | null;
   outOfScope: number;
+  engine: string;
+  engineLabel: string;
   model: string;
   effort: string;
   /** Explicit sandbox override in panel vocabulary: "on" | "off" | "default" (follow permissionMode). */
@@ -970,6 +1320,7 @@ export interface PanelRun {
   id: string;
   repo: string;
   engine: Engine | undefined;
+  engines: string[];
   engineLabel: string;
   baseLabel: string;
   createdAt: number;
@@ -1053,6 +1404,8 @@ export function panelSnapshot(): PanelSnapshot {
           changed: t.changed?.length ?? 0,
           verify: t.verifyResult ? (t.verifyResult.ok ? "passed" : "failed") : t.verify && TERMINAL.has(t.state) ? "skipped" : null,
           outOfScope: t.outOfScope?.length ?? 0,
+          engine: t.engine,
+          engineLabel: engineLabel(t.engine),
           model: t.model,
           effort: t.effort,
           sandbox: sandboxVocab(t.sandbox),
@@ -1068,7 +1421,8 @@ export function panelSnapshot(): PanelSnapshot {
         id: run.id,
         repo: run.repo,
         engine: run.engine,
-        engineLabel: engineLabel(run.engine),
+        engines: runEngines(run),
+        engineLabel: runEngineLabel(run),
         baseLabel: run.baseLabel,
         createdAt: run.createdAt,
         landed: !!run.landedSha,
@@ -1091,6 +1445,7 @@ export interface TaskSpecInput {
   prompt: string;
   files?: string[];
   verify?: string;
+  engine?: string;
   model?: string;
   effort?: string;
   sandbox?: string;
@@ -1121,7 +1476,6 @@ const EFFORTS = new Set<string>(EFFORT_TIERS);
 
 export async function dispatch(a: DispatchInput): Promise<string> {
   if (!a.tasks?.length) throw new Error("tasks must list at least one task");
-  if (a.engine && a.engine !== "dsh" && a.engine !== "claude" && a.engine !== "muse") throw new Error('engine must be "dsh", "claude" or "muse"');
   if (a.timeoutMin !== undefined && (!Number.isFinite(a.timeoutMin) || a.timeoutMin <= 0)) {
     throw new Error("timeoutMin must be a positive number of minutes");
   }
@@ -1154,6 +1508,11 @@ export async function dispatch(a: DispatchInput): Promise<string> {
     for (const sb of [s.sandbox, a.sandbox]) if (sb !== undefined && sb !== "on" && sb !== "off") throw new Error(`sandbox must be "on" or "off" (task ${s.id})`);
     ids.add(s.id);
   }
+  // Nesting guard: a worker already at the depth limit must work directly, not dispatch more
+  // workers. Checked after syntax validation so malformed input still fails the same way.
+  if (workerDepth() >= maxWorkerDepth()) {
+    throw new Error(`This worker is already at the maximum nesting depth (DS_WORKERS_DEPTH=${workerDepth()}, DS_WORKERS_MAX_DEPTH=${maxWorkerDepth()}); workers at max depth must work directly instead of dispatching sub-workers.`);
+  }
 
   if (a.permissionMode) {
     if (!["acceptEdits", "bypassPermissions"].includes(a.permissionMode)) throw new Error("permissionMode must be acceptEdits or bypassPermissions");
@@ -1172,33 +1531,71 @@ export async function dispatch(a: DispatchInput): Promise<string> {
   if (a.link) run.link = a.link.map((l) => l.replace(/[\\/]+$/, ""));
   if (a.allowedTools) run.allowedTools = a.allowedTools;
   if (a.maxParallel !== undefined) run.maxParallel = Math.min(GLOBAL_MAX, Math.floor(a.maxParallel));
-  // The engine is fixed per run (the tool schema promises this): a second wave must not silently
-  // mix engines while the run header keeps reporting the first one.
-  if (run.engine && a.engine && a.engine !== run.engine) {
-    throw new Error(`Run ${run.id} already uses the "${run.engine}" engine (fixed per run). Omit engine to continue with it, or start a new run.`);
+  // Per-task engines: each task may name its own engine, else the dispatch engine, else the run's
+  // recorded default (run.engine, kept for compat), else the machine default. Waves of one run may
+  // therefore mix engines; the header and the panel list every distinct engine in the run.
+  const fallbackEngine: Engine = a.engine ?? run.engine ?? pickDefaultEngine();
+  const taskEngines = a.tasks.map((s) => s.engine ?? fallbackEngine);
+  if (a.engine && !getEngine(a.engine)) {
+    throw new Error(`Unknown engine "${a.engine}". Known engines: ${knownEngineIds().join(", ")}. Or register a custom engine with DS_WORKERS_CUSTOM_ENGINES.`);
   }
-  const engine: Engine = run.engine ?? (a.engine as Engine | undefined) ?? defaultEngine();
-  // Resolve every task's model against the engine's family before touching any worker binary or
-  // API key, so a mismatched model (e.g. flash for a muse run) fails the same way everywhere.
+  for (let i = 0; i < a.tasks.length; i++) {
+    if (!getEngine(taskEngines[i])) {
+      throw new Error(`Unknown engine "${taskEngines[i]}" for task ${a.tasks[i].id}. Known engines: ${knownEngineIds().join(", ")}. Or register a custom engine with DS_WORKERS_CUSTOM_ENGINES.`);
+    }
+  }
+  // Resolve every task's model against its own engine before touching any worker binary or API
+  // key, so a mismatched model (e.g. a run-level model meant for another engine) fails the same
+  // way everywhere, with that engine's guidance.
   const envModel = envDefaultModel();
-  for (const s of a.tasks) resolveWorkerModel(engine, s.model ?? a.model ?? envModel);
+  const taskModels = a.tasks.map((s, i) => resolveEngineModel(taskEngines[i], s.model ?? a.model ?? envModel));
   const envEffort = envDefaultEffort();
   const defaultEffort = envEffort && EFFORTS.has(envEffort) ? envEffort : "max";
   if (envEffort && !EFFORTS.has(envEffort)) {
     warnings.push(`DS_WORKERS_EFFORT "${envEffort}" is not a known tier (${[...EFFORTS].join(", ")}); ignoring it.`);
   }
-  if (engine === "dsh" && !findDsh()) throw new Error("DeepSeek Harness (DSH) is not installed here. Install it, set DS_WORKERS_DSH to its folder, or pass engine: \"claude\" or \"muse\".");
-  if (engine === "claude") findClaude();
-  if (engine === "muse") findMuse();
-  run.engine = engine;
-  if (engineFamily(engine) === "deepseek") await deepseekKey();
-  if (engine === "dsh") {
-    if (a.maxTurns || a.tasks.some((s) => s.maxTurns)) warnings.push("maxTurns applies only to the claude and muse engines; DSH workers ignore it (timeoutMin still applies).");
+  // Binary and key probes are per distinct engine in this wave: a wave that never uses dsh must
+  // not fail (or fetch a DeepSeek key) because dsh is missing, and vice versa.
+  const waveEngines = [...new Set(taskEngines)];
+  for (const eng of waveEngines) {
+    const spec = getEngine(eng)!;
+    if (spec.kind === "dsh") {
+      if (!findDsh()) throw new Error("DeepSeek Harness (DSH) is not installed here. Install it, set DS_WORKERS_DSH to its folder, or dispatch with another engine (the engines tool lists what this machine has).");
+    } else if (spec.kind === "claude") {
+      findClaude();
+    } else if (spec.kind === "muse") {
+      findMuse();
+    } else {
+      requireEngineBinary(spec);
+    }
   }
-  if (a.allowedTools?.length && engine !== "claude") {
-    warnings.push(engine === "muse"
-      ? "allowedTools applies only to the claude engine; Muse workers are confined by their sandbox and workspace gating instead."
-      : "allowedTools applies only to the claude engine; DSH workers are confined by its workspace-write sandbox instead.");
+  run.engine ??= taskEngines[0];
+  if (waveEngines.some((e) => {
+    const k = getEngine(e)!.kind;
+    return k === "dsh" || k === "claude";
+  })) await deepseekKey();
+  for (const eng of waveEngines) {
+    const spec = getEngine(eng)!;
+    if (spec.kind === "claude-api") claudeApiKey(spec);
+  }
+  if ((a.maxTurns || a.tasks.some((s) => s.maxTurns)) && taskEngines.some((e) => {
+    const k = getEngine(e)!.kind;
+    return k !== "claude" && k !== "muse" && k !== "claude-api";
+  })) {
+    warnings.push("maxTurns applies only to the claude, muse and claude-api engines; workers on other engines ignore it (timeoutMin still applies).");
+  }
+  if (a.allowedTools?.length && taskEngines.some((e) => {
+    const k = getEngine(e)!.kind;
+    return k !== "claude" && k !== "claude-api";
+  })) {
+    warnings.push("allowedTools applies only to the claude and claude-api engines; other workers are confined by their own sandbox/permission flags instead.");
+  }
+  for (let i = 0; i < a.tasks.length; i++) {
+    const s = a.tasks[i];
+    const spec = getEngine(taskEngines[i])!;
+    if (s.model && spec.kind === "generic" && !spec.modelFlag) {
+      warnings.push(`Task ${s.id}: model "${taskModels[i]}" is ignored by the ${spec.label} CLI (it takes no model flag); that CLI will use its configured default model.`);
+    }
   }
 
   // Base commit for the new tasks.
@@ -1243,7 +1640,8 @@ export async function dispatch(a: DispatchInput): Promise<string> {
     }
   }
 
-  for (const s of a.tasks) {
+  for (let i = 0; i < a.tasks.length; i++) {
+    const s = a.tasks[i];
     run.tasks.push({
       id: s.id,
       title: s.title?.trim() || s.id,
@@ -1251,8 +1649,8 @@ export async function dispatch(a: DispatchInput): Promise<string> {
       files: s.files ?? [],
       verify: s.verify ?? run.verify,
       context: run.context,
-      engine,
-      model: resolveWorkerModel(engine, s.model ?? a.model ?? envModel),
+      engine: taskEngines[i],
+      model: taskModels[i],
       effort: s.effort ?? a.effort ?? defaultEffort,
       sandbox: (s.sandbox ?? run.sandbox) as SandboxSetting | undefined,
       maxTurns: s.maxTurns ?? a.maxTurns,
@@ -1266,15 +1664,18 @@ export async function dispatch(a: DispatchInput): Promise<string> {
     });
   }
   if (a.tasks.some((s) => !sandboxOn(run.permissionMode, s.sandbox ?? run.sandbox))) {
-    warnings.push("sandbox off for this dispatch: workers run without their engine sandbox (muse: --disable-sandbox with approvals off; dsh: danger-full-access; claude: bypassPermissions). They are still expected to stay inside their worktree.");
+    warnings.push("sandbox off for this dispatch: workers run without their engine's sandbox (each engine maps this to its own flags; the engines tool lists them). They are still expected to stay inside their worktree.");
   }
   run.owner = Deno.pid;
   runs.set(run.id, run);
   save(run, true);
   pump();
+  const engineCounts = new Map<string, number>();
+  for (const t of run.tasks) engineCounts.set(t.engine, (engineCounts.get(t.engine) ?? 0) + 1);
+  const workersText = [...engineCounts.entries()].map(([eng, n]) => `${engineLabel(eng)} x${n}`).join(" + ");
   const lines = [
     `${a.runId ? "Added" : "Started"} ${a.tasks.length} task(s) in run ${run.id}; up to ${run.maxParallel} run at once.`,
-    `Base: ${baseSha.slice(0, 8)} (${baseLabel}). Workers: ${engine === "dsh" ? `DSH headless, ${resolveWorkerModel(engine, a.model ?? envModel)}` : engine === "muse" ? `Muse Code, ${resolveWorkerModel(engine, a.model ?? envModel)}` : `Claude Code CLI, ${resolveWorkerModel(engine, a.model ?? envModel)}`}${run.sandbox ? ` · sandbox ${run.sandbox}` : ""}. Worktrees: ${wtDir(run.id)}`,
+    `Base: ${baseSha.slice(0, 8)} (${baseLabel}). Workers: ${workersText}${run.sandbox ? ` · sandbox ${run.sandbox}` : ""}. Worktrees: ${wtDir(run.id)}`,
     ...warnings.map((w) => `Warning: ${w}`),
     "",
     statusText(run),
@@ -1377,7 +1778,7 @@ export async function retry(a: { runId: string; taskId: string; feedback: string
   const verifyNote = t.verifyResult && !t.verifyResult.ok
     ? `\n\nThe check \`${t.verifyResult.command}\` failed (exit ${t.verifyResult.code}). Last output:\n\`\`\`\n${t.verifyResult.tail}\n\`\`\``
     : "";
-  const model = a.model ? resolveWorkerModel(t.engine, a.model) : undefined;
+  const model = a.model ? resolveEngineModel(t.engine, a.model) : undefined;
   // Explicit retry parameters override an earlier panel selection for the same fields.
   const panelChanged = applyPanelSettings(run, t);
   const sandboxChanged = a.sandbox !== undefined && (a.sandbox as SandboxSetting) !== t.sandbox;

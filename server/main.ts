@@ -1,12 +1,25 @@
 // DeepSeek Harness MCP server (stdio, newline-delimited JSON-RPC, no dependencies).
 
+import { knownEngineIds, presentEngines } from "./engines.ts";
 import * as H from "./harness.ts";
 import { ensurePanel, shutdownPanel } from "./panel.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 
-const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines: DSH headless (DeepSeek, the default when DSH is installed), Claude Code CLI pointed at DeepSeek, or Muse Code (muse exec) running Muse models on the machine's Muse sign-in. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Flow: dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Their output is unverified: review diffs and run checks before landing. Code and prompts go to the worker engine's provider (DeepSeek, or Meta for muse workers). The deliver skill has the full workflow.`;
+const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines are per-task and can mix in one run: dsh/claude (DeepSeek), muse (Meta, muse exec), the codex/gemini/opencode/zcode/kimi generic CLIs, minimax via the Claude Code binary against MiniMax's Anthropic-compatible endpoint, plus custom engines registered with DS_WORKERS_CUSTOM_ENGINES. Call the engines tool to list what this machine has. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Flow: dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Workers on some engines receive these same tools and may dispatch sub-workers of their own for sub-parts that split further (depth-guarded). Their output is unverified: review diffs and run checks before landing. Code and prompts go to each engine's provider. The deliver skill has the full workflow.`;
+
+// Custom engine ids are dynamic (DS_WORKERS_CUSTOM_ENGINES), so engine fields are plain
+// strings describing the known ids, never enums. Fall back to the built-ins if the custom
+// registry itself is misconfigured (the engines tool then surfaces that error instead).
+function engineIdList(): string {
+  try {
+    return knownEngineIds().join(", ");
+  } catch {
+    return "dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax";
+  }
+}
+const ENGINE_IDS = engineIdList();
 
 const str = (description: string) => ({ type: "string", description });
 const strArr = (description: string) => ({ type: "array", items: { type: "string" }, description });
@@ -15,7 +28,7 @@ const TOOLS = [
   {
     name: "dispatch",
     description:
-      "Start workers on independent tasks in a git repo (DeepSeek models via the dsh/claude engines, Muse models via muse). Each task gets its own worktree and branch from one base commit and runs in the background (up to maxParallel at once). Returns at once with a run id; then use wait. By default the base is a snapshot of the current working tree, uncommitted edits included, so shared scaffolding you just wrote is visible to every worker without committing. Pass runId to add a second wave of tasks to an existing run.",
+      "Start workers on independent tasks in a git repo. Engines are per-task and tasks in one run may use different engines (call the engines tool to list what this machine has). Each task gets its own worktree and branch from one base commit and runs in the background (up to maxParallel at once). Returns at once with a run id; then use wait. By default the base is a snapshot of the current working tree, uncommitted edits included, so shared scaffolding you just wrote is visible to every worker without committing. Pass runId to add a second wave of tasks to an existing run.",
     inputSchema: {
       type: "object",
       properties: {
@@ -32,10 +45,11 @@ const TOOLS = [
               prompt: str("Complete, self-contained instructions: goal, where in the code, interfaces to honour, acceptance criteria. The worker cannot ask questions."),
               files: strArr("Files or globs this task owns, e.g. [\"src/api/**\", \"tests/api_test.ts\"]. Changes outside are reported."),
               verify: str("Shell command (Git Bash) that must pass in the worktree, e.g. \"deno test tests/api_test.ts\". Overrides the run's verify."),
-              model: str("Worker model for this task. DeepSeek engines (dsh/claude): \"flash\" (default, fast and cheap), \"pro\" (deepseek-v4-pro, stronger, about 3-4x the price) or any deepseek-* id. Muse engine: \"spark\", \"ember\" (default) or \"wonder\" (versioned forms like spark-1.2, spark-contributor also work) or any muse-* id. Provider-qualified forms (deepseek:pro, muse:wonder) are accepted; a model from the other family is rejected. Overrides the run model, which overrides DS_WORKERS_MODEL."),
+              engine: str(`Per-task engine; overrides the run engine. Tasks in one run may use different engines. Known ids: ${ENGINE_IDS} (built-ins are dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax; custom engines registered with DS_WORKERS_CUSTOM_ENGINES add their own ids).`),
+              model: str("Worker model for this task, resolved against this task's engine. DeepSeek engines (dsh/claude): \"flash\" (default, fast and cheap), \"pro\" (deepseek-v4-pro, stronger, about 3-4x the price) or any deepseek-* id; provider-qualified forms (deepseek:pro, dsh:/claude:) are accepted. Muse engine: \"spark\", \"ember\" (default) or \"wonder\" (versioned forms like spark-1.2, spark-contributor also work) or any muse-* id; muse: qualified forms are accepted. For the legacy engines a model from the other family is rejected. Generic and claude-api engines (codex, gemini, opencode, zcode, kimi, minimax and custom engines): a pass-through model id for that engine (e.g. a codex gpt-* id, kimi-k2 for kimi, MiniMax-M2.5 or the m2.5 alias for minimax), optionally '<engine>:<model>' qualified — the qualifier must match the task engine; empty uses the engine's default model or its CLI config default. opencode needs provider/model (e.g. anthropic/claude-sonnet-4-5, moonshot/kimi-k2). Overrides the run model, which overrides DS_WORKERS_MODEL."),
               effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Reasoning effort tier; default max (or DS_WORKERS_EFFORT). Engines map tiers they do not support to the nearest equivalent." },
-              sandbox: { type: "string", enum: ["on", "off"], description: "This task's engine sandbox. \"on\": sandbox enforced (muse: shell sandbox on with approvals disabled; dsh: workspace-write; claude: acceptEdits). \"off\": no sandbox (muse: --disable-sandbox with approvals off, or --yolo under bypassPermissions; dsh: danger-full-access; claude: bypassPermissions). Omit to follow the run's sandbox, else the permission mode. Use \"off\" for muse workers on Windows, where the Muse shell sandbox can fail to start and block every shell command." },
-              maxTurns: { type: "number", description: "Optional cap on agent steps for this task (claude: --max-turns; muse: --max-model-steps; dsh ignores it)." },
+              sandbox: { type: "string", enum: ["on", "off"], description: "This task's engine sandbox. \"on\": sandbox enforced (dsh: workspace-write; claude/claude-api: acceptEdits; muse: shell sandbox on with approvals disabled; generic engines map sandbox to CLI flags from their spec, e.g. codex -s workspace-write, gemini --approval-mode auto_edit, zcode --mode edit). \"off\": no sandbox (dsh: danger-full-access; claude/claude-api: bypassPermissions; muse: --disable-sandbox with approvals off, or --yolo under bypassPermissions; codex: -s danger-full-access; gemini: --approval-mode yolo). Omit to follow the run's sandbox, else the permission mode. Use \"off\" for muse workers on Windows, where the Muse shell sandbox can fail to start and block every shell command." },
+              maxTurns: { type: "number", description: "Optional cap on agent steps for this task (claude/claude-api engines: --max-turns; muse: --max-model-steps; the claude, muse and claude-api engines only — other engines ignore it)." },
             },
             required: ["id", "prompt"],
           },
@@ -46,18 +60,24 @@ const TOOLS = [
         verify: str("Default check command for every task, also used by integrate."),
         setup: str("Shell command run once in each new worktree before the worker starts, e.g. \"npm ci\"."),
         link: strArr("Git-ignored folders to share read-only from the main checkout into each worktree, e.g. [\"node_modules\"]. Faster than setup; workers must not modify them."),
-        model: str("Default model for the tasks (see the per-task model for accepted forms): flash/pro for DeepSeek engines, spark/ember/wonder for muse. Defaults to DS_WORKERS_MODEL, else flash (DeepSeek engines) or ember (muse)."),
+        model: str("Default model for tasks without their own model (see the per-task model for accepted forms, resolved against each task's engine): flash/pro for DeepSeek engines, spark/ember/wonder for muse, and a pass-through model id (optionally '<engine>:<model>' qualified, qualifier must match the task engine; opencode needs provider/model) for generic and claude-api engines. Defaults to DS_WORKERS_MODEL, else each engine's own default (flash for DeepSeek engines, ember for muse, the registry defaultModel or the CLI config default for generic/minimax)."),
         effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Default effort tier; default max (or DS_WORKERS_EFFORT). Engines map tiers they do not support to the nearest equivalent." },
         maxParallel: { type: "number", description: "Workers running at once for this run (default 6, capped by DS_WORKERS_MAX_PARALLEL, default 12)." },
         timeoutMin: { type: "number", description: "Per-attempt time limit in minutes (default 30)." },
-        maxTurns: { type: "number", description: "Default step cap per task (claude/muse engines only)." },
-        engine: { type: "string", enum: ["dsh", "claude", "muse"], description: "Worker engine. \"dsh\": DeepSeek Harness headless, the default when DSH is installed. \"claude\": Claude Code CLI pointed at DeepSeek. \"muse\": Muse Code CLI (muse exec) running Muse models on the machine's Muse sign-in — no DeepSeek key needed. Fixed per run." },
-        allowedTools: strArr("claude engine only: extra permission rules, e.g. [\"Bash(docker compose *)\"]. The defaults cover file edits, git read commands and common build/test tools; anything else is denied without prompting. Ignored (with a warning) for dsh/muse."),
-        permissionMode: { type: "string", enum: ["acceptEdits", "bypassPermissions"], description: "acceptEdits (default): writes only inside the worktree (dsh: workspace-write sandbox; claude: edits in the worktree, shell limited to the allow list; muse: sandbox on with approvals disabled, gated to the worktree). bypassPermissions: no confinement (dsh: danger-full-access; muse: --yolo, approval and sandbox off); only when the user asked for it." },
-        sandbox: { type: "string", enum: ["on", "off"], description: "Default engine sandbox for the run's tasks (per-task sandbox overrides it; default follows permissionMode: on under acceptEdits, off under bypassPermissions; or DS_WORKERS_SANDBOX=on|off). \"off\" keeps muse approvals disabled but passes --disable-sandbox so shell commands can run (needed on Windows when the Muse sandbox launcher is unavailable); dsh maps it to danger-full-access, claude to bypassPermissions. Only when the user asked for it or the sandbox demonstrably blocks the worker's own checks." },
+        maxTurns: { type: "number", description: "Default step cap per task (claude/muse/claude-api engines only)." },
+        engine: str(`Default engine for tasks without their own engine; each task may override it, so a run can mix engines. Known ids: ${ENGINE_IDS} (built-ins are dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax; custom engines registered with DS_WORKERS_CUSTOM_ENGINES add their own ids; the engines tool lists what this machine has). When omitted, DS_WORKERS_ENGINE wins, else the first installed engine in the order dsh, claude, muse, codex, gemini, opencode, zcode, kimi.`),
+        allowedTools: strArr("claude and claude-api engines only: extra permission rules, e.g. [\"Bash(docker compose *)\"]. The defaults cover file edits, git read commands and common build/test tools; anything else is denied without prompting. Ignored (with a warning) for other engines."),
+        permissionMode: { type: "string", enum: ["acceptEdits", "bypassPermissions"], description: "acceptEdits (default): writes only inside the worktree (dsh: workspace-write sandbox; claude/claude-api: edits in the worktree, shell limited to the allow list; muse: sandbox on with approvals disabled, gated to the worktree; generic engines map sandbox to CLI flags from their spec, e.g. codex -s workspace-write, gemini --approval-mode auto_edit, zcode --mode edit). bypassPermissions: no confinement (dsh: danger-full-access; claude/claude-api: bypassPermissions; muse: --yolo, approval and sandbox off; generic engines map it to their spec's unrestricted flags, e.g. codex -s danger-full-access, gemini --approval-mode yolo); only when the user asked for it." },
+        sandbox: { type: "string", enum: ["on", "off"], description: "Default engine sandbox for the run's tasks (per-task sandbox overrides it; default follows permissionMode: on under acceptEdits, off under bypassPermissions; or DS_WORKERS_SANDBOX=on|off). \"off\" keeps muse approvals disabled but passes --disable-sandbox so shell commands can run (needed on Windows when the Muse sandbox launcher is unavailable); dsh maps it to danger-full-access, claude/claude-api to bypassPermissions, and generic engines map sandbox on/off to their spec's CLI flags (codex -s workspace-write/danger-full-access, gemini --approval-mode auto_edit/yolo, zcode --mode edit when on). Only when the user asked for it or the sandbox demonstrably blocks the worker's own checks." },
       },
       required: ["repo", "tasks"],
     },
+  },
+  {
+    name: "engines",
+    description:
+      "List worker engines this machine can run: one row per engine with its id, label, whether its binary was found (and where), its default model, and notes. Call this before dispatch when you need to pick a per-task engine or model that is actually installed here.",
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "wait",
@@ -105,7 +125,7 @@ const TOOLS = [
         taskId: str("Task id."),
         feedback: str("What is wrong and what to change. Be specific."),
         fresh: { type: "boolean", description: "Start a new worker conversation instead of resuming." },
-        model: str("Switch model for this retry (same specs as dispatch; must match the run engine's model family), e.g. \"pro\" or \"wonder\" for a task the default tier could not do."),
+        model: str("Switch model for this retry (same per-engine specs as dispatch; must match the task engine (engines may differ per task)), e.g. \"pro\" or \"wonder\" for a task the default tier could not do, or a pass-through model id for a generic/claude-api task engine."),
         effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Reasoning effort tier for this retry." },
         sandbox: { type: "string", enum: ["on", "off"], description: "Engine sandbox for this retry; switching it starts a fresh session. E.g. \"off\" when a muse worker could not run shell commands under its Windows sandbox." },
         timeoutMin: { type: "number" },
@@ -196,6 +216,10 @@ async function callTool(name: string, args: any, progressToken: unknown): Promis
       }
       return text;
     }
+    case "engines":
+      return presentEngines().map((e) =>
+        `${e.id} — ${e.label} [available: ${e.available ? e.path ?? "installed" : "not found"}] default-model: ${e.defaultModel ?? "(CLI default)"}${e.notes ? ` — ${e.notes}` : ""}`
+      ).join("\n");
     case "wait":
       return await H.wait(args, progress);
     case "status":

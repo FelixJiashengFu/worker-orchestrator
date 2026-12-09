@@ -5,6 +5,7 @@
 // Controlled by env: DS_WORKERS_PANEL=0 disables, DS_WORKERS_PANEL_OPEN=0 keeps it headless,
 // DS_WORKERS_PANEL_PORT picks the port (default 37421; 0 = ephemeral, for tests).
 
+import { allEngines, BUILTIN_ENGINES, type EngineSpec } from "./engines.ts";
 import { panelSnapshot, setPanelWorkerSettings } from "./harness.ts";
 import { EFFORT_TIERS, log, MUSE_MODEL_ALIASES, resolveWorkerModel } from "./util.ts";
 
@@ -156,6 +157,39 @@ export async function shutdownPanel(): Promise<void> {
   }
 }
 
+// Per-engine model suggestions for the settings dialog, keyed by engine id. Legacy
+// engines keep their exact historical lists; every other engine offers its default
+// model plus its alias targets (the dialog always unions in the task's current
+// model, so engines with neither simply show that). Built once at startup.
+function buildModelOptions(): Record<string, string[]> {
+  const options: Record<string, string[]> = {
+    muse: Object.values(MUSE_MODEL_ALIASES),
+    dsh: ["flash", "pro"].map((m) => resolveWorkerModel("dsh", m)),
+    claude: ["flash", "pro"].map((m) => resolveWorkerModel("claude", m)),
+  };
+  let specs: EngineSpec[];
+  try {
+    specs = allEngines();
+  } catch {
+    specs = BUILTIN_ENGINES; // a broken custom-engine env must not take the panel down
+  }
+  for (const spec of specs) {
+    if (spec.id in options) continue;
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const model of [spec.defaultModel, ...Object.values(spec.modelAliases ?? {})]) {
+      if (model && !seen.has(model)) {
+        seen.add(model);
+        list.push(model);
+      }
+    }
+    options[spec.id] = list;
+  }
+  return options;
+}
+
+const MODEL_OPTIONS = buildModelOptions();
+
 const HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -208,11 +242,7 @@ var saveButton=document.getElementById('settings-save');
 var cancelButton=document.getElementById('settings-cancel');
 var errorEl=document.getElementById('settings-error');
 var latest, editor, previousMarkup, pollId=0;
-var modelOptions=${JSON.stringify({
-  muse: Object.values(MUSE_MODEL_ALIASES),
-  dsh: ["flash", "pro"].map((m) => resolveWorkerModel("dsh", m)),
-  claude: ["flash", "pro"].map((m) => resolveWorkerModel("claude", m)),
-})};
+var modelOptions=${JSON.stringify(MODEL_OPTIONS)};
 var effortOptions=${JSON.stringify(EFFORT_TIERS)};
 effortOptions.forEach(function(e){effortField.add(new Option(e,e));});
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
@@ -235,6 +265,7 @@ function render(snap){
       if(t.turns)meta.push(t.turns+' 步');
       if(t.tools)meta.push(t.tools+' 次工具');
       if(t.changed)meta.push(t.changed+' 文件');
+      if(t.engineLabel||t.engine)meta.push(esc(t.engineLabel||t.engine));
       if(t.model)meta.push(esc(t.model));
       if(t.effort)meta.push('请求档位 '+esc(t.effort));
       if(t.sandbox&&t.sandbox!=='default')meta.push('沙箱'+(t.sandbox==='on'?'开':'关'));
@@ -264,7 +295,7 @@ runsEl.addEventListener('click',function(event){
   var values=task.nextSettings||task;
   editor={runId:run.id,taskId:task.id};
   document.getElementById('settings-title').textContent=task.id+' · 更换模型和档位';
-  var engine=run.engine||(task.model.startsWith('muse-')?'muse':'dsh');
+  var engine=task.engine||run.engine||(task.model&&task.model.startsWith('muse-')?'muse':'dsh');
   var options=new Set([values.model].concat(modelOptions[engine]||[]));
   document.getElementById('worker-models').replaceChildren(...Array.from(options,function(model){
     return new Option(model,model);
@@ -317,7 +348,7 @@ document.addEventListener('worker-settings-open',function(event){
   var task=run?.tasks.find(function(item){return item.id===d.taskId;});
   if(!run||!task)return;
   var values=task.nextSettings||task;
-  var engine=run.engine||(task.model&&task.model.startsWith('muse-')?'muse':'dsh');
+  var engine=task.engine||run.engine||(task.model&&task.model.startsWith('muse-')?'muse':'dsh');
   var options=Array.from(new Set([values.model].concat(modelOptions[engine]||[])));
   document.dispatchEvent(new CustomEvent('worker-settings-dialog',{detail:{
     runId:run.id,taskId:task.id,title:task.id+' · 更换模型和档位',

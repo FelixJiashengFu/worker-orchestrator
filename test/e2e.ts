@@ -1,13 +1,13 @@
 // End-to-end test: builds a small Deno library with stubbed modules and tests, then drives the
 // harness MCP server like an orchestrator would: dispatch -> wait -> result -> integrate (with a
 // deliberate conflict) -> land (with a concurrent edit in the main tree) -> cleanup.
-// Usage: deno run -A --no-config test/e2e.ts <empty scratch dir> [dsh|claude]
+// Usage: deno run -A --no-config test/e2e.ts <empty scratch dir> [engine]
 // The optional engine picks the worker engine (default: dsh when DeepSeek Harness is installed).
 // It spends a little DeepSeek credit (five short workers).
 
 const base = Deno.args[0];
 const engine = Deno.args[1];
-if (!base) throw new Error("usage: e2e.ts <scratch dir> [dsh|claude]");
+if (!base) throw new Error("usage: e2e.ts <scratch dir> [engine]");
 const sep = Deno.build.os === "windows" ? "\\" : "/";
 const repo = `${base}${sep}demo`;
 const home = `${base}${sep}home`;
