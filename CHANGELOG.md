@@ -2,6 +2,16 @@
 
 本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
 
+## [0.5.0] - 2026-12-08
+
+### Added
+
+- **工人面板（调度与工人）**：harness 服务自带一个只监听 `127.0.0.1` 的本地面板页，调度方第一次 `dispatch` 成功后自动在浏览器打开（默认端口 37421，`dispatch` 回复里也带地址），每秒刷新：每个 run 的工人在工作（准备/执行/收尾，含当前动作、步数、工具次数、耗时）、休息待命、已完工或失败（附检查结果、改动与越界文件数）。数据合并内存状态与共享状态目录里的全部 run，四个宿主共用。可用 `DS_WORKERS_PANEL=0` 关闭、`DS_WORKERS_PANEL_OPEN=0` 只不弹浏览器、`DS_WORKERS_PANEL_PORT` 改端口；端口被另一 harness 面板占用时直接复用。单测新增面板快照阶段映射与 HTTP 端点测试，并用真实 MCP 服务进程冒烟验证（dispatch 回执含面板地址、状态接口可见任务推进到 done）。
+
+### Changed
+
+- 项目展示名改为「调度与工人」：README 标题与图注、DSH 插件语言包标题、Antigravity/Codex 插件 `displayName`、Codex marketplace 展示名、`deliver` 技能标题、MCP 服务器说明与启动日志。技术标识保持不变——插件 id（`deepseek-harness` / `dsh-parallel-workers`）、MCP 服务器名（`harness`）、仓库地址与导入路径都不变，现有安装无需迁移。
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

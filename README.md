@@ -2,12 +2,14 @@
 
 <img src="icon.svg" alt="DeepSeek Harness" width="88" height="88">
 
-# DeepSeek Harness
+# 调度与工人
+
+<div>DeepSeek Harness · Dispatch &amp; Workers</div>
 
 **把大任务拆给多个工人（DeepSeek / Muse 模型）并行完成 —— 每人一个 git worktree，统一审核、集成、落地。**
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.4.0-4D6BFE" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.5.0-4D6BFE" alt="version">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="license">
   <img src="https://img.shields.io/badge/Deno-v2-000000?logo=deno&logoColor=white" alt="Deno v2">
   <img src="https://img.shields.io/badge/调度方-DSH%20·%20Claude%20Code%20·%20Antigravity%20·%20Codex-4D6BFE" alt="orchestrator hosts">
@@ -40,6 +42,7 @@ Parallel coding workers in isolated git worktrees — DeepSeek models via `dsh`/
   - [Antigravity](#antigravity)
   - [Codex](#codex)
 - [快速开始](#快速开始)
+- [工人面板](#工人面板)
 - [用法](#用法)
 - [模型与档位选择](#模型与档位选择)
 - [工具](#工具)
@@ -204,6 +207,25 @@ default_tools_approval_mode = "approve"
 4. 审不过的用 `retry` 带具体反馈返工；全部合格后 `integrate`（有冲突就地解决并 `continue`）。
 5. `land` 把结果写回工作区（未提交）→ 你在真实工作区跑测试、看 `git diff` → 满意再提交 → `cleanup` 收尾。
 
+## 工人面板
+
+调度方第一次成功发出 `dispatch` 时，harness 服务会自动在本机弹出工人面板（浏览器打开 `http://127.0.0.1:37421/`；`dispatch` 的回复里也带面板地址，随时可再打开）。面板每秒刷新，逐个 run 展示每名工人的情况：
+
+- **工作中**（蓝色呼吸点）：上工准备、执行中、收尾检查——并显示它此刻在做的事、已用步数/工具次数/耗时；
+- **休息待命**（灰点）：排队等空位、或已结束停在那里的工人；
+- **已完工**（绿点）：附改动文件数与检查结果；
+- **失败 / 已超时**（红点）：附错误摘要与检查失败信息。
+
+面板只监听 `127.0.0.1`，数据合并所有共用 `~/.deepseek-harness` 的 harness 服务状态（任一宿主发出的任务都看得到，正在跑任务的那个服务的数据最新鲜）。关闭浏览器页不影响工人继续工作，重新打开地址即可。
+
+开关（在启动宿主的环境里设置）：
+
+| 变量 | 作用 |
+|---|---|
+| `DS_WORKERS_PANEL=0` | 完全关掉面板服务 |
+| `DS_WORKERS_PANEL_OPEN=0` | 服务照常提供，但 `dispatch` 时不自动弹浏览器 |
+| `DS_WORKERS_PANEL_PORT=<端口>` | 固定端口（默认 `37421`；被另一个 harness 面板占用时直接复用那个地址） |
+
 ## 用法
 
 ### DSH：输入栏右侧的"并行"开关
@@ -323,10 +345,10 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 ```bash
 deno task check   # 类型检查（server + 全部测试）
 deno task lint    # server lint（零警告）
-deno task test    # 离线单元测试：16 项，不消耗任何模型额度
+deno task test    # 离线单元测试：18 项，不消耗任何模型额度
 ```
 
-`deno task test`（`test/unit.ts`，16 项）覆盖：`util.ts` 纯函数（环境变量整数解析、glob 作用域、行尾字节处理、格式化、三引擎模型解析矩阵与 effort 映射、环境默认项）、`git.ts` 在临时仓库里的快照/hash/checkpoint、`dispatch` 的输入校验（坏任务 id、重复 id、非法 `effort`/`timeoutMin`/`maxParallel`、跨家族模型、第二波换引擎必须直接拒绝——都要求在生成任何工人之前抛错）、`muse` 事件解析（会话/步数/工具/用量/终态）、用假 `muse` 二进制跑通的 muse 引擎全流程（提示词文件、环境默认模型/档位落盘、无 DeepSeek key），以及四宿主插件清单的可解析性与版本号一致性。
+`deno task test`（`test/unit.ts`，18 项）覆盖：`util.ts` 纯函数（环境变量整数解析、glob 作用域、行尾字节处理、格式化、三引擎模型解析矩阵与 effort 映射、环境默认项）、`git.ts` 在临时仓库里的快照/hash/checkpoint、`dispatch` 的输入校验（坏任务 id、重复 id、非法 `effort`/`timeoutMin`/`maxParallel`、跨家族模型、第二波换引擎必须直接拒绝——都要求在生成任何工人之前抛错）、`muse` 事件解析（会话/步数/工具/用量/终态）、用假 `muse` 二进制跑通的 muse 引擎全流程（提示词文件、环境默认模型/档位落盘、无 DeepSeek key），以及四宿主插件清单的可解析性与版本号一致性。
 
 两项需要真实 DeepSeek key 的端到端测试（会花少量额度）：
 
@@ -362,6 +384,7 @@ codex mcp get harness   # 确认解析出 deno 启动命令、3720 秒工具超�
 deepseek-harness/
 ├── server/                  # harness MCP 服务（Deno，零外部依赖，三宿主共用）
 │   ├── main.ts              #   stdio JSON-RPC 入口 + 9 个工具的 schema
+│   ├── panel.ts             #   工人状态面板（本地网页，dispatch 成功后自动打开）
 │   ├── harness.ts           #   run/任务模型、调度器、九个工具的实现
 │   ├── git.ts               #   worktree、快照基点、checkpoint、diff/落地
 │   └── util.ts              #   路径、进程、环境变量、引擎探测（dsh / claude / muse）、模型与档位解析
@@ -377,13 +400,13 @@ deepseek-harness/
 ├── mcp_config.json          # Antigravity 插件的 MCP 配置（deno + ${PLUGIN_ROOT}）
 ├── cordis.patch.yml         # DSH bundle 挂载行
 ├── locale/                  # DSH 插件中英文元信息
-├── test/                    # unit.ts（离线 16 项，含假 muse 全流程）/ e2e.ts / plugin-smoke.ts（需真实 key）
+├── test/                    # unit.ts（离线 18 项，含假 muse 全流程）/ e2e.ts / plugin-smoke.ts（需真实 key）
 └── icon.svg                 # 插件图标（双叉扇出：一个调度方分出多路工人）
 ```
 
 ## 更新日志
 
-见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v0.4.0**：新增 Muse 工人引擎（`muse exec` 无头）与模型/档位自由选择（别名、全名、前缀限定、跨家族拒绝、环境变量默认、DSH 插件配置页默认项）；新增 Codex 调度方插件（marketplace + 插件清单 + Codex 方言 MCP 配置，含预批准审批模式）。
+见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v0.5.0**：项目改名为「调度与工人」（展示名；插件标识与仓库地址保持不变，现有安装不受影响）；新增工人面板——调度方一发出 `dispatch`，浏览器自动弹出面板，实时显示工人们的工作与休息情况。
 
 ## 许可证
 

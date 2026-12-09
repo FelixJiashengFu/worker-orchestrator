@@ -3,7 +3,7 @@ name: deliver
 description: Deliver a large, splittable coding task faster by running several DeepSeek- or Muse-powered coding agents in parallel, each in its own git worktree, then reviewing, integrating and landing their work with the DeepSeek Harness tools (dispatch, wait, result, retry, integrate, land, cleanup). Use when the user asks to parallelize, fan out, split work across agents or workers, use the DeepSeek harness, DeepSeek workers or Muse workers, or says 并行, 拆分任务, 多 agent, 子 agent, 加速交付, 用 DeepSeek 干活, 用 Muse 干活; also when a task in a git repo clearly breaks into three or more independent parts that each take more than a few minutes.
 ---
 
-# Parallel delivery with DeepSeek Harness
+# Parallel delivery — 调度与工人
 
 You are the orchestrator. Workers are headless coding agents, each in its own worktree on branch `dsh/<run>/<task>`. Three engines exist, fixed per run: DeepSeek Harness headless (engine `dsh`, the default when DSH is installed), the Claude Code CLI pointed at DeepSeek (engine `claude`), or Muse Code headless running Muse models on the machine's Muse sign-in (engine `muse`). They cannot ask you questions, their output is unverified, and their code and prompts go to the engine's provider (DeepSeek, or Meta for muse). You own the split, the review and the final result.
 

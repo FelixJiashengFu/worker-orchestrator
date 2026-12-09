@@ -1,6 +1,6 @@
 {
   "name": "deepseek-harness",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Run large coding tasks faster in Codex: fan out to several DeepSeek- or Muse-powered workers in parallel git worktrees, then review, integrate and land their work as uncommitted changes.",
   "author": {
     "name": "Jiasheng Fu",
@@ -21,7 +21,7 @@
   "skills": "./skills/",
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
-    "displayName": "DeepSeek 并行工人",
+    "displayName": "调度与工人",
     "shortDescription": "把大任务拆给多个 DeepSeek / Muse 工人并行完成，统一审核、集成、落地。",
     "longDescription": "DeepSeek Harness 的 Codex 调度方插件：dispatch 多个工人到各自的 git worktree 并行干活（DeepSeek 引擎 dsh/claude，或 Muse 引擎 muse），用 wait/result 审阅、retry 返工、integrate 集成，land 把结果写回工作区（只改文件、不替你提交），cleanup 收尾。工人模型与推理档位可按任务自由选择（flash/pro、spark/ember/wonder 或任意完整模型 id）。",
     "developerName": "Jiasheng Fu",

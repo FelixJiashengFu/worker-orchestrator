@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "deepseek-harness",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Deliver large, splittable coding tasks faster: run several DeepSeek- or Muse-powered coding agents in parallel git worktrees, then review, integrate and land their work.",
   "author": {
     "name": "Jiasheng Fu",
