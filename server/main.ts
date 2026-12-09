@@ -4,7 +4,7 @@ import * as H from "./harness.ts";
 import { ensurePanel, shutdownPanel } from "./panel.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 
 const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines: DSH headless (DeepSeek, the default when DSH is installed), Claude Code CLI pointed at DeepSeek, or Muse Code (muse exec) running Muse models on the machine's Muse sign-in. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Flow: dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Their output is unverified: review diffs and run checks before landing. Code and prompts go to the worker engine's provider (DeepSeek, or Meta for muse workers). The deliver skill has the full workflow.`;
 

@@ -1,13 +1,13 @@
 {
   "name": "deepseek-harness",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Run large coding tasks faster in Codex: fan out to several DeepSeek- or Muse-powered workers in parallel git worktrees, then review, integrate and land their work as uncommitted changes.",
   "author": {
     "name": "Jiasheng Fu",
     "url": "https://github.com/FelixJiashengFu"
   },
-  "homepage": "https://github.com/FelixJiashengFu/deepseek-harness",
-  "repository": "https://github.com/FelixJiashengFu/deepseek-harness",
+  "homepage": "https://github.com/FelixJiashengFu/Head-worker",
+  "repository": "https://github.com/FelixJiashengFu/Head-worker",
   "license": "MIT",
   "keywords": [
     "deepseek",
@@ -31,7 +31,7 @@
       "Read",
       "Write"
     ],
-    "websiteURL": "https://github.com/FelixJiashengFu/deepseek-harness",
+    "websiteURL": "https://github.com/FelixJiashengFu/Head-worker",
     "defaultPrompt": [
       "用 DeepSeek 并行把这个大任务拆开完成",
       "把这个任务拆给多个工人并行做，然后集成落地"

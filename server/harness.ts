@@ -3,6 +3,7 @@
 // "dsh", the default when DSH is installed), `claude -p` against DeepSeek (engine "claude"), or
 // `muse exec` against Meta's Muse models (engine "muse").
 
+import { dirname } from "node:path";
 import * as G from "./git.ts";
 import {
   cleanEnv,
@@ -76,6 +77,15 @@ interface CheckResult {
   command: string;
 }
 
+interface WorkerSettings {
+  model: string;
+  effort: string;
+}
+
+interface PanelSettings extends WorkerSettings {
+  revision: string;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -86,6 +96,7 @@ export interface Task {
   engine: Engine;
   model: string;
   effort: string;
+  panelSettingsRevision?: string;
   maxTurns?: number;
   timeoutMin: number;
   branch: string;
@@ -255,6 +266,65 @@ function getTask(run: Run, id: string): Task {
   const t = run.tasks.find((x) => x.id === id);
   if (!t) throw new Error(`Run ${run.id} has no task ${id}. Tasks: ${run.tasks.map((x) => x.id).join(", ")}`);
   return t;
+}
+
+// The panel can belong to another process. Exchange settings in a separate file so neither
+// process overwrites the worker's progress in run.json. A revision applies at most once.
+const panelSettingsPath = (runId: string, taskId: string) => join(runDir(runId), `${taskId}.settings.json`);
+
+function pendingPanelSettings(run: Run, task: Task): PanelSettings | undefined {
+  try {
+    const settings = JSON.parse(Deno.readTextFileSync(panelSettingsPath(run.id, task.id))) as PanelSettings;
+    if (settings.revision !== task.panelSettingsRevision) return settings;
+  } catch { /* no settings to apply */ }
+}
+
+function applyPanelSettings(run: Run, task: Task): boolean {
+  const settings = pendingPanelSettings(run, task);
+  if (!settings) return false;
+  const changed = task.model !== settings.model || task.effort !== settings.effort;
+  task.model = settings.model;
+  task.effort = settings.effort;
+  task.panelSettingsRevision = settings.revision;
+  return changed;
+}
+
+export function setPanelWorkerSettings(
+  runId: string,
+  taskId: string,
+  settings: WorkerSettings,
+): { settings: WorkerSettings } | { status: 400 | 404 | 409; error: string } {
+  let run: Run;
+  try {
+    run = JSON.parse(Deno.readTextFileSync(join(runDir(runId), "run.json")));
+  } catch (e) {
+    if (e instanceof Deno.errors.NotFound) return { status: 404, error: "找不到这次任务。" };
+    if (e instanceof SyntaxError) return { status: 409, error: "任务状态正在更新，请重试。" };
+    throw e;
+  }
+  const task = run.tasks.find((item) => item.id === taskId);
+  if (!task || run.cleaned) return { status: 404, error: "找不到这个工人，任务可能已清理。" };
+  let model: string;
+  try {
+    model = resolveWorkerModel(task.engine, settings.model);
+  } catch {
+    return { status: 400, error: "请选择与本任务引擎匹配的模型。" };
+  }
+  const normalized = { model, effort: settings.effort };
+  const current = pendingPanelSettings(run, task) ?? task;
+  if (current.model === model && current.effort === settings.effort) return { settings: normalized };
+  const revision = crypto.randomUUID();
+  const destination = panelSettingsPath(runId, taskId);
+  const temp = `${destination}.${revision}.tmp`;
+  try {
+    Deno.writeTextFileSync(temp, JSON.stringify({ ...normalized, revision }), { createNew: true });
+    Deno.renameSync(temp, destination);
+  } catch (e) {
+    if (exists(temp)) Deno.removeSync(temp);
+    if (e instanceof Deno.errors.NotFound) return { status: 404, error: "任务已清理。" };
+    throw e;
+  }
+  return { settings: normalized };
 }
 
 function newRunId(): string {
@@ -625,10 +695,15 @@ function museLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: 
 async function runWorker(run: Run, t: Task) {
   // Muse workers bill to the machine's Muse sign-in, not to a DeepSeek key.
   const key = t.engine === "muse" ? "" : await deepseekKey();
+  const settingsChanged = applyPanelSettings(run, t);
+  const wasResuming = !!(t.resume && t.sessionId);
+  const resume = wasResuming && !settingsChanged;
+  let input = t.pendingInput ?? taskPrompt(t);
+  if (wasResuming && settingsChanged && t.pendingInput) {
+    input = `${taskPrompt(t)}\n\nThe previous attempt's changes are already in this worktree. Continue from them.\n\n${t.pendingInput}`;
+  }
   const a: Attempt = { n: t.attempts.length + 1, startedAt: Date.now() };
   t.attempts.push(a);
-  const resume = !!(t.resume && t.sessionId);
-  const input = t.pendingInput ?? taskPrompt(t);
   t.pendingInput = undefined;
   t.resume = false;
   t.timedOut = false;
@@ -839,6 +914,7 @@ export interface PanelTask {
   outOfScope: number;
   model: string;
   effort: string;
+  nextSettings?: WorkerSettings;
   error?: string;
 }
 
@@ -897,7 +973,10 @@ export function panelSnapshot(): PanelSnapshot {
       } catch { /* not a run */ }
     }
   } catch { /* no state dir yet */ }
-  for (const r of runs.values()) byId.set(r.id, r);
+  for (const r of runs.values()) {
+    const saved = byId.get(r.id);
+    if (saved ? saved.owner === r.owner : r.owner === Deno.pid) byId.set(r.id, r);
+  }
   const recent = [...byId.values()].filter((r) => !r.cleaned).sort((a, b) => b.createdAt - a.createdAt).slice(0, 8);
   return {
     generatedAt: Date.now(),
@@ -905,6 +984,10 @@ export function panelSnapshot(): PanelSnapshot {
       const counts: Record<PanelPhase, number> = { working: 0, resting: 0, done: 0, failed: 0 };
       const tasks: PanelTask[] = run.tasks.map((t) => {
         const { phase, label } = panelPhase(t);
+        const next = pendingPanelSettings(run, t);
+        const nextSettings = next && (next.model !== t.model || next.effort !== t.effort)
+          ? { model: next.model, effort: next.effort }
+          : undefined;
         counts[phase]++;
         return {
           id: t.id,
@@ -923,6 +1006,7 @@ export function panelSnapshot(): PanelSnapshot {
           outOfScope: t.outOfScope?.length ?? 0,
           model: t.model,
           effort: t.effort,
+          ...(nextSettings ? { nextSettings } : {}),
           ...(t.error ? { error: clip(t.error.split("\n")[0], 140) } : {}),
         };
       });
@@ -1228,12 +1312,15 @@ export async function retry(a: { runId: string; taskId: string; feedback: string
   const verifyNote = t.verifyResult && !t.verifyResult.ok
     ? `\n\nThe check \`${t.verifyResult.command}\` failed (exit ${t.verifyResult.code}). Last output:\n\`\`\`\n${t.verifyResult.tail}\n\`\`\``
     : "";
-  const fresh = a.fresh || !t.sessionId;
+  const model = a.model ? resolveWorkerModel(t.engine, a.model) : undefined;
+  // Explicit retry parameters override an earlier panel selection for the same fields.
+  const panelChanged = applyPanelSettings(run, t);
+  const fresh = a.fresh || !t.sessionId || panelChanged;
   t.pendingInput = fresh
     ? `${taskPrompt(t)}\n\n## Feedback on the previous attempt\nThe previous attempt's changes are already in this worktree; continue from them.\n\n${a.feedback.trim()}${verifyNote}`
     : `Feedback from the orchestrator on your work:\n\n${a.feedback.trim()}${verifyNote}\n\nFix this in the same worktree, check again, and end with an updated report.`;
   t.resume = !fresh;
-  if (a.model) t.model = resolveWorkerModel(t.engine, a.model);
+  if (model) t.model = model;
   if (a.effort) t.effort = a.effort;
   if (a.timeoutMin) t.timeoutMin = a.timeoutMin;
   t.state = "queued";
@@ -1395,7 +1482,7 @@ export async function land(a: { runId: string; source?: string; dryRun?: boolean
       if (cur === c.oldBlob) {
         if (!a.dryRun) {
           if (c.newBlob) {
-            ensureDir(join(abs, ".."));
+            ensureDir(dirname(abs));
             // Keep the line endings the file already has; new files get git's checkout form.
             const body = await G.catFiltered(root, to, c.path);
             Deno.writeFileSync(abs, curBytes ? withEol(body, eolOf(curBytes)) : body);

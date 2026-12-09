@@ -1,0 +1,710 @@
+/*
+ * Worker panel (调度与工人) — shared stylesheet, linked from panel.ts as /assets/panel.css.
+ *
+ * Light dashboard theme: ink-navy text on a pale icy-blue / lavender ambient gradient.
+ * Cards use translucent solid surfaces with borders and shadows (no imitation glass
+ * material in CSS). The real Liquid Glass card is an upstream WebGL2 island mounted
+ * by other code directly after #summary inside <div class="overview"> in the header;
+ * this file only lays out its container (#glass-stage) and keeps the native counts
+ * (#summary chips) as the fallback until the island signals .glass-ready.
+ */
+
+/* ---------- Design tokens ---------- */
+
+:root {
+  color-scheme: light;
+
+  --ink: #16233f;          /* primary text (ink navy) */
+  --ink-soft: #2b3a5c;     /* headings inside cards, task titles */
+  --muted: #4c5b78;        /* secondary text, still AA on the lightest surfaces */
+  --faint: #5b6b88;        /* footer / least-important text */
+  --border: #c9d4e6;
+  --border-strong: #9fb0cc;
+  --row-border: #e0e7f2;
+
+  --surface: rgba(255, 255, 255, 0.82);  /* run cards over the ambient gradient */
+  --surface-solid: #ffffff;
+  --surface-hover: #eef3fd;
+
+  --blue: #1d4ed8;
+  --blue-strong: #1e40af;
+  --blue-bg: #dbeafe;
+  --lavender: #5b21b6;
+  --lavender-bg: #ede9fe;
+  --green: #166534;
+  --green-bg: #dcfce7;
+  --red: #991b1b;
+  --red-bg: #fee2e2;
+  --slate: #475569;
+  --slate-bg: #e8edf5;
+
+  --focus: #2563eb;
+
+  --radius-card: 18px;
+  --radius-control: 10px;
+  --shadow-card: 0 6px 24px rgba(30, 41, 82, 0.08);
+  --shadow-dialog: 0 24px 64px rgba(15, 23, 42, 0.28);
+
+  --content-max: 1060px;   /* same measure the inline stylesheet used for <main> */
+}
+
+/* ---------- Base ---------- */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background-color: #edf1f8;
+  background-image:
+    radial-gradient(1100px 520px at 8% -10%, rgba(125, 180, 255, 0.38), transparent 60%),
+    radial-gradient(900px 480px at 92% -12%, rgba(196, 181, 253, 0.42), transparent 62%),
+    radial-gradient(1200px 700px at 50% 115%, rgba(167, 139, 250, 0.22), transparent 60%),
+    linear-gradient(180deg, #f4f7fd 0%, #edf1f9 45%, #e9edf8 100%);
+  background-attachment: fixed;
+}
+
+::selection {
+  background: var(--lavender-bg);
+}
+
+/* ---------- Header ---------- */
+
+/* Match the main column and give the glass a colored backdrop to refract. */
+header {
+  position: relative;
+  padding: 16px 20px 12px;
+  padding-inline: max(20px, calc((100vw - var(--content-max)) / 2 + 20px));
+  background:
+    radial-gradient(ellipse at 16% 95%, #9dc8ff 0, transparent 46%),
+    radial-gradient(ellipse at 89% 90%, #cec0f8 0, transparent 53%),
+    linear-gradient(165deg, #f7faff 5%, #e8efff 96%);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 4px 18px rgba(30, 41, 82, 0.06);
+}
+
+.hrow {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+.sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+#updated {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.conn {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+  vertical-align: 1px;
+}
+
+.conn.ok {
+  background: #16a34a;
+}
+
+.conn.bad {
+  background: #dc2626;
+}
+
+/* ---------- Overview: native counts fallback + glass island stage ---------- */
+
+/* When the upstream island is integrated it sits as
+   <div class="overview"><div id="summary">…</div><div id="glass-stage">…</div></div>.
+   Until it mounts, #glass-stage is empty (hidden) and the chips below remain the
+   visible counts. Once the island adds .glass-ready, the chips are hidden and the
+   island itself provides the counts. This file styles only the stage container;
+   the island's internal layout is tuned by whoever integrates it. */
+.overview {
+  display: block;
+  margin-top: 12px;
+}
+
+.overview:has(.glass-ready) #summary {
+  display: none;
+}
+
+#summary {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+/* Inside .overview the wrapper owns the spacing, so the chips need none. */
+.overview #summary {
+  margin-top: 0;
+}
+
+.chip {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-solid);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--slate);
+}
+
+.chip.work {
+  color: var(--blue-strong);
+  background: #e3ecfd;
+  border-color: #b3c8f5;
+}
+
+.chip.rest {
+  color: var(--slate);
+  background: var(--slate-bg);
+}
+
+.chip.done {
+  color: var(--green);
+  background: var(--green-bg);
+  border-color: #a7d8b9;
+}
+
+.chip.fail {
+  color: var(--red);
+  background: var(--red-bg);
+  border-color: #f0b3b3;
+}
+
+/* Glass island stage: a plain full-width block. No fixed height here — the island
+   owns its own geometry; the parent integration tunes its internals. */
+#glass-stage {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 10px;
+}
+
+#glass-stage:empty {
+  display: none;
+}
+
+/* Glass run board: same column measure as <main id="runs">. Hidden until the
+   island renders its first snapshot and adds .glass-runs-ready to <body>;
+   then the native board is swapped out (it remains the no-JS fallback). */
+#glass-runs {
+  display: none;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 20px 20px 36px;
+}
+
+body.glass-runs-ready #glass-runs {
+  display: block;
+}
+
+body.glass-runs-ready #runs {
+  display: none;
+}
+
+.overview:has(.glass-ready) #glass-stage {
+  margin-top: 0;
+}
+
+#glass-stage > * {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+
+#glass-stage img,
+#glass-stage svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+/* ---------- Run cards ---------- */
+
+main {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 20px 20px 36px;
+}
+
+.run {
+  margin-bottom: 16px;
+  padding: 14px 18px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--row-border);
+}
+
+.run-id {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--blue-bg);
+  color: var(--blue-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.tag.ok {
+  color: var(--green);
+  background: var(--green-bg);
+}
+
+.repo {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rhs {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* ---------- Task rows ---------- */
+
+.task {
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  gap: 12px;
+  align-items: start;
+  padding: 11px 2px;
+  border-bottom: 1px solid var(--row-border);
+}
+
+.task:last-child {
+  border-bottom: none;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.phase-working .dot {
+  background: #2563eb;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.phase-resting .dot {
+  background: #6b7484;
+}
+
+.phase-done .dot {
+  background: #16a34a;
+}
+
+.phase-failed .dot {
+  background: #dc2626;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+.tline {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--slate-bg);
+  color: var(--slate);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.phase-working .pill {
+  background: var(--blue-bg);
+  color: var(--blue-strong);
+}
+
+.phase-done .pill {
+  background: var(--green-bg);
+  color: var(--green);
+}
+
+.phase-failed .pill {
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.ttitle {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tnow {
+  margin-top: 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.tlast {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--muted);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.terr {
+  margin-top: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--red);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.tmeta {
+  max-width: 290px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.next-settings {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--lavender);
+  overflow-wrap: anywhere;
+}
+
+/* Verification verdicts rendered inline inside .tmeta. */
+.vok {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.vbad {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.vskip {
+  color: var(--slate);
+}
+
+/* ---------- Controls ---------- */
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  min-height: 2.25rem;
+  padding: 6px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-solid);
+  color: var(--blue-strong);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+button:hover {
+  background: var(--surface-hover);
+}
+
+button:active {
+  background: var(--blue-bg);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* One clear keyboard-focus ring for every interactive element. */
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.settings-open {
+  margin-top: 6px;
+}
+
+/* ---------- Settings dialog ---------- */
+
+dialog {
+  width: min(430px, calc(100% - 32px));
+  margin: auto;
+  padding: 24px 22px 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  background: linear-gradient(180deg, #ffffff, #f3f6fd);
+  color: var(--ink);
+  box-shadow: var(--shadow-dialog);
+}
+
+dialog::backdrop {
+  background: rgba(22, 31, 54, 0.48);
+}
+
+dialog h2 {
+  margin: 0 0 7px;
+  font-size: 17px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+dialog p {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.settings-fields {
+  display: grid;
+  gap: 12px;
+}
+
+.settings-fields label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.settings-fields input,
+.settings-fields select {
+  width: 100%;
+  min-height: 2.625rem;
+  padding: 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-solid);
+  color: var(--ink);
+  transition: border-color 120ms ease;
+}
+
+.settings-fields input:hover,
+.settings-fields select:hover {
+  border-color: var(--focus);
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* Save is the primary action; cancel stays quiet so the hierarchy reads at a glance. */
+#settings-save {
+  border-color: var(--blue-strong);
+  background: var(--blue);
+  color: #ffffff;
+}
+
+#settings-save:hover {
+  background: var(--blue-strong);
+}
+
+#settings-save:active {
+  background: #172f6e;
+}
+
+#settings-cancel {
+  color: var(--ink-soft);
+}
+
+.settings-error {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+
+.settings-error:empty {
+  display: none;
+}
+
+/* ---------- Empty state and footer ---------- */
+
+.empty {
+  padding: 48px 20px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.empty-title {
+  margin-bottom: 8px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+footer {
+  padding: 0 20px 24px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--faint);
+  text-align: center;
+}
+
+/* ---------- Narrow screens ---------- */
+
+@media (max-width: 760px) {
+  .tmeta {
+    max-width: 230px;
+  }
+}
+
+@media (max-width: 580px) {
+  header {
+    padding: 14px 16px 12px;
+  }
+
+  h1 {
+    font-size: 20px;
+  }
+
+  main {
+    padding: 12px 12px 28px;
+  }
+
+  .run {
+    padding: 12px 12px 8px;
+  }
+
+  .rhs {
+    width: 100%;
+    margin-left: 0;
+    text-align: left;
+  }
+
+  .task {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+
+  .tmeta {
+    grid-column: 2;
+    max-width: none;
+    text-align: left;
+  }
+
+  .settings-open {
+    min-height: 2.75rem;
+  }
+
+  dialog {
+    padding: 20px 16px 16px;
+  }
+
+  .settings-actions button {
+    flex: 1;
+  }
+}
+
+/* ---------- Motion and contrast preferences ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .phase-working .dot {
+    animation: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --muted: #33415e;
+    --faint: #3d4c6a;
+    --border: #8fa1c0;
+    --border-strong: #6b7fa3;
+    --surface: #ffffff;
+  }
+
+  .run {
+    box-shadow: none;
+  }
+}

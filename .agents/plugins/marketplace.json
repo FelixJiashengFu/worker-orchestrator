@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "deepseek-harness",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "description": "把可拆分的大任务分给多个 DeepSeek / Muse 工人并行完成，统一审核、集成、落地。MCP 服务器随插件自带（.codex-plugin/mcp.json），并附 deliver 技能说明完整流程。",
       "source": {
         "source": "local",

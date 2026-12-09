@@ -1,0 +1,96 @@
+// Verify the four host commands start the same packaged MCP and serve the same board assets.
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ensurePanel, shutdownPanel } from "../server/panel.ts";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const sharedEntry = resolve(root, "server/main.ts");
+const files = ["panel.css", "liquid-glass.css", "liquid-glass.js"] as const;
+
+function assert(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message);
+}
+
+function manifest(path: string): { command: string; args: string[]; cwd?: string } {
+  return JSON.parse(Deno.readTextFileSync(resolve(root, path))).mcpServers.harness;
+}
+
+Deno.test("all four host command templates start the shared MCP", async () => {
+  const codex = manifest(".codex-plugin/mcp.json");
+  const dsh = Deno.readTextFileSync(resolve(root, "lib/index.js"));
+  assert(dsh.includes('args: ["run", "-A", "--no-config", "--quiet", join(root, "server", "main.ts")]'), "DSH entry changed");
+  const hosts = [
+    ["Claude Code", manifest(".mcp.json"), "\${CLAUDE_PLUGIN_ROOT}"],
+    ["Antigravity", manifest("mcp_config.json"), "\${PLUGIN_ROOT}"],
+    ["Codex", codex, ""],
+    ["DSH", { command: "deno", args: ["run", "-A", "--no-config", "--quiet", sharedEntry], cwd: undefined }, ""],
+  ] as const;
+  const scratch = Deno.makeTempDirSync({ prefix: "harness-host-parity-" });
+  try {
+    for (const [name, command, pluginRoot] of hosts) {
+      const args = command.args.map((arg) => pluginRoot ? arg.replace(pluginRoot, root.replace(/[\\/]$/, "")) : arg);
+      const cwd = command.cwd ? resolve(root, command.cwd) : scratch;
+      assert(resolve(cwd, args.at(-1)!) === sharedEntry, name + " does not use the common entry");
+      const child = new Deno.Command(command.command, {
+        args,
+        cwd,
+        env: { DS_WORKERS_HOME: scratch, DS_WORKERS_PANEL: "0", DENO_NO_UPDATE_CHECK: "1" },
+        stdin: "piped",
+        stdout: "piped",
+        stderr: "inherit",
+        signal: AbortSignal.timeout(8_000),
+      }).spawn();
+      const writer = child.stdin.getWriter();
+      const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+      try {
+        const requests = [
+          { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "host-parity", version: "1" } } },
+          { id: 2, method: "tools/list", params: {} },
+          { id: 3, method: "tools/call", params: { name: "status", arguments: {} } },
+        ];
+        for (const request of requests) {
+          await writer.write(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", ...request }) + "\n"));
+        }
+        const replies = new Map<number, unknown>();
+        let pending = "";
+        while (replies.size < requests.length) {
+          const chunk = await reader.read();
+          assert(!chunk.done, name + " MCP closed before replying");
+          const lines = (pending + chunk.value).split("\n");
+          pending = lines.pop() ?? "";
+          for (const line of lines) {
+            const reply = JSON.parse(line);
+            assert(!reply.error && reply.result, name + " returned " + line);
+            replies.set(reply.id, reply.result);
+          }
+        }
+        const tools = (replies.get(2) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
+        assert(tools.join() === "cancel,cleanup,dispatch,integrate,land,result,retry,status,wait", name + " exposes different tools");
+      } finally {
+        await writer.close().catch(() => {});
+        await reader.cancel().catch(() => {});
+        await child.status;
+      }
+    }
+  } finally {
+    Deno.removeSync(scratch, { recursive: true });
+  }
+});
+
+Deno.test("the shared panel serves packaged Liquid Glass and model settings", async () => {
+  try {
+    const panel = await ensurePanel({ port: 0, open: false });
+    assert(panel, "panel failed to bind");
+    const response = await fetch(panel.baseUrl);
+    const html = await response.text();
+    assert(response.ok && html.includes('id="settings-form"'), "shared page has no model editor");
+    for (const file of files) {
+      assert(html.includes("/assets/" + file), "shared page does not load " + file);
+      const asset = await fetch(new URL("assets/" + file, panel.baseUrl));
+      const body = await asset.arrayBuffer();
+      assert(asset.ok && body.byteLength > 0, file + " is missing from panel server");
+    }
+  } finally {
+    await shutdownPanel();
+  }
+});

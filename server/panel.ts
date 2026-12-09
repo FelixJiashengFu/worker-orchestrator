@@ -5,8 +5,8 @@
 // Controlled by env: DS_WORKERS_PANEL=0 disables, DS_WORKERS_PANEL_OPEN=0 keeps it headless,
 // DS_WORKERS_PANEL_PORT picks the port (default 37421; 0 = ephemeral, for tests).
 
-import { panelSnapshot } from "./harness.ts";
-import { log } from "./util.ts";
+import { panelSnapshot, setPanelWorkerSettings } from "./harness.ts";
+import { EFFORT_TIERS, log, MUSE_MODEL_ALIASES, resolveWorkerModel } from "./util.ts";
 
 export interface PanelInfo {
   port: number;
@@ -24,7 +24,8 @@ export function panelEnabled(): boolean {
 }
 
 function envPort(): number {
-  const n = Number(Deno.env.get("DS_WORKERS_PANEL_PORT") ?? "");
+  const value = Deno.env.get("DS_WORKERS_PANEL_PORT")?.trim();
+  const n = value ? Number(value) : DEFAULT_PORT;
   return Number.isFinite(n) && n >= 0 && n <= 65535 ? Math.floor(n) : DEFAULT_PORT;
 }
 
@@ -42,15 +43,70 @@ function openBrowser(url: string): boolean {
   }
 }
 
-function handler(req: Request): Response {
-  if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
+function settingsError(status: number, error: string): Response {
+  return Response.json({ error }, { status });
+}
+
+async function updateSettings(req: Request, url: URL, runId: string, taskId: string): Promise<Response> {
+  if (req.method !== "PUT") return settingsError(405, "请使用 PUT 保存设置。");
+  // The browser may only save from this loopback page. Reject other origins and DNS rebinding.
+  if (!["127.0.0.1", "localhost"].includes(url.hostname) || req.headers.get("Origin") !== url.origin) {
+    return settingsError(403, "请从本机工人面板保存设置。");
+  }
+  if (req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    return settingsError(415, "设置必须以 JSON 提交。");
+  }
+  let body: { model?: unknown; effort?: unknown } | null;
+  try {
+    const raw = await req.text();
+    if (raw.length > 1024) return settingsError(413, "设置内容太长。");
+    body = JSON.parse(raw);
+  } catch {
+    return settingsError(400, "设置格式无效。");
+  }
+  const model = typeof body?.model === "string" ? body.model.trim() : "";
+  const effort = body?.effort;
+  if (!model || model.length > 128 || typeof effort !== "string" || !(EFFORT_TIERS as readonly string[]).includes(effort)) {
+    return settingsError(400, "请输入模型，并选择有效的推理档位。");
+  }
+  try {
+    const result = setPanelWorkerSettings(runId, taskId, { model, effort });
+    return "error" in result ? settingsError(result.status, result.error) : Response.json(result);
+  } catch (e) {
+    log("panel settings save failed", String(e));
+    return settingsError(500, "保存失败，请重试。");
+  }
+}
+
+const ASSETS = new Map([
+  ["/assets/panel.css", { path: "./panel.css", contentType: "text/css; charset=utf-8" }],
+  ["/assets/liquid-glass.css", { path: "./panel-assets/liquid-glass.css", contentType: "text/css; charset=utf-8" }],
+  ["/assets/liquid-glass.js", { path: "./panel-assets/liquid-glass.js", contentType: "text/javascript; charset=utf-8" }],
+]);
+
+async function serveAsset(asset: { path: string; contentType: string }): Promise<Response> {
+  try {
+    const file = await Deno.readFile(new URL(asset.path, import.meta.url));
+    return new Response(file, { headers: { "content-type": asset.contentType, "cache-control": "no-cache" } });
+  } catch (e) {
+    if (e instanceof Deno.errors.NotFound) return new Response("not found", { status: 404 });
+    throw e;
+  }
+}
+
+function handler(req: Request): Response | Promise<Response> {
   const url = new URL(req.url);
+  const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
+  if (settings) return updateSettings(req, url, settings[1], settings[2]);
+  if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
   if (url.pathname === "/" || url.pathname === "/index.html") {
     return new Response(HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
   }
   if (url.pathname === "/api/status") {
     return Response.json(panelSnapshot());
   }
+  const asset = ASSETS.get(url.pathname);
+  if (asset) return serveAsset(asset);
   return new Response("not found", { status: 404 });
 }
 
@@ -100,51 +156,10 @@ const HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>调度与工人 · 工人面板</title>
-<style>
-:root{color-scheme:dark}
-*{box-sizing:border-box}
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#0f1115;color:#e8ebf0}
-header{position:sticky;top:0;background:rgba(15,17,21,.92);backdrop-filter:blur(6px);border-bottom:1px solid #242a35;padding:14px 20px 10px;z-index:2}
-h1{margin:0;font-size:20px;letter-spacing:.02em}
-.sub{color:#8a93a3;font-size:12px;margin-top:2px}
-.hrow{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
-#updated{color:#8a93a3;font-size:12px}
-.conn{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;margin-right:6px}
-.conn.ok{background:#2fbf71}.conn.bad{background:#f2555a}
-#summary{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.chip{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid #2b3342;background:#171a21}
-.chip.work{color:#9db4ff;border-color:#3350b8}.chip.rest{color:#aab3c2}.chip.done{color:#7fe0ab;border-color:#1f6b45}.chip.fail{color:#ff9a9e;border-color:#7a2b30}
-main{padding:16px 20px 32px;max-width:1060px;margin:0 auto}
-.run{background:#14171e;border:1px solid #242a35;border-radius:12px;padding:12px 14px;margin-bottom:14px}
-.run-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid #20262f;padding-bottom:8px;margin-bottom:4px}
-.run-id{font-weight:700;font-size:14px}
-.tag{font-size:11px;color:#9db4ff;background:#1b2440;border-radius:6px;padding:2px 7px}
-.tag.ok{color:#7fe0ab;background:#12291c}
-.repo{color:#aab3c2;font-size:12px}
-.rhs{margin-left:auto;color:#8a93a3;font-size:12px}
-.task{display:grid;grid-template-columns:14px 1fr auto;gap:10px;align-items:start;padding:9px 2px;border-bottom:1px solid #1b2029}
-.task:last-child{border-bottom:none}
-.dot{width:9px;height:9px;border-radius:50%;margin-top:6px;background:#555}
-.phase-working .dot{background:#4d6bfe;animation:pulse 1.2s ease-in-out infinite}
-.phase-resting .dot{background:#6b7484}
-.phase-done .dot{background:#2fbf71}
-.phase-failed .dot{background:#f2555a}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
-.tline{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
-.pill{font-size:11px;padding:2px 8px;border-radius:999px;background:#232a38;color:#c8d0de}
-.phase-working .pill{background:#1d2f6e;color:#c3d2ff}
-.phase-done .pill{background:#123324;color:#8fe6b6}
-.phase-failed .pill{background:#3d1518;color:#ffa3a7}
-.ttitle{color:#aab3c2;font-size:13px}
-.tnow{color:#d6dbe4;font-size:13px;margin-top:3px;word-break:break-word}
-.tlast{color:#7d8595;font-size:12px;margin-top:2px;word-break:break-word}
-.terr{color:#ff9a9e;font-size:12px;margin-top:2px;word-break:break-word}
-.tmeta{color:#8a93a3;font-size:12px;text-align:right;max-width:290px;line-height:1.7}
-.vok{color:#7fe0ab}.vbad{color:#ff9a9e}.vskip{color:#aab3c2}
-.empty{border:1px dashed #2b3342;border-radius:12px;padding:44px 20px;text-align:center;color:#8a93a3}
-.empty-title{font-size:17px;color:#d6dbe4;margin-bottom:8px}
-footer{color:#5c6575;font-size:12px;text-align:center;padding:0 20px 22px}
-</style>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/panel.css">
+<link rel="stylesheet" href="/assets/liquid-glass.css">
+<script defer src="/assets/liquid-glass.js"></script>
 </head>
 <body>
 <header>
@@ -152,22 +167,58 @@ footer{color:#5c6575;font-size:12px;text-align:center;padding:0 20px 22px}
 <div><h1>调度与工人</h1><div class="sub">工人面板 · 工作与休息情况 · DeepSeek Harness</div></div>
 <div id="updated"><span class="conn" id="conn"></span>连接中…</div>
 </div>
-<div id="summary"></div>
+<div class="overview"><div id="summary"></div><div id="glass-stage"></div></div>
 </header>
 <main id="runs"></main>
+<div id="glass-runs"></div>
+<div id="glass-dialog"></div>
 <footer>面板由 harness 服务在本机提供（127.0.0.1），数据每秒刷新；关闭网页不会影响工人，浏览器里重新打开本页即可。</footer>
+<dialog id="settings" aria-labelledby="settings-title" aria-describedby="settings-note">
+<form id="settings-form">
+<h2 id="settings-title">更换模型和档位</h2>
+<p id="settings-note">设置在工人下一次启动或重试时生效。</p>
+<div class="settings-fields">
+<label>模型<input name="model" list="worker-models" maxlength="128" required autofocus></label>
+<datalist id="worker-models"></datalist>
+<label>推理档位<select name="effort" required></select></label>
+</div>
+<div class="settings-error" id="settings-error" role="alert"></div>
+<div class="settings-actions">
+<button id="settings-cancel" type="button">取消</button>
+<button id="settings-save" type="submit">保存设置</button>
+</div>
+</form>
+</dialog>
 <script>
 var updated=document.getElementById('updated');
+var runsEl=document.getElementById('runs');
+var dialog=document.getElementById('settings');
+var form=document.getElementById('settings-form');
+var modelField=form.elements.namedItem('model');
+var effortField=form.elements.namedItem('effort');
+var saveButton=document.getElementById('settings-save');
+var cancelButton=document.getElementById('settings-cancel');
+var errorEl=document.getElementById('settings-error');
+var latest, editor, previousMarkup, pollId=0;
+var modelOptions=${JSON.stringify({
+  muse: Object.values(MUSE_MODEL_ALIASES),
+  dsh: ["flash", "pro"].map((m) => resolveWorkerModel("dsh", m)),
+  claude: ["flash", "pro"].map((m) => resolveWorkerModel("claude", m)),
+})};
+var effortOptions=${JSON.stringify(EFFORT_TIERS)};
+effortOptions.forEach(function(e){effortField.add(new Option(e,e));});
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function fmtMs(ms){if(!ms)return '0s';var s=Math.round(ms/1000);if(s<60)return s+'s';var m=Math.floor(s/60);if(m<60)return m+'m'+String(s%60).padStart(2,'0')+'s';return Math.floor(m/60)+'h'+String(m%60).padStart(2,'0')+'m';}
 function verifyLabel(v){return v==='passed'?' <span class="vok">检查通过</span>':v==='failed'?' <span class="vbad">检查失败</span>':v==='skipped'?' <span class="vskip">检查跳过</span>':'';}
 function render(snap){
+  latest=snap;
   var totals={working:0,resting:0,done:0,failed:0};
   (snap.runs||[]).forEach(function(r){['working','resting','done','failed'].forEach(function(k){totals[k]+=r.counts[k]||0;});});
   document.getElementById('summary').innerHTML='<span class="chip work">工作中 '+totals.working+'</span><span class="chip rest">休息待命 '+totals.resting+'</span><span class="chip done">已完工 '+totals.done+'</span><span class="chip fail">异常 '+totals.failed+'</span>';
-  var el=document.getElementById('runs');
-  if(!snap.runs||!snap.runs.length){el.innerHTML='<div class="empty"><div class="empty-title">还没有工人开工</div><div>调度方发出 dispatch 后，这里会立刻出现工人们的工作与休息情况。</div></div>';return;}
-  el.innerHTML=snap.runs.map(function(r){
+  document.dispatchEvent(new CustomEvent('worker-panel-summary',{detail:totals}));
+  document.dispatchEvent(new CustomEvent('worker-panel-snapshot',{detail:snap}));
+  if(dialog.open)return;
+  var markup=(snap.runs||[]).map(function(r){
     var repoBase=String(r.repo||'').replace(/\\\\/g,'/').replace(/\\/+$/,'').split('/').pop()||r.repo;
     var head='<div class="run-head"><span class="run-id">'+esc(r.id)+'</span><span class="tag">'+esc(r.engineLabel)+' 工人</span><span class="repo">'+esc(repoBase)+'</span>'+(r.landed?'<span class="tag ok">已落地</span>':'')+'<span class="rhs">墙钟 '+fmtMs(r.wallMs)+' · 工人合计 '+fmtMs(r.workerMs)+(r.ratio?' · '+r.ratio.toFixed(1)+'x 并行':'')+'</span></div>';
     var rows=r.tasks.map(function(t){
@@ -177,23 +228,94 @@ function render(snap){
       if(t.tools)meta.push(t.tools+' 次工具');
       if(t.changed)meta.push(t.changed+' 文件');
       if(t.model)meta.push(esc(t.model));
-      return '<div class="task phase-'+esc(t.phase)+'"><span class="dot"></span><div><div class="tline"><span class="pill">'+esc(t.phaseLabel)+'</span><b>'+esc(t.id)+'</b><span class="ttitle">'+esc(t.title)+'</span></div><div class="tnow">'+esc(t.now)+'</div>'+(t.lastText?'<div class="tlast">'+esc(t.lastText)+'</div>':'')+(t.error?'<div class="terr">'+esc(t.error)+'</div>':'')+'</div><div class="tmeta">'+meta.join(' · ')+verifyLabel(t.verify)+(t.outOfScope?' · <span class="vbad">'+t.outOfScope+' 越界文件</span>':'')+'</div></div>';
+      if(t.effort)meta.push('请求档位 '+esc(t.effort));
+      var next=t.nextSettings;
+      var pending=next?'<div class="next-settings">下次启动：'+esc(next.model)+' · '+esc(next.effort)+'</div>':'';
+      var edit='<button type="button" class="settings-open" data-run="'+esc(r.id)+'" data-task="'+esc(t.id)+'" aria-label="'+esc(t.id)+' 更换模型和档位">更换模型和档位</button>';
+      return '<div class="task phase-'+esc(t.phase)+'"><span class="dot"></span><div><div class="tline"><span class="pill">'+esc(t.phaseLabel)+'</span><b>'+esc(t.id)+'</b><span class="ttitle">'+esc(t.title)+'</span></div><div class="tnow">'+esc(t.now)+'</div>'+(t.lastText?'<div class="tlast">'+esc(t.lastText)+'</div>':'')+(t.error?'<div class="terr">'+esc(t.error)+'</div>':'')+'</div><div class="tmeta">'+meta.join(' · ')+verifyLabel(t.verify)+(t.outOfScope?' · <span class="vbad">'+t.outOfScope+' 越界文件</span>':'')+pending+'<div>'+edit+'</div></div></div>';
     }).join('');
     return '<section class="run">'+head+rows+'</section>';
   }).join('');
+  if(!markup)markup='<div class="empty"><div class="empty-title">还没有工人开工</div><div>调度方发出 dispatch 后，这里会立刻出现工人们的工作与休息情况。</div></div>';
+  if(markup===previousMarkup)return;
+  var active=document.activeElement?.closest('.settings-open');
+  var focus=active&&active.dataset;
+  runsEl.innerHTML=markup;
+  previousMarkup=markup;
+  if(focus)Array.from(runsEl.querySelectorAll('.settings-open')).find(function(b){
+    return b.dataset.run===focus.run&&b.dataset.task===focus.task;
+  })?.focus({preventScroll:true});
 }
+runsEl.addEventListener('click',function(event){
+  var button=event.target.closest('.settings-open');
+  if(!button||!latest)return;
+  var run=latest.runs.find(function(item){return item.id===button.dataset.run;});
+  var task=run?.tasks.find(function(item){return item.id===button.dataset.task;});
+  if(!task)return;
+  var values=task.nextSettings||task;
+  editor={runId:run.id,taskId:task.id};
+  document.getElementById('settings-title').textContent=task.id+' · 更换模型和档位';
+  var engine=run.engine||(task.model.startsWith('muse-')?'muse':'dsh');
+  var options=new Set([values.model].concat(modelOptions[engine]||[]));
+  document.getElementById('worker-models').replaceChildren(...Array.from(options,function(model){
+    return new Option(model,model);
+  }));
+  modelField.value=values.model;
+  effortField.value=values.effort;
+  errorEl.textContent='';
+  dialog.showModal();
+});
+cancelButton.addEventListener('click',function(){dialog.close();});
+dialog.addEventListener('cancel',function(event){if(saveButton.disabled)event.preventDefault();});
+form.addEventListener('submit',async function(event){
+  event.preventDefault();
+  if(saveButton.disabled)return;
+  saveButton.disabled=true;
+  cancelButton.disabled=true;
+  errorEl.textContent='';
+  try{
+    var url='/api/runs/'+encodeURIComponent(editor.runId)+'/tasks/'+encodeURIComponent(editor.taskId)+'/settings';
+    var r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      model:modelField.value,effort:effortField.value
+    })});
+    var reply=await r.json();
+    if(!r.ok){errorEl.textContent=reply.error;return;}
+    dialog.close();
+    await tick();
+  }catch(e){errorEl.textContent='无法保存，请检查面板连接后重试。';}
+  finally{saveButton.disabled=false;cancelButton.disabled=false;}
+});
 async function tick(){
+  var poll=++pollId;
   try{
     var r=await fetch('/api/status');
     var s=await r.json();
+    if(poll!==pollId)return;
     render(s);
     document.getElementById('conn').className='conn ok';
     updated.childNodes[1].textContent='更新于 '+new Date().toLocaleTimeString();
   }catch(e){
+    if(poll!==pollId)return;
     document.getElementById('conn').className='conn bad';
     updated.childNodes[1].textContent='连接中断，重试中…';
   }
 }
+document.addEventListener('worker-settings-open',function(event){
+  var d=event.detail||{};
+  if(!latest)return;
+  var run=latest.runs.find(function(item){return item.id===d.runId;});
+  var task=run?.tasks.find(function(item){return item.id===d.taskId;});
+  if(!run||!task)return;
+  var values=task.nextSettings||task;
+  var engine=run.engine||(task.model&&task.model.startsWith('muse-')?'muse':'dsh');
+  var options=Array.from(new Set([values.model].concat(modelOptions[engine]||[])));
+  document.dispatchEvent(new CustomEvent('worker-settings-dialog',{detail:{
+    runId:run.id,taskId:task.id,title:task.id+' · 更换模型和档位',
+    model:values.model,effort:values.effort,
+    modelOptions:options,effortOptions:effortOptions
+  }}));
+});
+document.addEventListener('worker-panel-refresh',function(){tick();});
 tick();setInterval(tick,1000);
 </script>
 </body>

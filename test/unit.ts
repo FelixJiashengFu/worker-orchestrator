@@ -288,26 +288,36 @@ Deno.test("dispatch rejects models from the other family", async () => {
 });
 
 Deno.test({
-  name: "muse engine runs a fake muse binary end to end",
+  name: "muse engine runs a fake muse binary and lands new files",
   ignore: U.IS_WIN,
   fn: async () => {
     const script = `${scratch}/fake-muse.sh`;
     Deno.writeTextFileSync(script, `#!/bin/sh
 prompt_file=""
 workspace=""
+model=""
+effort=""
+session="fresh"
 while [ $# -gt 0 ]; do
   case "$1" in
     --prompt-file) prompt_file="$2"; shift 2;;
     --workspace) workspace="$2"; shift 2;;
+    --model) model="$2"; shift 2;;
+    --reasoning-effort) effort="$2"; shift 2;;
+    --session-id) session="$2"; shift 2;;
     *) shift;;
   esac
 done
 cat "$prompt_file" > "$workspace/prompt-seen.txt"
 mkdir -p "$workspace/src"
 printf 'export const made = true;\\n' > "$workspace/src/made.ts"
+printf 'root marker\\n' > "$workspace/marker.txt"
+mkdir -p "$workspace/new"
+printf 'nested marker\\n' > "$workspace/new/marker.txt"
 emit() { printf '%s\\n' "$1"; }
 emit '{"payload_type":"run.model.configured","stream":{"kind":"session","id":"fake-session-1"},"payload":{"model_id":"muse-spark-1.3"}}'
 emit '{"payload_type":"task.lifecycle.proposed","stream":{"kind":"session","id":"fake-session-1"},"payload":{"event":{"task_kind":"model.meta.response"}}}'
+printf '{"payload_type":"run.output.delta","payload":{"text":"settings: %s %s %s"}}\\n' "$model" "$effort" "$session"
 emit '{"payload_type":"run.output.delta","stream":{"kind":"session","id":"fake-session-1"},"payload":{"text":"fake report"}}'
 emit '{"payload_type":"tool.result","stream":{"kind":"session","id":"fake-session-1"},"payload":{"correlation_facts":{"tool_name":"write_file","outcome":"success"},"text":"wrote src/made.ts"}}'
 emit '{"payload_type":"run.usage","stream":{"kind":"session","id":"fake-session-1"},"payload":{"models":[{"model":"muse-spark-1.3","input_tokens":100,"output_tokens":20,"cached_tokens":30}]}}'
@@ -315,6 +325,7 @@ emit '{"payload_type":"run.terminal.completed","stream":{"kind":"session","id":"
 `);
     Deno.chmodSync(script, 0o755);
     const savedKey = Deno.env.get("DEEPSEEK_API_KEY");
+    const P = await import("../server/panel.ts");
     Deno.env.set("DS_WORKERS_MUSE", script);
     Deno.env.set("DS_WORKERS_MODEL", "spark");
     Deno.env.set("DS_WORKERS_EFFORT", "low");
@@ -323,8 +334,11 @@ emit '{"payload_type":"run.terminal.completed","stream":{"kind":"session","id":"
       const d = await H.dispatch({
         repo,
         engine: "muse",
-        verify: "test -f src/made.ts",
-        tasks: [{ id: "fakemuse", title: "fake", prompt: "Create src/made.ts exporting made=true.", files: ["src/made.ts"] }],
+        verify: "test -f src/made.ts && test -f marker.txt && test -f new/marker.txt",
+        tasks: [{
+          id: "fakemuse", title: "fake", prompt: "Create src/made.ts exporting made=true.",
+          files: ["src/made.ts", "marker.txt", "new/marker.txt"],
+        }],
       });
       const runId = d.match(/run (\S+);/)![1];
       const w = await H.wait({ runId, timeoutSec: 30 });
@@ -341,8 +355,49 @@ emit '{"payload_type":"run.terminal.completed","stream":{"kind":"session","id":"
       const promptSeen = Deno.readTextFileSync(U.join(U.STATE_HOME, "runs", runId, "fakemuse.prompt.txt"));
       ok(promptSeen.startsWith("You are worker"), "worker rules are prepended to the muse prompt file");
       ok(promptSeen.includes("Create src/made.ts"), "task prompt present in the prompt file");
-      await H.cleanup({ runId, force: true, deleteLogs: true });
+
+      const panel = (await P.ensurePanel({ port: 0, open: false }))!;
+      const endpoint = `${panel.baseUrl}api/runs/${runId}/tasks/fakemuse/settings`;
+      const saveSettings = (model: string, effort: string, origin = new URL(panel.baseUrl).origin) =>
+        fetch(endpoint, {
+          method: "PUT",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({ model, effort }),
+        });
+      for (const [response, expected] of [
+        [await saveSettings("ember", "high", "https://another-origin.example"), 403],
+        [await saveSettings("deepseek-v4-pro", "high"), 400],
+        [await saveSettings("ember", "invalid"), 400],
+      ] as const) {
+        eq(response.status, expected);
+        await response.json();
+      }
+      const submitted = await saveSettings("ember", "high");
+      eq(submitted.status, 200);
+      eq(await submitted.json(), { settings: { model: "muse-ember-1.1", effort: "high" } });
+      const pending = H.panelSnapshot().runs.find((item) => item.id === runId)!.tasks[0];
+      eq(pending.model, "muse-spark-1.3", "saving does not alter the completed attempt");
+      eq(pending.nextSettings, { model: "muse-ember-1.1", effort: "high" });
+      const retry = await H.retry({ runId, taskId: "fakemuse", feedback: "Test the selected settings." });
+      ok(retry.includes("fresh session"), retry);
+      ok((await H.wait({ runId, timeoutSec: 30 })).includes("have finished"));
+      const updated = H.panelSnapshot().runs.find((item) => item.id === runId)!.tasks[0];
+      eq([updated.model, updated.effort, updated.state, updated.nextSettings], ["muse-ember-1.1", "high", "done", undefined]);
+      const log = Deno.readTextFileSync(U.join(U.STATE_HOME, "runs", runId, "fakemuse.jsonl"));
+      ok(log.includes("settings: muse-ember-1.1 high fresh"), "fake CLI received the selected model, effort and a fresh session");
+
+      await H.integrate({ runId });
+      const dryRun = await H.land({ runId, dryRun: true });
+      ok(dryRun.includes("A marker.txt") && dryRun.includes("A new/marker.txt"), dryRun);
+      ok(!U.exists(`${repo}/marker.txt`) && !U.exists(`${repo}/new`), "dry run leaves the working tree alone");
+      await H.land({ runId });
+      eq(Deno.readTextFileSync(`${repo}/marker.txt`), "root marker\n");
+      eq(Deno.readTextFileSync(`${repo}/new/marker.txt`), "nested marker\n");
+      eq(Deno.readTextFileSync(`${repo}/src/made.ts`), "export const made = true;\n");
+      eq(await sh(["rev-parse", "HEAD"], repo), head, "landing leaves HEAD unchanged");
+      await H.cleanup({ runId, deleteLogs: true });
     } finally {
+      await P.shutdownPanel();
       Deno.env.delete("DS_WORKERS_MUSE");
       Deno.env.delete("DS_WORKERS_MODEL");
       Deno.env.delete("DS_WORKERS_EFFORT");
@@ -432,6 +487,26 @@ Deno.test("panel snapshot maps worker states to work/rest phases", () => {
     eq(byId.failed1.error, "boom");
   } finally {
     Deno.removeSync(dir, { recursive: true });
+  }
+});
+
+Deno.test("panel defaults to port 37421 when the port variable is unset or blank", async () => {
+  const P = await import("../server/panel.ts");
+  const savedPort = Deno.env.get("DS_WORKERS_PANEL_PORT");
+  try {
+    Deno.env.delete("DS_WORKERS_PANEL_PORT");
+    eq((await P.ensurePanel({ open: false }))?.port, 37421, "unset port");
+    await P.shutdownPanel();
+    Deno.env.set("DS_WORKERS_PANEL_PORT", "  ");
+    eq((await P.ensurePanel({ open: false }))?.port, 37421, "blank port");
+    await P.shutdownPanel();
+    Deno.env.set("DS_WORKERS_PANEL_PORT", "0");
+    const info = await P.ensurePanel({ open: false });
+    ok(info && info.port > 0 && !info.existed, "explicit zero starts on an available port");
+  } finally {
+    await P.shutdownPanel();
+    if (savedPort === undefined) Deno.env.delete("DS_WORKERS_PANEL_PORT");
+    else Deno.env.set("DS_WORKERS_PANEL_PORT", savedPort);
   }
 });
 

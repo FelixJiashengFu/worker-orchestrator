@@ -1,0 +1,28 @@
+{
+  "name": "dsh-panel-liquid-glass",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Isolated build-time React 19 island that renders the upstream Liquid Glass GlassCard as the worker panel overview. Built output is checked in under server/panel-assets/; there are no runtime Node dependencies.",
+  "scripts": {
+    "fetch": "node scripts/fetch-upstream.mjs",
+    "build": "vite build && tailwindcss -i src/glass.css -o ../server/panel-assets/liquid-glass.css",
+    "typecheck": "tsc --noEmit",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "8.4.2"
+  }
+}

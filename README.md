@@ -9,7 +9,7 @@
 **把大任务拆给多个工人（DeepSeek / Muse 模型）并行完成 —— 每人一个 git worktree，统一审核、集成、落地。**
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.5.0-4D6BFE" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.6.0-4D6BFE" alt="version">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="license">
   <img src="https://img.shields.io/badge/Deno-v2-000000?logo=deno&logoColor=white" alt="Deno v2">
   <img src="https://img.shields.io/badge/调度方-DSH%20·%20Claude%20Code%20·%20Antigravity%20·%20Codex-4D6BFE" alt="orchestrator hosts">
@@ -19,6 +19,11 @@
 Parallel coding workers in isolated git worktrees — DeepSeek models via `dsh`/`claude`, Muse models via `muse`; orchestrators in DeepSeek Harness, Claude Code, Antigravity, and Codex.
 
 </div>
+
+<p align="center">
+  <a href="#工人面板"><img src="docs/images/worker-panel.jpg" alt="工人面板实拍，显示已落地的 Muse 工人任务、模型与档位信息" width="960"></a>
+</p>
+<p align="center"><a href="#安装">安装到四个宿主</a> · <a href="#快速开始">快速试用</a> · <a href="#工人面板">工人面板</a></p>
 
 同一仓库同时是四种插件，四种调度方共用同一份 harness 服务和 `deliver` 技能；工人引擎有三种，模型与推理档位可按任务自由选：
 
@@ -57,7 +62,7 @@ Parallel coding workers in isolated git worktrees — DeepSeek models via `dsh`/
 
 ```mermaid
 flowchart TD
-    O["调度方智能体<br/>DSH / Claude Code / Antigravity"]
+    O["调度方智能体<br/>DSH / Claude Code / Antigravity / Codex"]
     O -->|"dispatch：工作区快照基点<br/>每任务一个 worktree + 分支"| W["工人们并行执行（DeepSeek / Muse 模型）<br/>各自在 worktree 里改代码、自查、跑 verify"]
     W -->|"wait / result：报告、diff、检查结果"| O
     O -->|"不合格 → retry 续接同一工人对话"| W
@@ -89,7 +94,7 @@ flowchart TD
 - **返工 cheap**：`retry` 默认续接同一个工人对话（含它的上下文），失败的检查输出自动附上；实在不行才换 `pro` 模型或自己接手。
 - **沙箱隔离**（`dsh` 引擎）：每个工人独立的 `DSH_HOME` 和 `workspace-write` 沙箱，只能写自己的 worktree；无人值守时需要人工审批的操作自动拒绝。
 - **模型与档位自由选**（见[模型与档位选择](#模型与档位选择)）：每个任务可单独指定工人模型（档位别名、完整模型 id、或 `deepseek:`/`muse:` 前缀限定）和推理档位（`none`…`ultra`）；也能在插件配置或环境变量里设默认，难度大的任务和返工时随时升档。
-- **三宿主一套服务**：Claude Code、DSH、Antigravity 共用 `~/.deepseek-harness`，每个 run 记下驱动它的服务进程，另一个宿主只会提示不会接管。
+- **四宿主一套服务**：Claude Code、DSH、Antigravity、Codex 共用 `~/.deepseek-harness`，每个 run 记下驱动它的服务进程，另一个宿主只会提示不会接管。
 
 ## 需要什么
 
@@ -108,12 +113,12 @@ flowchart TD
 
 ### DeepSeek Harness（DSH）
 
-在 DSH 里打开 **插件 → 添加插件**，填 GitHub 仓库 `FelixJiashengFu/deepseek-harness`，或 clone 下来的本地目录路径，点"安装"，再点"立即启用"。插件列表里会出现"DeepSeek 并行工人 (dsh-parallel-workers)"。
+在 DSH 里打开 **插件 → 添加插件**，填 GitHub 仓库 `FelixJiashengFu/Head-worker`，或 clone 下来的本地目录路径，点"安装"，再点"立即启用"。插件列表里会出现"DeepSeek 并行工人 (dsh-parallel-workers)"。
 
 也可以用命令行安装，但要先完全退出 DSH 桌面版：
 
 ```bash
-dsh plugin --profile desktop add github:FelixJiashengFu/deepseek-harness
+dsh plugin --profile desktop add github:FelixJiashengFu/Head-worker
 ```
 
 它在 DSH 里是这样接入的：
@@ -127,7 +132,7 @@ dsh plugin --profile desktop add github:FelixJiashengFu/deepseek-harness
 ### Claude Code
 
 ```bash
-claude plugin marketplace add FelixJiashengFu/deepseek-harness
+claude plugin marketplace add FelixJiashengFu/Head-worker
 ```
 
 ```bash
@@ -143,7 +148,7 @@ Antigravity（App / IDE / CLI）把技能和 MCP 服务器打包成插件安装�
 **用插件安装（推荐）**——先 clone 到本地（插件要带上同仓库里的 `server/` 和 `skills/`）：
 
 ```bash
-git clone https://github.com/FelixJiashengFu/deepseek-harness.git
+git clone https://github.com/FelixJiashengFu/Head-worker.git
 agy plugin install <clone 下来的本地目录路径>
 ```
 
@@ -172,7 +177,7 @@ agy plugin install <clone 下来的本地目录路径>
 Codex（CLI / App / IDE 扩展）同样以插件形式接入：`.codex-plugin/plugin.json` 声明 `deliver` 技能，`.codex-plugin/mcp.json` 声明 harness 服务器（Codex 方言：相对路径 + `cwd` + `env_vars` 转发 + 62 分钟工具超时；与 Claude Code 的根目录 `.mcp.json` 是两份独立文件、互不干扰），插件市场清单在 `.agents/plugins/marketplace.json`。
 
 ```bash
-codex plugin marketplace add FelixJiashengFu/deepseek-harness
+codex plugin marketplace add FelixJiashengFu/Head-worker
 codex plugin add deepseek-harness@deepseek-harness
 ```
 
@@ -217,6 +222,16 @@ default_tools_approval_mode = "approve"
 - **失败 / 已超时**（红点）：附错误摘要与检查失败信息。
 
 面板只监听 `127.0.0.1`，数据合并所有共用 `~/.deepseek-harness` 的 harness 服务状态（任一宿主发出的任务都看得到，正在跑任务的那个服务的数据最新鲜）。关闭浏览器页不影响工人继续工作，重新打开地址即可。
+
+四个宿主均调用同一个 MCP 服务，并共用同一套浏览器面板。整块面板都使用 [Liquid Glass UI](https://liquidglass.onemorethink.dev/docs)（上游 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)，MIT © 2026 Bilal Abdullah Gürşen，许可证随插件分发在 `server/panel-assets/liquid-glass-LICENSE.txt`）：顶部的概览卡、每张工人卡片、卡片上的「更换模型和档位」按钮和设置弹窗都是官方玻璃组件，以 WebGL2 真实折射渲染。浏览器不支持 WebGL2 或未加载前端脚本时，自动回退为原生面板样式，状态查看和设置保存不受影响。
+
+每个工人卡片上都显示当前模型和推理档位。点「更换模型和档位」可选择建议模型，或直接输入该工人引擎支持的模型 ID。保存的设置会在工人下一次启动或重试时生效。对已启动的任务，改动模型或档位后重试会开始新会话，并保留原 worktree 的改动。保存本身不会发起重试。
+
+<p align="center">
+  <img src="docs/images/worker-settings.jpg" alt="真实 Muse 试跑任务的设置窗口，选择模型 muse-ember-1.1 和 high 推理档位" width="820">
+</p>
+
+上方两张图来自本机 Chrome 的实际运行（概览卡的玻璃由 WebGL2 实时绘制，图里显示的均为提交的请求档位）。概览中的三个开发工人使用 `muse-ember-1.1`，提交档位为 `ultra`（本机账户实际以 `xhigh` 执行）。设置图展示为另一个已完成的真实 Ember 试跑任务调整下次执行的档位。
 
 开关（在启动宿主的环境里设置）：
 
@@ -342,6 +357,8 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 ## 开发与测试
 
+`deno task test` 会按 DSH、Claude Code、Antigravity、Codex 的启动配置启动实际 MCP 子进程，检查工具列表，并验证同一面板服务能提供内置静态资源和模型设置入口。运行插件只需要 Deno。修改前端时使用 `npm --prefix panel-ui ci` 和 `npm --prefix panel-ui run build` 重建随插件发布的资源。
+
 ```bash
 deno task check   # 类型检查（server + 全部测试）
 deno task lint    # server lint（零警告）
@@ -382,7 +399,7 @@ codex mcp get harness   # 确认解析出 deno 启动命令、3720 秒工具超�
 
 ```
 deepseek-harness/
-├── server/                  # harness MCP 服务（Deno，零外部依赖，三宿主共用）
+├── server/                  # harness MCP 服务（Deno，零外部依赖，四宿主共用）
 │   ├── main.ts              #   stdio JSON-RPC 入口 + 9 个工具的 schema
 │   ├── panel.ts             #   工人状态面板（本地网页，dispatch 成功后自动打开）
 │   ├── harness.ts           #   run/任务模型、调度器、九个工具的实现
@@ -391,7 +408,7 @@ deepseek-harness/
 ├── lib/                     # DSH 插件宿主端 + 浏览器端
 │   ├── index.js             #   挂 MCP 客户端与技能、并行模式投影与 /parallel 命令
 │   └── client.js            #   输入栏「并行」开关（conversation.input.right）
-├── skills/deliver/SKILL.md  # 调度方工作流（三宿主共用同一份技能）
+├── skills/deliver/SKILL.md  # 调度方工作流（四宿主共用同一份技能）
 ├── .claude-plugin/          # Claude Code 插件清单 + marketplace
 ├── .antigravity-plugin/     # Antigravity 插件清单（plugin.json）
 ├── .codex-plugin/           # Codex 插件清单（plugin.json）+ Codex 方言 MCP 配置（mcp.json）
@@ -406,7 +423,7 @@ deepseek-harness/
 
 ## 更新日志
 
-见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v0.5.0**：项目改名为「调度与工人」（展示名；插件标识与仓库地址保持不变，现有安装不受影响）；新增工人面板——调度方一发出 `dispatch`，浏览器自动弹出面板，实时显示工人们的工作与休息情况。
+见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v0.6.0** 提供四端共用的 Liquid Glass 概览面板，并支持在浏览器修改工人的模型和推理档位。
 
 ## 许可证
 

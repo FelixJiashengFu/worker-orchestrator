@@ -1,7 +1,7 @@
 {
   "tasks": {
-    "check": "deno check --no-config server/main.ts test/unit.ts test/e2e.ts test/plugin-smoke.ts",
-    "lint": "deno lint --no-config server/",
-    "test": "deno test -A --no-config test/unit.ts"
+    "check": "deno check --no-config server/main.ts test/unit.ts test/e2e.ts test/plugin-smoke.ts test/host-parity.ts",
+    "lint": "deno lint --no-config server/main.ts server/panel.ts server/harness.ts server/git.ts server/util.ts",
+    "test": "deno test -A --no-config test/unit.ts test/host-parity.ts"
   }
 }
