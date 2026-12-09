@@ -31,9 +31,10 @@ export type TaskSnapshot = {
   changed?: number
   model?: string
   effort?: string
+  sandbox?: string
   verify?: string
   outOfScope?: number
-  nextSettings?: { model: string; effort: string } | null
+  nextSettings?: { model: string; effort: string; sandbox?: string } | null
 }
 
 export type RunSnapshot = {
@@ -87,6 +88,7 @@ function TaskRow({ runId, task }: { runId: string; task: TaskSnapshot }) {
   if (task.changed) meta.push(task.changed + ' 文件')
   if (task.model) meta.push(task.model)
   if (task.effort) meta.push('请求档位 ' + task.effort)
+  if (task.sandbox && task.sandbox !== 'default') meta.push('沙箱' + (task.sandbox === 'on' ? '开' : '关'))
   const verify = verifyLabel(task.verify)
   const openSettings = () => {
     document.dispatchEvent(
@@ -117,7 +119,7 @@ function TaskRow({ runId, task }: { runId: string; task: TaskSnapshot }) {
           {task.outOfScope ? ' · ' + task.outOfScope + ' 越界文件' : ''}
         </span>
         {task.nextSettings ? (
-          <span className="lg-next">下次启动：{task.nextSettings.model} · {task.nextSettings.effort}</span>
+          <span className="lg-next">下次启动：{task.nextSettings.model} · {task.nextSettings.effort}{task.nextSettings.sandbox ? ' · 沙箱' + (task.nextSettings.sandbox === 'on' ? '开' : task.nextSettings.sandbox === 'off' ? '关' : '跟随默认') : ''}</span>
         ) : null}
         <GlassButton
           size="sm"

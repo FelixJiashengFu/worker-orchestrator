@@ -56,7 +56,7 @@ async function updateSettings(req: Request, url: URL, runId: string, taskId: str
   if (req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     return settingsError(415, "设置必须以 JSON 提交。");
   }
-  let body: { model?: unknown; effort?: unknown } | null;
+  let body: { model?: unknown; effort?: unknown; sandbox?: unknown } | null;
   try {
     const raw = await req.text();
     if (raw.length > 1024) return settingsError(413, "设置内容太长。");
@@ -69,8 +69,14 @@ async function updateSettings(req: Request, url: URL, runId: string, taskId: str
   if (!model || model.length > 128 || typeof effort !== "string" || !(EFFORT_TIERS as readonly string[]).includes(effort)) {
     return settingsError(400, "请输入模型，并选择有效的推理档位。");
   }
+  // Sandbox column: "on"/"off" set an override, "default" (or omitted) follows the permission mode.
+  const sandboxRaw = body?.sandbox;
+  if (sandboxRaw !== undefined && sandboxRaw !== "on" && sandboxRaw !== "off" && sandboxRaw !== "default" && sandboxRaw !== null) {
+    return settingsError(400, "沙箱设置无效，请选择跟随默认、开启或关闭。");
+  }
+  const sandbox = sandboxRaw === "on" || sandboxRaw === "off" ? sandboxRaw : null;
   try {
-    const result = setPanelWorkerSettings(runId, taskId, { model, effort });
+    const result = setPanelWorkerSettings(runId, taskId, { model, effort, sandbox });
     return "error" in result ? settingsError(result.status, result.error) : Response.json(result);
   } catch (e) {
     log("panel settings save failed", String(e));
@@ -181,6 +187,7 @@ const HTML = `<!doctype html>
 <label>模型<input name="model" list="worker-models" maxlength="128" required autofocus></label>
 <datalist id="worker-models"></datalist>
 <label>推理档位<select name="effort" required></select></label>
+<label>沙箱<select name="sandbox"><option value="default">跟随默认（审批模式）</option><option value="on">开启</option><option value="off">关闭</option></select></label>
 </div>
 <div class="settings-error" id="settings-error" role="alert"></div>
 <div class="settings-actions">
@@ -196,6 +203,7 @@ var dialog=document.getElementById('settings');
 var form=document.getElementById('settings-form');
 var modelField=form.elements.namedItem('model');
 var effortField=form.elements.namedItem('effort');
+var sandboxField=form.elements.namedItem('sandbox');
 var saveButton=document.getElementById('settings-save');
 var cancelButton=document.getElementById('settings-cancel');
 var errorEl=document.getElementById('settings-error');
@@ -229,8 +237,9 @@ function render(snap){
       if(t.changed)meta.push(t.changed+' 文件');
       if(t.model)meta.push(esc(t.model));
       if(t.effort)meta.push('请求档位 '+esc(t.effort));
+      if(t.sandbox&&t.sandbox!=='default')meta.push('沙箱'+(t.sandbox==='on'?'开':'关'));
       var next=t.nextSettings;
-      var pending=next?'<div class="next-settings">下次启动：'+esc(next.model)+' · '+esc(next.effort)+'</div>':'';
+      var pending=next?'<div class="next-settings">下次启动：'+esc(next.model)+' · '+esc(next.effort)+(next.sandbox?' · 沙箱'+(next.sandbox==='on'?'开':next.sandbox==='off'?'关':'跟随默认'):'')+'</div>':'';
       var edit='<button type="button" class="settings-open" data-run="'+esc(r.id)+'" data-task="'+esc(t.id)+'" aria-label="'+esc(t.id)+' 更换模型和档位">更换模型和档位</button>';
       return '<div class="task phase-'+esc(t.phase)+'"><span class="dot"></span><div><div class="tline"><span class="pill">'+esc(t.phaseLabel)+'</span><b>'+esc(t.id)+'</b><span class="ttitle">'+esc(t.title)+'</span></div><div class="tnow">'+esc(t.now)+'</div>'+(t.lastText?'<div class="tlast">'+esc(t.lastText)+'</div>':'')+(t.error?'<div class="terr">'+esc(t.error)+'</div>':'')+'</div><div class="tmeta">'+meta.join(' · ')+verifyLabel(t.verify)+(t.outOfScope?' · <span class="vbad">'+t.outOfScope+' 越界文件</span>':'')+pending+'<div>'+edit+'</div></div></div>';
     }).join('');
@@ -262,6 +271,7 @@ runsEl.addEventListener('click',function(event){
   }));
   modelField.value=values.model;
   effortField.value=values.effort;
+  sandboxField.value=values.sandbox||'default';
   errorEl.textContent='';
   dialog.showModal();
 });
@@ -276,7 +286,7 @@ form.addEventListener('submit',async function(event){
   try{
     var url='/api/runs/'+encodeURIComponent(editor.runId)+'/tasks/'+encodeURIComponent(editor.taskId)+'/settings';
     var r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      model:modelField.value,effort:effortField.value
+      model:modelField.value,effort:effortField.value,sandbox:sandboxField.value
     })});
     var reply=await r.json();
     if(!r.ok){errorEl.textContent=reply.error;return;}
@@ -311,7 +321,7 @@ document.addEventListener('worker-settings-open',function(event){
   var options=Array.from(new Set([values.model].concat(modelOptions[engine]||[])));
   document.dispatchEvent(new CustomEvent('worker-settings-dialog',{detail:{
     runId:run.id,taskId:task.id,title:task.id+' · 更换模型和档位',
-    model:values.model,effort:values.effort,
+    model:values.model,effort:values.effort,sandbox:values.sandbox||'default',
     modelOptions:options,effortOptions:effortOptions
   }}));
 });

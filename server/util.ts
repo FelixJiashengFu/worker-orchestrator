@@ -349,6 +349,28 @@ export function envDefaultEffort(): string | undefined {
   return v ? v : undefined;
 }
 
+/** Default sandbox setting from DS_WORKERS_SANDBOX=on|off (validated by the caller). */
+export function envDefaultSandbox(): string | undefined {
+  const v = Deno.env.get("DS_WORKERS_SANDBOX")?.trim().toLowerCase();
+  return v ? v : undefined;
+}
+
+export type SandboxSetting = "on" | "off";
+
+/**
+ * Whether a worker's engine sandbox is on. An explicit per-task/run override (`"on"`/`"off"`)
+ * wins; otherwise the sandbox follows the permission mode: on for `acceptEdits`, off for
+ * `bypassPermissions`. Decoupling the two matters on Windows, where the Muse shell sandbox can
+ * fail to start at all (its elevated exec launcher is unavailable there), which would leave
+ * Muse workers unable to run any shell command — `--disable-sandbox` keeps approvals off and
+ * the workspace gating while letting commands run.
+ */
+export function sandboxOn(permissionMode: string, override?: string | null): boolean {
+  if (override === "on") return true;
+  if (override === "off") return false;
+  return permissionMode !== "bypassPermissions";
+}
+
 /** Every reasoning-effort tier name any engine understands; engines map tiers they lack to the nearest equivalent. */
 export const EFFORT_TIERS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
 

@@ -47,6 +47,8 @@ Workers may write only inside their worktree.
 
 Use `permissionMode: "bypassPermissions"` (no confinement) only when the user explicitly agrees.
 
+The engine sandbox is adjustable separately from approvals: `sandbox: "on" | "off"` at run level or per task (or `DS_WORKERS_SANDBOX=off` globally, or the 沙箱 column in the worker panel for the next launch/retry). Default follows the permission mode. `"off"` maps to muse `--disable-sandbox` (approvals stay off, work stays gated to the worktree), dsh `danger-full-access`, claude `bypassPermissions`. Reach for it when a worker demonstrably cannot do its job inside the sandbox — on Windows the Muse shell sandbox can fail to start, leaving muse workers unable to run any shell command; dispatch or `retry` with `sandbox: "off"` fixes that without giving up approval gating. Like `bypassPermissions`, only with the user's agreement.
+
 ## 4. While the workers run, keep working
 
 Don't sit idle. Do your own part in files no worker owns: the integration glue, docs, the shared files you kept. Then call `wait` with `mode: "any"`, so you can review each task as it finishes while the others keep going. `wait` blocks for up to `timeoutSec` (default 240 s). Calling it again is fine; it is not polling.

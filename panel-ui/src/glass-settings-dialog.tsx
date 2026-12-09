@@ -14,6 +14,7 @@ import {
  * Glass settings dialog: the upstream GlassDialog pane (WebGL2 frosted
  * glass over the dimmed page) holding the worker model/effort form. The
  * glass "更换模型和档位" buttons dispatch 'worker-settings-open'; panel.ts
+ * (the model/effort/sandbox form lives here)
  * enriches that event with the task's current/next values plus the model
  * and effort options, and re-dispatches it as 'worker-settings-dialog'
  * with the editor payload this component listens for. Saving PUTs to the
@@ -30,9 +31,16 @@ type EditorPayload = {
   title: string
   model: string
   effort: string
+  sandbox?: string
   modelOptions: string[]
   effortOptions: string[]
 }
+
+const SANDBOX_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'default', label: '跟随默认（审批模式）' },
+  { value: 'on', label: '开启' },
+  { value: 'off', label: '关闭' },
+]
 
 function dispatchDialogState(open: boolean) {
   document.dispatchEvent(
@@ -45,11 +53,13 @@ export function GlassSettingsDialog() {
   const [editor, setEditor] = useState<EditorPayload | null>(null)
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
+  const [sandbox, setSandbox] = useState('default')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const editorRef = useRef<EditorPayload | null>(null)
   const modelRef = useRef('')
   const effortRef = useRef('')
+  const sandboxRef = useRef('default')
   const busyRef = useRef(false)
 
   useEffect(() => {
@@ -60,9 +70,11 @@ export function GlassSettingsDialog() {
       editorRef.current = detail
       modelRef.current = detail.model
       effortRef.current = detail.effort
+      sandboxRef.current = detail.sandbox || 'default'
       setEditor(detail)
       setModel(detail.model)
       setEffort(detail.effort)
+      setSandbox(detail.sandbox || 'default')
       setError('')
       setSaving(false)
       void (async () => {
@@ -91,7 +103,7 @@ export function GlassSettingsDialog() {
               const reply = await fetch(url, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ model: chosenModel, effort: chosenEffort }),
+                body: JSON.stringify({ model: chosenModel, effort: chosenEffort, sandbox: sandboxRef.current }),
               })
               const body = (await reply.json().catch(() => ({}))) as { error?: string }
               if (!reply.ok) {
@@ -165,6 +177,24 @@ export function GlassSettingsDialog() {
                   {editor.effortOptions.map((option) => (
                     <option key={option} value={option}>
                       {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="lg-dialog-field">
+                <label htmlFor="glass-settings-sandbox">沙箱</label>
+                <select
+                  id="glass-settings-sandbox"
+                  className="lg-dialog-input"
+                  value={sandbox}
+                  onChange={(event) => {
+                    setSandbox(event.target.value)
+                    sandboxRef.current = event.target.value
+                  }}
+                >
+                  {SANDBOX_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
                     </option>
                   ))}
                 </select>

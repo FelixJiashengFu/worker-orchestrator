@@ -4,6 +4,8 @@
 // presence check, and a scratch DS_WORKERS_HOME keeps the real state folder untouched.
 // Usage: deno test -A --no-config test/unit.ts
 
+import { fileURLToPath } from "node:url";
+
 const scratch = await Deno.makeTempDir({ prefix: "deepseek-harness-unit-" });
 Deno.env.set("DS_WORKERS_HOME", `${scratch}/home`);
 Deno.env.set("DEEPSEEK_API_KEY", "sk-test-fake-not-real");
@@ -139,6 +141,8 @@ Deno.test("dispatch rejects invalid input before spawning anything", async () =>
   await throws(() => H.dispatch({ repo, tasks: [{ ...one, id: "../evil" }] }), /Bad task id/);
   await throws(() => H.dispatch({ repo, tasks: [one, one] }), /Duplicate task id/);
   await throws(() => H.dispatch({ repo, tasks: [one], effort: "turbo" }), /effort must be one of/);
+  await throws(() => H.dispatch({ repo, tasks: [one], sandbox: "maybe" }), /sandbox must be "on" or "off"/);
+  await throws(() => H.dispatch({ repo, tasks: [{ ...one, sandbox: "disabled" }] }), /sandbox must be "on" or "off"/);
   await throws(() => H.dispatch({ repo, tasks: [{ id: "t1", prompt: "  " }] }), /has no prompt/);
   await throws(() => H.dispatch({ repo, tasks: [one], timeoutMin: 0 }), /timeoutMin must be a positive/);
   await throws(() => H.dispatch({ repo, tasks: [one], timeoutMin: -5 }), /timeoutMin must be a positive/);
@@ -219,6 +223,24 @@ Deno.test("effort tiers map onto each engine", () => {
   eq(U.museEffort("bogus"), "max");
 });
 
+Deno.test("sandbox setting resolves against the permission mode", () => {
+  eq(U.sandboxOn("acceptEdits"), true);
+  eq(U.sandboxOn("acceptEdits", "on"), true);
+  eq(U.sandboxOn("acceptEdits", "off"), false);
+  eq(U.sandboxOn("bypassPermissions"), false);
+  eq(U.sandboxOn("bypassPermissions", "on"), true);
+  eq(U.sandboxOn("bypassPermissions", "off"), false);
+  eq(U.sandboxOn("bypassPermissions", null), false);
+  eq(U.sandboxOn("acceptEdits", null), true);
+  // Muse flag mapping: approvals always off headless; --yolo only for bypass + sandbox off.
+  eq(H.museSandboxArgs({ permissionMode: "acceptEdits" }, {}), ["--disable-approval"]);
+  eq(H.museSandboxArgs({ permissionMode: "acceptEdits" }, { sandbox: "on" }), ["--disable-approval"]);
+  eq(H.museSandboxArgs({ permissionMode: "acceptEdits" }, { sandbox: "off" }), ["--disable-approval", "--disable-sandbox"]);
+  eq(H.museSandboxArgs({ permissionMode: "bypassPermissions" }, {}), ["--yolo"]);
+  eq(H.museSandboxArgs({ permissionMode: "bypassPermissions" }, { sandbox: "off" }), ["--yolo"]);
+  eq(H.museSandboxArgs({ permissionMode: "bypassPermissions" }, { sandbox: "on" }), ["--disable-approval"]);
+});
+
 Deno.test("env defaults for engine, model and muse binary", () => {
   try {
     for (const e of ["dsh", "claude", "muse"] as const) {
@@ -229,6 +251,8 @@ Deno.test("env defaults for engine, model and muse binary", () => {
     eq(U.envDefaultModel(), "spark");
     Deno.env.set("DS_WORKERS_EFFORT", "low");
     eq(U.envDefaultEffort(), "low");
+    Deno.env.set("DS_WORKERS_SANDBOX", " OFF ");
+    eq(U.envDefaultSandbox(), "off");
     Deno.env.set("DS_WORKERS_MUSE", "/somewhere/fake-muse");
     eq(U.findMuse(), "/somewhere/fake-muse");
     eq(U.findMuseOpt(), "/somewhere/fake-muse");
@@ -236,10 +260,12 @@ Deno.test("env defaults for engine, model and muse binary", () => {
     Deno.env.delete("DS_WORKERS_ENGINE");
     Deno.env.delete("DS_WORKERS_MODEL");
     Deno.env.delete("DS_WORKERS_EFFORT");
+    Deno.env.delete("DS_WORKERS_SANDBOX");
     Deno.env.delete("DS_WORKERS_MUSE");
   }
   eq(U.envDefaultModel(), undefined);
   eq(U.envDefaultEffort(), undefined);
+  eq(U.envDefaultSandbox(), undefined);
 });
 
 Deno.test("muse event parsing (session, turns, tools, usage, terminal)", () => {
@@ -407,7 +433,7 @@ emit '{"payload_type":"run.terminal.completed","stream":{"kind":"session","id":"
 });
 
 Deno.test("host plugin manifests stay parseable and version-aligned", () => {
-  const root = decodeURIComponent(new URL("..", import.meta.url).pathname);
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const read = (rel: string) => Deno.readTextFileSync(`${root}/${rel}`);
   const pkg = JSON.parse(read("package.json")) as { version: string };
   const claude = JSON.parse(read(".claude-plugin/plugin.json")) as { version: string };

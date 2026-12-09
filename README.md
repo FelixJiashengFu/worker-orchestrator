@@ -287,7 +287,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 | 工具 | 作用 |
 |---|---|
-| `dispatch` | 启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（dsh/claude/muse，**每个 run 固定**，第二波传入不同引擎会直接报错）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](#模型与档位选择)，跨家族拒绝）、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode` |
+| `dispatch` | 启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（dsh/claude/muse，**每个 run 固定**，第二波传入不同引擎会直接报错）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](#模型与档位选择)，跨家族拒绝）、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
 | `wait` | 阻塞等待：`all` 等全部完成，`any` 等到有新任务完成就返回，方便边跑边审。返回状态表、墙钟时间、工人总耗时和 token 用量 |
 | `status` | 查看某个 run 的状态；不带参数就列出所有 run |
 | `result` | 工人报告、改动文件、越界文件、检查结果，以及 diff（截断显示，另给完整 patch 路径） |
@@ -317,12 +317,14 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 - 无头运行 `muse exec --json`，用 `--workspace` 把工具门控在本工人 worktree（`--worktree off`，不让 Muse 再建一层 worktree），提示词经 `--prompt-file` 投递（工人规则前置在提示词里）。
 - 默认（`acceptEdits`）是沙箱保持开启、审批关闭（`--disable-approval`）：工具仍被沙箱限制在工作区内。`bypassPermissions` 对应 `--yolo`（审批与沙箱同时关），只在你明确同意时使用。
+- `sandbox: "off"` 只关沙箱（`--disable-sandbox`，审批仍关、工作区门控仍在）。Windows 上 Muse 沙箱的 elevated exec 启动器不可用时，沙箱开着的工人会执行不了任何 shell 命令——dispatch/`retry` 带 `sandbox: "off"`、设环境变量 `DS_WORKERS_SANDBOX=off`，或在工人面板设置里把「沙箱」选关闭，都能让它自己跑测试命令。
 - workers 的联网工具、子代理委派与提醒代理均被关掉（`--disable-web-tools` / `--disable-reminders`），登录态走本机 Muse 账户而非环境变量：不需要 `DEEPSEEK_API_KEY`，代码与提示词发往 Meta 而非 DeepSeek。
 - 续接返工用 `muse exec --session-id` 回到同一会话；模型名以 `--model` 显式传入，`maxTurns` 对应 `--max-model-steps`；`-contributor` 档位会自动附带 `--contributor-mode on`。
 
 **三种引擎都适用**
 
 - `permissionMode: "bypassPermissions"` 会去掉所有限制（dsh 下就是 `danger-full-access`，muse 下是 `--yolo`），只在你明确同意时使用。
+- 沙箱可与审批模式分开调整：`sandbox: "on" | "off"`（run 级默认值、单任务覆盖、环境变量 `DS_WORKERS_SANDBOX`、工人面板设置里的「沙箱」栏，下次启动/重试生效）。默认跟随审批模式——`acceptEdits` 开沙箱、`bypassPermissions` 关沙箱；显式 `on` 时即使审批模式是 `bypassPermissions` 也保持沙箱（muse 为沙箱开+审批关）。dsh 下关沙箱同 `danger-full-access`，claude 下则映射为 `bypassPermissions`/`acceptEdits`。
 - 内部提交只出现在 `dsh/*` 分支上，作者是 “DeepSeek Harness”，并且会跳过仓库的 hooks。**你的分支永远不会被提交**：`land` 只修改工作区文件。
 - 代码和提示词会发到对应引擎的提供方服务器并按其账户计费（`dsh`/`claude` 走 DeepSeek，`muse` 走 Meta/Muse）。只在你信任的仓库上用（Antigravity / Codex 只负责调度，工人走哪家由引擎决定）。
 - 关闭会话、或在 DSH 里关掉插件时，harness 服务会退出，正在运行的工人会被结束，避免在后台继续扣费；之后可以用 `retry` 接着做。
@@ -339,6 +341,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | `DS_WORKERS_CLAUDE` | `~/.local/bin/claude(.exe)`，或 PATH 里找到的 | `claude` 引擎用的可执行文件 |
 | `DS_WORKERS_MODEL` | 无（按引擎默认：`flash` / `ember`） | 默认工人模型，写法见[模型与档位选择](#模型与档位选择)；DSH 插件里对应配置页的「默认模型」，Antigravity / Codex 侧放进各自 MCP 配置的 `env`/`env_vars` |
 | `DS_WORKERS_EFFORT` | `max` | 默认推理档位（`none`…`ultra`）；非法值会被忽略并在 dispatch 时给出警告 |
+| `DS_WORKERS_SANDBOX` | 无（跟随 `permissionMode`） | 默认沙箱开关（`on`/`off`），被 dispatch 的 `sandbox` 参数覆盖；非法值会被忽略并在 dispatch 时给出警告。Windows 上 muse 工人普遍跑不了 shell 命令时设 `off` |
 | `DS_WORKERS_MUSE` | `~/.local/bin/muse(.exe)`，或 PATH 里找到的 | `muse` 引擎用的 `muse` 可执行文件 |
 | `DS_WORKERS_MUSE_PROVIDER` | `meta` | `muse` 引擎的 provider；`echo` 是无需任何账户的离线冒烟模式（不走真实模型、拒绝 `--model`/`--reasoning-effort`） |
 | `DS_WORKERS_BASE_URL` | `https://api.deepseek.com/anthropic` | `claude` 引擎用的 Anthropic 兼容接口地址 |
@@ -354,6 +357,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 - **Antigravity 里报错像"quota reached / RESOURCE_EXHAUSTED"**：那是 Antigravity 账户的模型额度问题，与本插件无关；等额度重置或换账号后再让它调度，工人的 DeepSeek 额度不受影响。
 - **Codex 里 harness 工具不可用**：先 `codex mcp get harness` 看解析出的命令/参数/`cwd` 是否指向插件安装目录、默认工具超时是否 3720 秒。若工具调用被审批策略拦住（无头 `codex exec` 下的 `approval policy is never`），插件默认已声明 `default_tools_approval_mode: "approve"`；仍被拦时多半是本机 config.toml 里对该服务器另有策略覆盖。不要改用根目录 `.mcp.json` 的写法给 Codex——它用 `${CLAUDE_PLUGIN_ROOT}`，Codex 不展开，会导致握手失败（Codex 的镜像行为若把 Claude marketplace 的同名插件也注册进来，以 Codex marketplace 安装的那份为准）。
 - **`muse` 工人起不来或立刻失败**：先在终端跑 `muse --version` 和 `muse exec --provider echo --json "reply ok"` 确认已登录可用；二进制不在常见路径时设 `DS_WORKERS_MUSE` 为绝对路径。任务的 stderr 在 `<task>.stderr.txt`，事件流在 `<task>.jsonl`。
+- **工人写完代码却说跑不了检查命令**（Windows 上 Muse 沙箱启动失败、shell 全被拒）：dispatch 或 `retry` 带 `sandbox: "off"`，或在工人面板设置里把该工人的「沙箱」选关闭（下次启动/重试生效），或全局设 `DS_WORKERS_SANDBOX=off` 重启宿主。
 
 ## 开发与测试
 

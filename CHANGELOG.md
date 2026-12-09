@@ -4,7 +4,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- 工人沙箱可独立于审批模式调整：`dispatch` 的 `sandbox: "on" | "off"`（run 级默认 + 单任务覆盖）、`retry` 的同名参数、工人面板设置弹窗新增「沙箱」栏（跟随默认/开启/关闭，工人卡片也会显示当前沙箱状态），以及环境变量 `DS_WORKERS_SANDBOX`。默认跟随审批模式不变。关沙箱时 muse 走 `--disable-sandbox`（审批仍关、工作区门控仍在）、dsh 走 `danger-full-access`、claude 走 `bypassPermissions`。
+
 ### Fixed
+
+- Windows 上 muse 工人无法执行任何 shell 命令、因此不能自查测试：Muse 沙箱的 elevated exec 启动器在 Windows 上不可用，沙箱一开 shell 就失败（此前只能整体 `bypassPermissions`/`--yolo` 绕过）。现在可单独关沙箱（见上），审批关闭与工作区门控保持不变。
 
 - Windows 上找不到 Muse Code：`muse` 官方安装的是 `muse.cmd` + 版本化的 `muse-bin-<ver>.exe`，而查找只认 `muse.exe`，导致 `engine: "muse"` 一律报「Muse Code CLI not found」。现在按 `muse.exe` → `muse.cmd` → `muse.bat` 依次查找（真 `.exe` 优先于 `.cmd` 转发脚本），并在同目录兜底识别版本化二进制。
 

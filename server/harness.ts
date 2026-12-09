@@ -19,6 +19,7 @@ import {
   ensureDir,
   envDefaultEffort,
   envDefaultModel,
+  envDefaultSandbox,
   eolOf,
   exec,
   exists,
@@ -37,6 +38,8 @@ import {
   Mutex,
   positiveEnvInt,
   resolveWorkerModel,
+  sandboxOn,
+  type SandboxSetting,
   shellArgs,
   tailText,
   toLF,
@@ -80,6 +83,8 @@ interface CheckResult {
 interface WorkerSettings {
   model: string;
   effort: string;
+  /** Sandbox override for the next launch: "on"/"off", or null/absent = follow the permission mode. */
+  sandbox?: SandboxSetting | null;
 }
 
 interface PanelSettings extends WorkerSettings {
@@ -96,6 +101,8 @@ export interface Task {
   engine: Engine;
   model: string;
   effort: string;
+  /** Explicit sandbox override ("on"/"off"); undefined follows the run permission mode. */
+  sandbox?: SandboxSetting;
   panelSettingsRevision?: string;
   maxTurns?: number;
   timeoutMin: number;
@@ -144,6 +151,8 @@ export interface Run {
   link: string[];
   allowedTools: string[];
   permissionMode: string;
+  /** Run-level sandbox default ("on"/"off") inherited by tasks that don't override it. */
+  sandbox?: SandboxSetting;
   maxParallel: number;
   tasks: Task[];
   integration?: Integration;
@@ -279,12 +288,23 @@ function pendingPanelSettings(run: Run, task: Task): PanelSettings | undefined {
   } catch { /* no settings to apply */ }
 }
 
+/** Panel vocabulary for a task's sandbox: the explicit override, or "default" (follow permissionMode). */
+function sandboxVocab(s?: string | null): string {
+  return s === "on" || s === "off" ? s : "default";
+}
+
 function applyPanelSettings(run: Run, task: Task): boolean {
   const settings = pendingPanelSettings(run, task);
   if (!settings) return false;
-  const changed = task.model !== settings.model || task.effort !== settings.effort;
+  // Settings files written before the sandbox column existed have no sandbox key: keep the task's
+  // own override instead of clearing it, so a model-only change can't silently re-enable the sandbox.
+  const nextSandbox: SandboxSetting | undefined = "sandbox" in settings
+    ? settings.sandbox === "on" || settings.sandbox === "off" ? settings.sandbox : undefined
+    : task.sandbox;
+  const changed = task.model !== settings.model || task.effort !== settings.effort || task.sandbox !== nextSandbox;
   task.model = settings.model;
   task.effort = settings.effort;
+  task.sandbox = nextSandbox;
   task.panelSettingsRevision = settings.revision;
   return changed;
 }
@@ -310,9 +330,13 @@ export function setPanelWorkerSettings(
   } catch {
     return { status: 400, error: "请选择与本任务引擎匹配的模型。" };
   }
-  const normalized = { model, effort: settings.effort };
+  if (settings.sandbox !== undefined && settings.sandbox !== null && settings.sandbox !== "on" && settings.sandbox !== "off") {
+    return { status: 400, error: "沙箱设置无效，请选择跟随默认、开启或关闭。" };
+  }
+  const normalized: WorkerSettings = { model, effort: settings.effort, sandbox: settings.sandbox ?? null };
   const current = pendingPanelSettings(run, task) ?? task;
-  if (current.model === model && current.effort === settings.effort) return { settings: normalized };
+  const currentSandbox = "sandbox" in current ? sandboxVocab(current.sandbox) : sandboxVocab(task.sandbox);
+  if (current.model === model && current.effort === settings.effort && currentSandbox === sandboxVocab(normalized.sandbox)) return { settings: normalized };
   const revision = crypto.randomUUID();
   const destination = panelSettingsPath(runId, taskId);
   const temp = `${destination}.${revision}.tmp`;
@@ -369,9 +393,15 @@ function systemPrompt(run: Run, t: Task): string {
     `- Do not commit, push, merge, rebase, switch branches, reset or stash. The harness commits your work when you finish.`,
     `- Nobody can answer questions while you work. When something is unclear, pick the most reasonable option, note the assumption, and keep going.`,
     t.engine === "dsh"
-      ? `- A sandbox lets you write only inside this worktree and a private temp folder, and it blocks named pipes, so some test runners (for example \`deno test\`) crash inside it. Nobody can approve sandbox escalation, so do not request it. If a check cannot run in the sandbox, verify another way (type-check, run the code directly) and say so in your report.${links}`
+      ? sandboxOn(run.permissionMode, t.sandbox)
+        ? `- A sandbox lets you write only inside this worktree and a private temp folder, and it blocks named pipes, so some test runners (for example \`deno test\`) crash inside it. Nobody can approve sandbox escalation, so do not request it. If a check cannot run in the sandbox, verify another way (type-check, run the code directly) and say so in your report.${links}`
+        : `- You run with no sandbox (full access). Stay inside this worktree anyway: the orchestrator merges only the changes here, and anything you change elsewhere is lost.${links}`
       : t.engine === "muse"
-      ? `- You run headless under Muse Code with approvals disabled and its sandbox on, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. If a check cannot run under the sandbox (it restricts paths and network), verify another way (type-check, run the code directly) and say so in your report.${links}`
+      ? sandboxOn(run.permissionMode, t.sandbox)
+        ? `- You run headless under Muse Code with approvals disabled and its sandbox on, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. If a check cannot run under the sandbox (it restricts paths and network), verify another way (type-check, run the code directly) and say so in your report.${links}`
+        : `- You run headless under Muse Code with approvals disabled and its shell sandbox disabled, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. Shell commands run unsandboxed — run your checks yourself, but keep every command inside this worktree.${links}`
+      : t.sandbox === "off"
+      ? `- You run with permissions bypassed: shell commands are not limited to an allow list. Keep every command inside this worktree anyway.${links}`
       : `- Shell commands outside the allowed list are denied automatically. If one is denied, use another way instead of retrying it.${links}`,
     t.verify
       ? `- When you finish, the orchestrator runs \`${t.verify}\` in your worktree${t.engine === "claude" ? "" : " outside the sandbox"}. Run it yourself first and fix what fails.`
@@ -619,9 +649,11 @@ interface Launch {
 }
 
 function claudeLaunch(run: Run, t: Task, a: Attempt, key: string, resume: boolean): Launch {
+  // Claude has no separate sandbox flag: the sandbox column maps onto its permission mode.
+  const permissionMode = t.sandbox === "off" ? "bypassPermissions" : t.sandbox === "on" ? "acceptEdits" : run.permissionMode;
   const args = [
     "-p", "--output-format", "stream-json", "--verbose",
-    "--permission-mode", run.permissionMode, "--permission-prompts", "none",
+    "--permission-mode", permissionMode, "--permission-prompts", "none",
     "--strict-mcp-config", "--setting-sources", "project,local",
     "--effort", claudeEffort(t.effort),
     ...(t.maxTurns ? ["--max-turns", String(t.maxTurns)] : []),
@@ -657,16 +689,30 @@ function dshLaunch(run: Run, t: Task, a: Attempt, key: string, resume: boolean):
     ...dsh.env,
     DSH_HOME: home,
     DEEPSEEK_API_KEY: key,
-    DSH_PERMISSION_MODE: run.permissionMode === "bypassPermissions" ? "danger-full-access" : "workspace-write",
+    DSH_PERMISSION_MODE: sandboxOn(run.permissionMode, t.sandbox) ? "workspace-write" : "danger-full-access",
   };
   return { cmd: dsh.cmd, args, env, onLine: (l) => onDshEvent(t, a, l) };
 }
 
 // Muse Code workers run `muse exec` headless with a JSONL event stream. The prompt arrives via
 // --prompt-file (muse exec has no stdin prompt channel) with the worker rules prepended by
-// runWorker, since there is no --append-system-prompt equivalent. acceptEdits maps to sandbox-on
-// with approvals disabled; bypassPermissions maps to --yolo. No DeepSeek key is involved: muse
-// uses the machine's own Muse sign-in, and DS_WORKERS_MUSE_PROVIDER=echo is a quota-free smoke mode.
+// runWorker, since there is no --append-system-prompt equivalent. Approvals are always disabled
+// (nobody can answer a headless worker). The sandbox is separate: on (default under acceptEdits)
+// leaves `muse exec`'s shell sandbox in place, off passes --disable-sandbox so shell commands can
+// run — needed on Windows, where the sandbox's elevated exec launcher is unavailable and every
+// shell call fails. bypassPermissions with the sandbox off maps to --yolo (approval + sandbox off,
+// workspace trusted), as before. No DeepSeek key is involved: muse uses the machine's own Muse
+// sign-in, and DS_WORKERS_MUSE_PROVIDER=echo is a quota-free smoke mode.
+/**
+ * Approval/sandbox flags for a Muse worker (exported for tests). Approvals are always disabled
+ * headless. `--yolo` only when the run bypasses permissions AND the sandbox is off; an explicit
+ * sandbox "on" wins over bypassPermissions and keeps the sandbox with approvals disabled.
+ */
+export function museSandboxArgs(run: Pick<Run, "permissionMode">, t: Pick<Task, "sandbox">): string[] {
+  if (run.permissionMode === "bypassPermissions" && !sandboxOn(run.permissionMode, t.sandbox)) return ["--yolo"];
+  return sandboxOn(run.permissionMode, t.sandbox) ? ["--disable-approval"] : ["--disable-approval", "--disable-sandbox"];
+}
+
 function museLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: string): Launch {
   const model = resolveWorkerModel("muse", t.model);
   const provider = (Deno.env.get("DS_WORKERS_MUSE_PROVIDER")?.trim() || "meta").toLowerCase();
@@ -681,7 +727,7 @@ function museLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: 
     "--worktree", "off",
     "--workspace", t.worktree,
     "--prompt-file", promptFile,
-    ...(run.permissionMode === "bypassPermissions" ? ["--yolo"] : ["--disable-approval"]),
+    ...museSandboxArgs(run, t),
     "--disable-web-tools", "--disable-reminders", "--no-foreign-personal-context",
     // The echo provider rejects --model/--reasoning-effort; both are meta-provider settings.
     ...(provider === "echo" ? [] : ["--model", model, "--reasoning-effort", museEffort(t.effort)]),
@@ -914,7 +960,9 @@ export interface PanelTask {
   outOfScope: number;
   model: string;
   effort: string;
-  nextSettings?: WorkerSettings;
+  /** Explicit sandbox override in panel vocabulary: "on" | "off" | "default" (follow permissionMode). */
+  sandbox: string;
+  nextSettings?: { model: string; effort: string; sandbox: string };
   error?: string;
 }
 
@@ -985,8 +1033,9 @@ export function panelSnapshot(): PanelSnapshot {
       const tasks: PanelTask[] = run.tasks.map((t) => {
         const { phase, label } = panelPhase(t);
         const next = pendingPanelSettings(run, t);
-        const nextSettings = next && (next.model !== t.model || next.effort !== t.effort)
-          ? { model: next.model, effort: next.effort }
+        const pendingSandbox = next && "sandbox" in next ? sandboxVocab(next.sandbox) : sandboxVocab(t.sandbox);
+        const nextSettings = next && (next.model !== t.model || next.effort !== t.effort || pendingSandbox !== sandboxVocab(t.sandbox))
+          ? { model: next.model, effort: next.effort, sandbox: pendingSandbox }
           : undefined;
         counts[phase]++;
         return {
@@ -1006,6 +1055,7 @@ export function panelSnapshot(): PanelSnapshot {
           outOfScope: t.outOfScope?.length ?? 0,
           model: t.model,
           effort: t.effort,
+          sandbox: sandboxVocab(t.sandbox),
           ...(nextSettings ? { nextSettings } : {}),
           ...(t.error ? { error: clip(t.error.split("\n")[0], 140) } : {}),
         };
@@ -1043,6 +1093,7 @@ export interface TaskSpecInput {
   verify?: string;
   model?: string;
   effort?: string;
+  sandbox?: string;
   maxTurns?: number;
 }
 
@@ -1062,6 +1113,7 @@ export interface DispatchInput {
   maxTurns?: number;
   allowedTools?: string[];
   permissionMode?: string;
+  sandbox?: string;
   engine?: string;
 }
 
@@ -1099,12 +1151,20 @@ export async function dispatch(a: DispatchInput): Promise<string> {
     if (ids.has(s.id)) throw new Error(`Duplicate task id ${s.id}`);
     if (!s.prompt?.trim()) throw new Error(`Task ${s.id} has no prompt`);
     for (const e of [s.effort, a.effort]) if (e && !EFFORTS.has(e)) throw new Error(`effort must be one of ${[...EFFORTS].join(", ")}`);
+    for (const sb of [s.sandbox, a.sandbox]) if (sb !== undefined && sb !== "on" && sb !== "off") throw new Error(`sandbox must be "on" or "off" (task ${s.id})`);
     ids.add(s.id);
   }
 
   if (a.permissionMode) {
     if (!["acceptEdits", "bypassPermissions"].includes(a.permissionMode)) throw new Error("permissionMode must be acceptEdits or bypassPermissions");
     run.permissionMode = a.permissionMode;
+  }
+  // Sandbox default: explicit dispatch value wins, then DS_WORKERS_SANDBOX, else follow permissionMode.
+  if (a.sandbox !== undefined) run.sandbox = a.sandbox as SandboxSetting;
+  else if (!run.sandbox) {
+    const envSandbox = envDefaultSandbox();
+    if (envSandbox === "on" || envSandbox === "off") run.sandbox = envSandbox;
+    else if (envSandbox) warnings.push(`DS_WORKERS_SANDBOX "${envSandbox}" is not "on" or "off"; ignoring it.`);
   }
   if (a.context !== undefined) run.context = a.context;
   if (a.verify !== undefined) run.verify = a.verify;
@@ -1194,6 +1254,7 @@ export async function dispatch(a: DispatchInput): Promise<string> {
       engine,
       model: resolveWorkerModel(engine, s.model ?? a.model ?? envModel),
       effort: s.effort ?? a.effort ?? defaultEffort,
+      sandbox: (s.sandbox ?? run.sandbox) as SandboxSetting | undefined,
       maxTurns: s.maxTurns ?? a.maxTurns,
       timeoutMin: a.timeoutMin ?? 30,
       branch: `dsh/${run.id}/${s.id}`,
@@ -1204,13 +1265,16 @@ export async function dispatch(a: DispatchInput): Promise<string> {
       progress: { turns: 0, tools: 0 },
     });
   }
+  if (a.tasks.some((s) => !sandboxOn(run.permissionMode, s.sandbox ?? run.sandbox))) {
+    warnings.push("sandbox off for this dispatch: workers run without their engine sandbox (muse: --disable-sandbox with approvals off; dsh: danger-full-access; claude: bypassPermissions). They are still expected to stay inside their worktree.");
+  }
   run.owner = Deno.pid;
   runs.set(run.id, run);
   save(run, true);
   pump();
   const lines = [
     `${a.runId ? "Added" : "Started"} ${a.tasks.length} task(s) in run ${run.id}; up to ${run.maxParallel} run at once.`,
-    `Base: ${baseSha.slice(0, 8)} (${baseLabel}). Workers: ${engine === "dsh" ? `DSH headless, ${resolveWorkerModel(engine, a.model ?? envModel)}` : engine === "muse" ? `Muse Code, ${resolveWorkerModel(engine, a.model ?? envModel)}` : `Claude Code CLI, ${resolveWorkerModel(engine, a.model ?? envModel)}`}. Worktrees: ${wtDir(run.id)}`,
+    `Base: ${baseSha.slice(0, 8)} (${baseLabel}). Workers: ${engine === "dsh" ? `DSH headless, ${resolveWorkerModel(engine, a.model ?? envModel)}` : engine === "muse" ? `Muse Code, ${resolveWorkerModel(engine, a.model ?? envModel)}` : `Claude Code CLI, ${resolveWorkerModel(engine, a.model ?? envModel)}`}${run.sandbox ? ` · sandbox ${run.sandbox}` : ""}. Worktrees: ${wtDir(run.id)}`,
     ...warnings.map((w) => `Warning: ${w}`),
     "",
     statusText(run),
@@ -1299,13 +1363,14 @@ export async function result(a: { runId: string; taskIds?: string[]; includeDiff
   return out.join("\n");
 }
 
-export async function retry(a: { runId: string; taskId: string; feedback: string; fresh?: boolean; model?: string; effort?: string; timeoutMin?: number }): Promise<string> {
+export async function retry(a: { runId: string; taskId: string; feedback: string; fresh?: boolean; model?: string; effort?: string; sandbox?: string; timeoutMin?: number }): Promise<string> {
   const run = await getRun(a.runId);
   const t = getTask(run, a.taskId);
   if (run.cleaned) throw new Error("This run was cleaned up.");
   if (!TERMINAL.has(t.state)) throw new Error(`Task ${t.id} is ${t.state}; cancel it first or wait.`);
   if (!a.feedback?.trim()) throw new Error("feedback is required: say what is wrong and what to change.");
   if (a.effort && !EFFORTS.has(a.effort)) throw new Error(`effort must be one of ${[...EFFORTS].join(", ")}`);
+  if (a.sandbox !== undefined && a.sandbox !== "on" && a.sandbox !== "off") throw new Error('sandbox must be "on" or "off"');
   if (a.timeoutMin !== undefined && (!Number.isFinite(a.timeoutMin) || a.timeoutMin <= 0)) {
     throw new Error("timeoutMin must be a positive number of minutes");
   }
@@ -1315,13 +1380,15 @@ export async function retry(a: { runId: string; taskId: string; feedback: string
   const model = a.model ? resolveWorkerModel(t.engine, a.model) : undefined;
   // Explicit retry parameters override an earlier panel selection for the same fields.
   const panelChanged = applyPanelSettings(run, t);
-  const fresh = a.fresh || !t.sessionId || panelChanged;
+  const sandboxChanged = a.sandbox !== undefined && (a.sandbox as SandboxSetting) !== t.sandbox;
+  const fresh = a.fresh || !t.sessionId || panelChanged || sandboxChanged;
   t.pendingInput = fresh
     ? `${taskPrompt(t)}\n\n## Feedback on the previous attempt\nThe previous attempt's changes are already in this worktree; continue from them.\n\n${a.feedback.trim()}${verifyNote}`
     : `Feedback from the orchestrator on your work:\n\n${a.feedback.trim()}${verifyNote}\n\nFix this in the same worktree, check again, and end with an updated report.`;
   t.resume = !fresh;
   if (model) t.model = model;
   if (a.effort) t.effort = a.effort;
+  if (a.sandbox !== undefined) t.sandbox = a.sandbox as SandboxSetting;
   if (a.timeoutMin) t.timeoutMin = a.timeoutMin;
   t.state = "queued";
   t.error = undefined;
