@@ -158,6 +158,8 @@ export function findClaude(): string {
   if (env) return env;
   const name = IS_WIN ? "claude.exe" : "claude";
   const candidates = [join(HOME, ".local", "bin", name)];
+  // GUI apps on macOS inherit a minimal PATH without Homebrew, so check the well-known spots too.
+  if (!IS_WIN) candidates.push(join("/opt/homebrew/bin", name), join("/usr/local/bin", name));
   for (const dir of (Deno.env.get("PATH") ?? "").split(IS_WIN ? ";" : ":")) if (dir) candidates.push(join(dir, name));
   for (const c of candidates) if (exists(c)) return c;
   throw new Error("Claude Code CLI not found. Install it (irm https://claude.ai/install.ps1 | iex) or set DS_WORKERS_CLAUDE to claude.exe.");
@@ -181,6 +183,13 @@ export function shellArgs(cmd: string): [string, string[]] {
   return ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `& { ${cmd} } 2>&1`]];
 }
 
+// A positive-integer env var, falling back when unset, non-numeric or <= 0 (Number("x") is NaN,
+// which would otherwise silently disable every scheduler comparison that uses the value).
+export function positiveEnvInt(name: string, fallback: number): number {
+  const n = Number(Deno.env.get(name) ?? fallback);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
 let cachedKey = "";
 export async function deepseekKey(): Promise<string> {
   if (cachedKey) return cachedKey;
@@ -195,7 +204,20 @@ export async function deepseekKey(): Promise<string> {
       }
     }
   }
-  if (!k) throw new Error('DEEPSEEK_API_KEY is not set. Set it in a terminal with: setx DEEPSEEK_API_KEY "sk-..." and restart the session.');
+  if (!k && Deno.build.os === "darwin") {
+    // GUI apps inherit launchd's environment, not the shell's, so a key exported only in ~/.zshrc is
+    // invisible to them. `launchctl setenv` publishes it where every GUI app can read it back.
+    const r = await exec("launchctl", ["getenv", "DEEPSEEK_API_KEY"]);
+    k = r.stdout.trim();
+  }
+  if (!k) {
+    const hint = IS_WIN
+      ? 'Set it with: setx DEEPSEEK_API_KEY "sk-..." and restart the session (the Windows user registry is also read).'
+      : Deno.build.os === "darwin"
+      ? 'Export it in your shell profile, or run: launchctl setenv DEEPSEEK_API_KEY "sk-..." so GUI apps can see it, then restart the session.'
+      : "Export it in your shell profile and restart the session.";
+    throw new Error(`DEEPSEEK_API_KEY is not set. ${hint}`);
+  }
   cachedKey = k;
   return k;
 }
@@ -237,8 +259,32 @@ export function findDsh(): DshLauncher | null {
     }
     return null;
   }
-  const candidates = [configured, ...(Deno.env.get("PATH") ?? "").split(":").filter(Boolean).map((d) => join(d, "dsh"))];
+  // macOS desktop app, mirroring the Windows branch above: launch the app binary as Node on the
+  // bundled CLI inside app.asar. Needed when `dsh` is not on PATH (GUI apps inherit a minimal PATH).
+  const macApp = (app: string): DshLauncher | null => {
+    if (Deno.build.os !== "darwin") return null;
+    const exe = join(app, "Contents", "MacOS", "DeepSeek Harness");
+    const asar = join(app, "Contents", "Resources", "app.asar");
+    if (!exists(exe) || !exists(asar)) return null;
+    const cli = join(asar, "dsh", "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js");
+    return { cmd: exe, prefix: ["--expose-internals", cli], env: { ELECTRON_RUN_AS_NODE: "1" } };
+  };
+  if (configured?.toLowerCase().endsWith(".app")) {
+    const app = macApp(configured);
+    if (app) return app;
+  }
+  const candidates = [
+    configured,
+    join("/opt/homebrew/bin", "dsh"),
+    join("/usr/local/bin", "dsh"),
+    join(HOME, ".local", "bin", "dsh"),
+    ...(Deno.env.get("PATH") ?? "").split(":").filter(Boolean).map((d) => join(d, "dsh")),
+  ];
   for (const c of candidates) if (c && exists(c)) return { cmd: c, prefix: [], env: {} };
+  for (const app of ["/Applications/DeepSeek Harness.app", join(HOME, "Applications", "DeepSeek Harness.app")]) {
+    const found = macApp(app);
+    if (found) return found;
+  }
   return null;
 }
 

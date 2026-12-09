@@ -28,6 +28,7 @@ import {
   log,
   modelId,
   Mutex,
+  positiveEnvInt,
   shellArgs,
   tailText,
   toLF,
@@ -134,8 +135,8 @@ export interface Run {
   engine?: Engine;
 }
 
-const GLOBAL_MAX = Math.max(1, Number(Deno.env.get("DS_WORKERS_MAX_PARALLEL") ?? 12));
-const VERIFY_TIMEOUT_MS = Number(Deno.env.get("DS_WORKERS_VERIFY_TIMEOUT_MIN") ?? 15) * 60_000;
+const GLOBAL_MAX = positiveEnvInt("DS_WORKERS_MAX_PARALLEL", 12);
+const VERIFY_TIMEOUT_MS = positiveEnvInt("DS_WORKERS_VERIFY_TIMEOUT_MIN", 15) * 60_000;
 const runs = new Map<string, Run>();
 const procs = new Map<string, Deno.ChildProcess>();
 const repoLocks = new Map<string, Mutex>();
@@ -176,7 +177,9 @@ async function ownerAlive(pid: number | undefined): Promise<boolean> {
   if (!pid || pid === Deno.pid) return false;
   if (!IS_WIN) {
     try {
-      Deno.kill(pid, "SIGCONT");
+      // Signal 0 is the existence probe: it delivers nothing. (SIGCONT would resume a stopped
+      // owner process as a side effect of merely checking on it.)
+      Deno.kill(pid, 0);
       return true;
     } catch {
       return false;
@@ -323,6 +326,7 @@ function describeTool(t: Task, name: string, input: Record<string, unknown>): st
   return name;
 }
 
+// deno-lint-ignore no-explicit-any
 function parseEvent(line: string): Record<string, any> | null {
   try {
     const e = JSON.parse(line);
@@ -745,6 +749,12 @@ const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 export async function dispatch(a: DispatchInput): Promise<string> {
   if (!a.tasks?.length) throw new Error("tasks must list at least one task");
   if (a.engine && a.engine !== "dsh" && a.engine !== "claude") throw new Error('engine must be "dsh" or "claude"');
+  if (a.timeoutMin !== undefined && (!Number.isFinite(a.timeoutMin) || a.timeoutMin <= 0)) {
+    throw new Error("timeoutMin must be a positive number of minutes");
+  }
+  if (a.maxParallel !== undefined && (!Number.isFinite(a.maxParallel) || a.maxParallel < 1)) {
+    throw new Error("maxParallel must be a positive number");
+  }
   await deepseekKey();
   const repo = await G.repoRoot(a.repo);
   let run: Run;
@@ -770,11 +780,16 @@ export async function dispatch(a: DispatchInput): Promise<string> {
   if (a.setup !== undefined) run.setup = a.setup;
   if (a.link) run.link = a.link.map((l) => l.replace(/[\\/]+$/, ""));
   if (a.allowedTools) run.allowedTools = a.allowedTools;
-  if (a.maxParallel) run.maxParallel = Math.max(1, Math.min(GLOBAL_MAX, a.maxParallel));
-  const engine: Engine = (a.engine as Engine | undefined) ?? run.engine ?? defaultEngine();
+  if (a.maxParallel !== undefined) run.maxParallel = Math.min(GLOBAL_MAX, Math.floor(a.maxParallel));
+  // The engine is fixed per run (the tool schema promises this): a second wave must not silently
+  // mix engines while the run header keeps reporting the first one.
+  if (run.engine && a.engine && a.engine !== run.engine) {
+    throw new Error(`Run ${run.id} already uses the "${run.engine}" engine (fixed per run). Omit engine to continue with it, or start a new run.`);
+  }
+  const engine: Engine = run.engine ?? (a.engine as Engine | undefined) ?? defaultEngine();
   if (engine === "dsh" && !findDsh()) throw new Error("DeepSeek Harness (DSH) is not installed here. Install it, set DS_WORKERS_DSH to its folder, or pass engine: \"claude\".");
   if (engine === "claude") findClaude();
-  run.engine ??= engine;
+  run.engine = engine;
   if (engine === "dsh") {
     if (a.maxTurns || a.tasks.some((s) => s.maxTurns)) warnings.push("maxTurns applies only to the claude engine; DSH workers ignore it (timeoutMin still applies).");
     if (a.allowedTools?.length) warnings.push("allowedTools applies only to the claude engine; DSH workers are confined by its workspace-write sandbox instead.");
@@ -954,6 +969,9 @@ export async function retry(a: { runId: string; taskId: string; feedback: string
   if (!TERMINAL.has(t.state)) throw new Error(`Task ${t.id} is ${t.state}; cancel it first or wait.`);
   if (!a.feedback?.trim()) throw new Error("feedback is required: say what is wrong and what to change.");
   if (a.effort && !EFFORTS.has(a.effort)) throw new Error(`effort must be one of ${[...EFFORTS].join(", ")}`);
+  if (a.timeoutMin !== undefined && (!Number.isFinite(a.timeoutMin) || a.timeoutMin <= 0)) {
+    throw new Error("timeoutMin must be a positive number of minutes");
+  }
   const verifyNote = t.verifyResult && !t.verifyResult.ok
     ? `\n\nThe check \`${t.verifyResult.command}\` failed (exit ${t.verifyResult.code}). Last output:\n\`\`\`\n${t.verifyResult.tail}\n\`\`\``
     : "";
