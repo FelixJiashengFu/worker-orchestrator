@@ -1,0 +1,30 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "deepseek-harness",
+  "displayName": "DeepSeek 并行工人",
+  "version": "0.3.0",
+  "description": "把可拆分的大任务分给多个 DeepSeek 工人（各自独立的 git worktree）并行完成，调度方负责拆分、审核、集成与落地。MCP 服务器随插件自带（见 mcp_config.json），并附 deliver 技能说明完整流程。",
+  "logo": "icon.svg",
+  "author": {
+    "name": "Jiasheng Fu",
+    "url": "https://github.com/FelixJiashengFu"
+  },
+  "homepage": "https://github.com/FelixJiashengFu/deepseek-harness",
+  "repository": "https://github.com/FelixJiashengFu/deepseek-harness",
+  "license": "MIT",
+  "keywords": [
+    "deepseek",
+    "parallel",
+    "agents",
+    "worktree",
+    "orchestration",
+    "mcp"
+  ],
+  "skills": [
+    "./skills"
+  ],
+  "suggestedPrompts": [
+    "用 DeepSeek 并行把这个大任务拆开完成",
+    "把这个任务拆给多个 DeepSeek 工人并行做，然后集成落地"
+  ]
+}

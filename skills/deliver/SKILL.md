@@ -7,6 +7,8 @@ description: Deliver a large, splittable coding task faster by running several D
 
 You are the orchestrator. Workers are headless coding agents on DeepSeek (`deepseek-flash` by default), each in its own worktree on branch `dsh/<run>/<task>`. They run on DeepSeek Harness's headless mode when DSH is installed (engine `dsh`), otherwise on the Claude Code CLI (engine `claude`). They cannot ask you questions, their output is unverified, and their code and prompts go to DeepSeek's servers. You own the split, the review and the final result.
 
+Tool names below are written bare (`dispatch`, `wait`, ...). Hosts namespace them differently (for example `mcp__harness__dispatch` in Claude Code and DSH, and a plugin-prefixed name in Antigravity); call whichever harness tools your tool list actually shows.
+
 ## 1. Decide whether to fan out
 
 Fan out when the work splits into 3 or more parts that touch different files and each part takes a single agent more than a few minutes: modules behind agreed interfaces, many similar files (pages, endpoints, migrations, test suites, translations), independent bug fixes.
