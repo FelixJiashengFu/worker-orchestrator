@@ -323,6 +323,7 @@ prompt_file=""
 workspace=""
 model=""
 effort=""
+sandbox="on"
 session="fresh"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -330,6 +331,7 @@ while [ $# -gt 0 ]; do
     --workspace) workspace="$2"; shift 2;;
     --model) model="$2"; shift 2;;
     --reasoning-effort) effort="$2"; shift 2;;
+    --disable-sandbox) sandbox="off"; shift;;
     --session-id) session="$2"; shift 2;;
     *) shift;;
   esac
@@ -343,7 +345,7 @@ printf 'nested marker\\n' > "$workspace/new/marker.txt"
 emit() { printf '%s\\n' "$1"; }
 emit '{"payload_type":"run.model.configured","stream":{"kind":"session","id":"fake-session-1"},"payload":{"model_id":"muse-spark-1.3"}}'
 emit '{"payload_type":"task.lifecycle.proposed","stream":{"kind":"session","id":"fake-session-1"},"payload":{"event":{"task_kind":"model.meta.response"}}}'
-printf '{"payload_type":"run.output.delta","payload":{"text":"settings: %s %s %s"}}\\n' "$model" "$effort" "$session"
+printf '{"payload_type":"run.output.delta","payload":{"text":"settings: %s %s %s %s"}}\\n' "$model" "$effort" "$session" "$sandbox"
 emit '{"payload_type":"run.output.delta","stream":{"kind":"session","id":"fake-session-1"},"payload":{"text":"fake report"}}'
 emit '{"payload_type":"tool.result","stream":{"kind":"session","id":"fake-session-1"},"payload":{"correlation_facts":{"tool_name":"write_file","outcome":"success"},"text":"wrote src/made.ts"}}'
 emit '{"payload_type":"run.usage","stream":{"kind":"session","id":"fake-session-1"},"payload":{"models":[{"model":"muse-spark-1.3","input_tokens":100,"output_tokens":20,"cached_tokens":30}]}}'
@@ -384,33 +386,36 @@ emit '{"payload_type":"run.terminal.completed","stream":{"kind":"session","id":"
 
       const panel = (await P.ensurePanel({ port: 0, open: false }))!;
       const endpoint = `${panel.baseUrl}api/runs/${runId}/tasks/fakemuse/settings`;
-      const saveSettings = (model: string, effort: string, origin = new URL(panel.baseUrl).origin) =>
+      const saveSettings = (model: string, effort: string, origin = new URL(panel.baseUrl).origin, sandbox?: string) =>
         fetch(endpoint, {
           method: "PUT",
           headers: { Origin: origin, "Content-Type": "application/json" },
-          body: JSON.stringify({ model, effort }),
+          body: JSON.stringify(sandbox === undefined ? { model, effort } : { model, effort, sandbox }),
         });
       for (const [response, expected] of [
         [await saveSettings("ember", "high", "https://another-origin.example"), 403],
         [await saveSettings("deepseek-v4-pro", "high"), 400],
         [await saveSettings("ember", "invalid"), 400],
+        [await saveSettings("ember", "high", undefined, "maybe"), 400],
       ] as const) {
         eq(response.status, expected);
         await response.json();
       }
-      const submitted = await saveSettings("ember", "high");
+      const submitted = await saveSettings("ember", "high", undefined, "off");
       eq(submitted.status, 200);
-      eq(await submitted.json(), { settings: { model: "muse-ember-1.1", effort: "high" } });
+      eq(await submitted.json(), { settings: { model: "muse-ember-1.1", effort: "high", sandbox: "off" } });
       const pending = H.panelSnapshot().runs.find((item) => item.id === runId)!.tasks[0];
       eq(pending.model, "muse-spark-1.3", "saving does not alter the completed attempt");
-      eq(pending.nextSettings, { model: "muse-ember-1.1", effort: "high" });
+      eq(pending.sandbox, "default", "completed attempt keeps following the permission mode");
+      eq(pending.nextSettings, { model: "muse-ember-1.1", effort: "high", sandbox: "off" });
       const retry = await H.retry({ runId, taskId: "fakemuse", feedback: "Test the selected settings." });
       ok(retry.includes("fresh session"), retry);
       ok((await H.wait({ runId, timeoutSec: 30 })).includes("have finished"));
       const updated = H.panelSnapshot().runs.find((item) => item.id === runId)!.tasks[0];
       eq([updated.model, updated.effort, updated.state, updated.nextSettings], ["muse-ember-1.1", "high", "done", undefined]);
+      eq(updated.sandbox, "off", "panel sandbox applied on retry");
       const log = Deno.readTextFileSync(U.join(U.STATE_HOME, "runs", runId, "fakemuse.jsonl"));
-      ok(log.includes("settings: muse-ember-1.1 high fresh"), "fake CLI received the selected model, effort and a fresh session");
+      ok(log.includes("settings: muse-ember-1.1 high fresh off"), "fake CLI received the selected model, effort, a fresh session and --disable-sandbox");
 
       await H.integrate({ runId });
       const dryRun = await H.land({ runId, dryRun: true });
