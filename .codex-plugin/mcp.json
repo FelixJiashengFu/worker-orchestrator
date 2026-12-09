@@ -1,0 +1,35 @@
+{
+  "mcpServers": {
+    "harness": {
+      "command": "deno",
+      "args": [
+        "run",
+        "-A",
+        "--no-config",
+        "--quiet",
+        "./server/main.ts"
+      ],
+      "cwd": ".",
+      "env": {
+        "DENO_NO_UPDATE_CHECK": "1"
+      },
+      "env_vars": [
+        "DEEPSEEK_API_KEY",
+        "DS_WORKERS_ENGINE",
+        "DS_WORKERS_MODEL",
+        "DS_WORKERS_EFFORT",
+        "DS_WORKERS_DSH",
+        "DS_WORKERS_CLAUDE",
+        "DS_WORKERS_MUSE",
+        "DS_WORKERS_MUSE_PROVIDER",
+        "DS_WORKERS_HOME",
+        "DS_WORKERS_BASE_URL",
+        "DS_WORKERS_MAX_PARALLEL",
+        "DS_WORKERS_VERIFY_TIMEOUT_MIN"
+      ],
+      "default_tools_approval_mode": "approve",
+      "startup_timeout_sec": 30,
+      "tool_timeout_sec": 3720
+    }
+  }
+}
