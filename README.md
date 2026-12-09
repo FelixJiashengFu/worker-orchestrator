@@ -4,29 +4,30 @@
 
 # DeepSeek Harness
 
-**把大任务拆给多个 DeepSeek 工人并行完成 —— 每人一个 git worktree，统一审核、集成、落地。**
+**把大任务拆给多个工人（DeepSeek / Muse 模型）并行完成 —— 每人一个 git worktree，统一审核、集成、落地。**
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.3.0-4D6BFE" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.4.0-4D6BFE" alt="version">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="license">
   <img src="https://img.shields.io/badge/Deno-v2-000000?logo=deno&logoColor=white" alt="Deno v2">
-  <img src="https://img.shields.io/badge/调度方-DSH%20·%20Claude%20Code%20·%20Antigravity-4D6BFE" alt="orchestrator hosts">
-  <img src="https://img.shields.io/badge/工人引擎-dsh%20·%20claude%20(DeepSeek)-4D6BFE" alt="worker engines">
+  <img src="https://img.shields.io/badge/调度方-DSH%20·%20Claude%20Code%20·%20Antigravity%20·%20Codex-4D6BFE" alt="orchestrator hosts">
+  <img src="https://img.shields.io/badge/工人引擎-dsh%20·%20claude%20·%20muse-4D6BFE" alt="worker engines">
 </p>
 
-Parallel DeepSeek-powered coding workers in isolated git worktrees — for DeepSeek Harness, Claude Code, and Antigravity orchestrators.
+Parallel coding workers in isolated git worktrees — DeepSeek models via `dsh`/`claude`, Muse models via `muse`; orchestrators in DeepSeek Harness, Claude Code, Antigravity, and Codex.
 
 </div>
 
-同一仓库同时是三种插件，三种调度方共用同一份 harness 服务和 `deliver` 技能；工人始终是跑在 DeepSeek 上的：
+同一仓库同时是四种插件，四种调度方共用同一份 harness 服务和 `deliver` 技能；工人引擎有三种，模型与推理档位可按任务自由选：
 
-| 调度方（你在哪里下命令） | 插件形态 | 工人引擎（两种可选） |
+| 调度方（你在哪里下命令） | 插件形态 | 工人引擎（三种可选，每 run 固定一种） |
 |---|---|---|
-| **DeepSeek Harness（DSH）** | DSH 插件 `dsh-parallel-workers`，含输入栏「并行」开关 | `dsh`（DSH headless，默认）/ `claude`（Claude Code CLI 指向 DeepSeek） |
+| **DeepSeek Harness（DSH）** | DSH 插件 `dsh-parallel-workers`，含输入栏「并行」开关 | `dsh` / `claude`（DeepSeek）· `muse`（Muse Code） |
 | **Claude Code**（桌面 App / CLI） | Claude Code 插件 `deepseek-harness` | 同上 |
 | **Antigravity**（App / IDE / CLI） | Antigravity 插件 `deepseek-harness` | 同上 |
+| **Codex**（CLI / App / IDE） | Codex 插件 `deepseek-harness` | 同上 |
 
-> Antigravity 在这里是**调度方**，不是工人引擎：工人仍是 DeepSeek 的 `dsh` / `claude`，计费走你的 DeepSeek 账户。
+> Antigravity 和 Codex 在这里是**调度方**，不是工人引擎。用 `dsh` / `claude` 引擎时工人计费走 DeepSeek（需要 `DEEPSEEK_API_KEY`）；用 `muse` 引擎时走本机 Muse 登录态（Meta 账户，不需要 DeepSeek key）。
 
 ## 目录
 
@@ -37,8 +38,10 @@ Parallel DeepSeek-powered coding workers in isolated git worktrees — for DeepS
   - [DeepSeek Harness（DSH）](#deepseek-harnessdsh)
   - [Claude Code](#claude-code)
   - [Antigravity](#antigravity)
+  - [Codex](#codex)
 - [快速开始](#快速开始)
 - [用法](#用法)
+- [模型与档位选择](#模型与档位选择)
 - [工具](#工具)
 - [权限和安全](#权限和安全)
 - [配置（环境变量）](#配置环境变量)
@@ -52,7 +55,7 @@ Parallel DeepSeek-powered coding workers in isolated git worktrees — for DeepS
 ```mermaid
 flowchart TD
     O["调度方智能体<br/>DSH / Claude Code / Antigravity"]
-    O -->|"dispatch：工作区快照基点<br/>每任务一个 worktree + 分支"| W["DeepSeek 工人们并行执行<br/>各自在 worktree 里改代码、自查、跑 verify"]
+    O -->|"dispatch：工作区快照基点<br/>每任务一个 worktree + 分支"| W["工人们并行执行（DeepSeek / Muse 模型）<br/>各自在 worktree 里改代码、自查、跑 verify"]
     W -->|"wait / result：报告、diff、检查结果"| O
     O -->|"不合格 → retry 续接同一工人对话"| W
     O -->|"integrate：集成 worktree 合并 + 整体检查"| I["冲突？改完 continue / abort<br/>干净则继续"]
@@ -82,22 +85,23 @@ flowchart TD
 - **冲突有标准流程**：集成冲突停在集成 worktree 里，改完 `continue`；落地时你与dispatch 之后改过的文件自动三方合并，合不了的给冲突标记和 `.harness-incoming` 副本，并逐项报告。
 - **返工 cheap**：`retry` 默认续接同一个工人对话（含它的上下文），失败的检查输出自动附上；实在不行才换 `pro` 模型或自己接手。
 - **沙箱隔离**（`dsh` 引擎）：每个工人独立的 `DSH_HOME` 和 `workspace-write` 沙箱，只能写自己的 worktree；无人值守时需要人工审批的操作自动拒绝。
+- **模型与档位自由选**（见[模型与档位选择](#模型与档位选择)）：每个任务可单独指定工人模型（档位别名、完整模型 id、或 `deepseek:`/`muse:` 前缀限定）和推理档位（`none`…`ultra`）；也能在插件配置或环境变量里设默认，难度大的任务和返工时随时升档。
 - **三宿主一套服务**：Claude Code、DSH、Antigravity 共用 `~/.deepseek-harness`，每个 run 记下驱动它的服务进程，另一个宿主只会提示不会接管。
 
 ## 需要什么
 
 - `git` 和 [Deno](https://deno.com)。harness 服务用 Deno 运行，没有任何外部依赖。
-- 工人引擎二选一：**DeepSeek Harness 桌面版**（`dsh` 引擎），或 Claude Code CLI（`claude` 引擎）。都装了时默认用 `dsh`。
-- DeepSeek API key，放在环境变量 `DEEPSEEK_API_KEY` 里：
+- 工人引擎三选一：**DeepSeek Harness 桌面版**（`dsh` 引擎）、Claude Code CLI（`claude` 引擎），或 **Muse Code CLI**（`muse` 引擎，需已登录 Muse 账户）。都不指定时按 `dsh` → `claude` → `muse` 顺序自动探测。
+- DeepSeek API key（仅 `dsh` / `claude` 引擎需要；`muse` 引擎走 Muse 登录态，不用此 key），放在环境变量 `DEEPSEEK_API_KEY` 里：
   - **Windows**：用 `setx` 设置后不用重启 App（服务端也会读用户注册表兜底）；
   - **macOS**：GUI 应用继承的是 launchd 环境而非 shell —— 在终端 `export` 后从终端启动宿主，或运行 `launchctl setenv DEEPSEEK_API_KEY "sk-..."` 让所有 GUI 应用可见（见[排查问题](#排查问题)）；
   - **Linux**：写进 shell 配置后重启会话。
 - 目标项目得是一个 git 仓库，并且至少有一次提交。
--（仅 Antigravity 调度方需要）本机装有 Antigravity（App / IDE / CLI `agy`）并已登录；它不跑工人，只负责下命令。
+-（仅 Antigravity / Codex 调度方需要）本机装有对应宿主（Antigravity App / IDE / CLI `agy`，或 Codex CLI / App）并已登录；它们不跑工人，只负责下命令。
 
 ## 安装
 
-三种调度方装的是同一个仓库的不同入口，装完都得到同一套工具：`dispatch`、`wait`、`status`、`result`、`retry`、`cancel`、`integrate`、`land`、`cleanup`。工具名在不同宿主下可能带前缀（Claude Code / DSH 里是 `mcp__harness__*`，Antigravity 插件里按插件命名），以宿主实际给出的工具列表为准。
+四种调度方装的是同一个仓库的不同入口，装完都得到同一套工具：`dispatch`、`wait`、`status`、`result`、`retry`、`cancel`、`integrate`、`land`、`cleanup`。工具名在不同宿主下可能带前缀（Claude Code / DSH 里是 `mcp__harness__*`，Antigravity / Codex 插件里按插件命名，如 Codex 里是 `harness/status`），以宿主实际给出的工具列表为准。
 
 ### DeepSeek Harness（DSH）
 
@@ -115,7 +119,7 @@ dsh plugin --profile desktop add github:FelixJiashengFu/deepseek-harness
 - `lib/client.js` 是浏览器端，把"并行"按钮放进输入栏右侧的 `conversation.input.right` 座位。
 - 同时用 `@deepseek-ai/dsh-skill-filesystem` 加载 `skills/deliver`。
 - DSH 的 MCP 工具默认 60 秒超时，插件把它调到 62 分钟，所以 `wait` 可以长时间阻塞。
-- 插件配置里有 `deno`（deno 不在 PATH 上时填完整路径）和 `toolCallTimeoutMinutes` 两项。
+- 插件配置里有 `deno`（deno 不在 PATH 上时填完整路径）、`toolCallTimeoutMinutes`，以及工人默认项 `defaultEngine` / `defaultModel` / `defaultEffort`（留空即引擎默认；逐任务参数仍可覆盖，见[模型与档位选择](#模型与档位选择)）。
 
 ### Claude Code
 
@@ -160,10 +164,42 @@ agy plugin install <clone 下来的本地目录路径>
 
 > 备注：`agy plugin validate --strict` 会对根目录的 `.mcp.json` 报一条警告（"never loaded: this is Claude Code's file name"）——那是留给 Claude Code 入口的文件，Antigravity 不加载它属预期，普通 `agy plugin validate` 校验通过即可。
 
+### Codex
+
+Codex（CLI / App / IDE 扩展）同样以插件形式接入：`.codex-plugin/plugin.json` 声明 `deliver` 技能，`.codex-plugin/mcp.json` 声明 harness 服务器（Codex 方言：相对路径 + `cwd` + `env_vars` 转发 + 62 分钟工具超时；与 Claude Code 的根目录 `.mcp.json` 是两份独立文件、互不干扰），插件市场清单在 `.agents/plugins/marketplace.json`。
+
+```bash
+codex plugin marketplace add FelixJiashengFu/deepseek-harness
+codex plugin add deepseek-harness@deepseek-harness
+```
+
+本地 clone 后也可以从本地目录加市场：`codex plugin marketplace add <本地目录路径>`。装好后新开一个 Codex 会话即可，对智能体说"用 DeepSeek 并行把 X 做了"，或点名 `deliver` 技能。
+
+两个与 Codex 相关的注意点：
+
+- **工具审批**：插件的 `mcp.json` 已声明 `default_tools_approval_mode: "approve"`，harness 工具调用不再逐个弹窗（长阻塞的 `wait` 才能顺畅跑完）；想逐个确认时把该字段改成 `"prompt"` 后重装插件即可。完全只读的无头冒烟可用 `codex exec --sandbox read-only`（真实会话里照常让它先小步确认）。
+- **环境转发**：`DEEPSEEK_API_KEY` 与 `DS_WORKERS_*` 通过 `env_vars` 从启动 Codex 的环境转发（`muse` 引擎不需要 DeepSeek key）。GUI 启动的 Codex 若读不到变量，按[排查问题](#排查问题)里的办法处理。
+
+**只配 MCP（不想装插件时）**：
+
+```bash
+codex mcp add harness --env DEEPSEEK_API_KEY=sk-... --env DS_WORKERS_ENGINE=muse -- deno run -A --no-config --quiet /绝对路径/deepseek-harness/server/main.ts
+```
+
+并在 `~/.codex/config.toml` 里给该服务器补上超时与审批默认：
+
+```toml
+[mcp_servers.harness]
+tool_timeout_sec = 3720
+default_tools_approval_mode = "approve"
+```
+
+技能可单独放：项目 `.agents/skills/deliver/SKILL.md`，或全局 `~/.codex/skills/deliver/SKILL.md`（内容就是本仓库的 `skills/deliver/SKILL.md`）。
+
 ## 快速开始
 
 1. 在任一调度方里打开你的 git 项目，说一句：**"用 DeepSeek 并行把 X 做了"**（或在 DSH 点亮输入栏的「并行」开关，见下文）。
-2. 调度方先把共享接口/桩/测试写好（不用提交），按**互不重叠的文件**拆成 3–8 个任务，逐个 `dispatch` 给工人。
+2. 调度方先把共享接口/桩/测试写好（不用提交），按**互不重叠的文件**拆成 3–8 个任务，逐个 `dispatch` 给工人；每个任务可单独选工人模型与推理档位（见[模型与档位选择](#模型与档位选择)）。
 3. 工人跑的时候，调度方自己做没分出去的部分；用 `wait`（`mode: "any"`）边完成边审。
 4. 审不过的用 `retry` 带具体反馈返工；全部合格后 `integrate`（有冲突就地解决并 `continue`）。
 5. `land` 把结果写回工作区（未提交）→ 你在真实工作区跑测试、看 `git diff` → 满意再提交 → `cleanup` 收尾。
@@ -172,7 +208,7 @@ agy plugin install <clone 下来的本地目录路径>
 
 ### DSH：输入栏右侧的"并行"开关
 
-DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点亮后，这个会话进入"并行交付模式"：之后你提的任务里，凡是能拆成三个以上互不相关部分的编码任务，智能体都会按 `deliver` 流程把它分给 DeepSeek 工人并行完成；小任务或耦合紧的任务照常自己做，并用一句话说明为什么没有拆。再点一下就关掉。
+DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点亮后，这个会话进入"并行交付模式"：之后你提的任务里，凡是能拆成三个以上互不相关部分的编码任务，智能体都会按 `deliver` 流程把它分给工人（DeepSeek 或 Muse 模型）并行完成；小任务或耦合紧的任务照常自己做，并用一句话说明为什么没有拆。再点一下就关掉。
 
 - 也可以输入 `/parallel on`、`/parallel off` 或 `/parallel`（切换）。
 - 开关按会话记录，刷新页面或恢复会话后状态不变。
@@ -180,7 +216,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 ### 直接说
 
-不开开关也行，直接说："用 DeepSeek 并行把 X 做了"。在 DSH 里也可以用 `deliver` 技能，在 Claude Code 里可以用 `/deepseek-harness:deliver 把 X 做了`，在 Antigravity 里用 `/deliver 把 X 做了`。`deliver` 技能（`skills/deliver/SKILL.md`）会让调度方：
+不开开关也行，直接说："用 DeepSeek 并行把 X 做了"。在 DSH 里也可以用 `deliver` 技能，在 Claude Code 里可以用 `/deepseek-harness:deliver 把 X 做了`，在 Antigravity 里用 `/deliver 把 X 做了`，在 Codex 里点名 `deliver` 技能。`deliver` 技能（`skills/deliver/SKILL.md`）会让调度方：
 
 1. 先写好共享的接口、桩代码和测试（不用提交：dispatch 默认给工作区拍快照，未提交的改动也会带上）；
 2. 按**互不重叠的文件**拆成 3 到 8 个任务，每个任务带完整的提示词和 `verify` 命令；
@@ -188,11 +224,33 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 4. 逐个审核结果，不合格就带具体反馈 `retry`；
 5. `integrate` 后再 `land`，在真实工作区跑测试，然后交给你决定要不要提交。
 
+## 模型与档位选择
+
+工人用什么模型、花多少推理档位，由你（经调度方）自由指定，优先级从高到低：
+
+1. **每任务参数**：`dispatch` 的任务里写 `model` / `effort`（`retry` 也可临时换）；
+2. **本次 run 参数**：`dispatch` 顶层的 `model` / `effort`；
+3. **你的默认**：DSH 插件配置页的「默认工人引擎 / 默认模型 / 默认推理档位」，或环境变量 `DS_WORKERS_ENGINE` / `DS_WORKERS_MODEL` / `DS_WORKERS_EFFORT`（Claude Code / Antigravity / Codex 宿主下把它们放进各自的 MCP 配置或启动环境）；
+4. **引擎默认**：DeepSeek 引擎默认 `flash`，Muse 引擎默认 `ember`；档位默认 `max`。
+
+### 模型怎么填
+
+| 引擎 | 可用写法 | 默认 |
+|---|---|---|
+| `dsh` / `claude`（DeepSeek） | `flash` → `deepseek-flash`（claude 引擎为 `[1m]` 变体）、`pro` → `deepseek-v4-pro`、任意 `deepseek-*` 全名（如 `deepseek-chat`、`deepseek-v4-pro[1m]`）、前缀限定 `deepseek:` / `dsh:` / `claude:` | `flash` |
+| `muse`（Muse Code） | `spark` → `muse-spark-1.3`、`ember` → `muse-ember-1.1`、`wonder` → `muse-wonder-1.0`、版本形 `spark-1.2` / `ember-1.0`、贡献者形 `spark-contributor`、任意 `muse-*` 全名（目录可用 `muse exec --list-models` 查）、前缀限定 `muse:` | `ember` |
+
+跨家族写法会被直接拒绝并给出正确用法（例如给 `muse` 引擎传 `flash`，或给 `dsh` 引擎传 `spark`），不会静默发错服务端。计费上：`pro` 约为 `flash` 的 3–4 倍价格；Muse 档位不走 DeepSeek key，走本机 Muse 账户额度。
+
+### 推理档位怎么填
+
+八个档位名在三个引擎里通用：`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`ultra`。引擎不支持的档位自动就近映射（`dsh`：`none→off`、`minimal→low`、`medium→high`、`ultra→max`；`claude`：`none/minimal→low`、`ultra→max`；`muse`：原样透传）。机械性工作用 `low`，硬任务或返工升档到 `max`/`ultra` 是常用打法。
+
 ## 工具
 
 | 工具 | 作用 |
 |---|---|
-| `dispatch` | 启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（dsh/claude，**每个 run 固定**，第二波传入不同引擎会直接报错）、`context`、`verify`、`setup`、`link`、`model`（flash/pro）、`effort`、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode` |
+| `dispatch` | 启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（dsh/claude/muse，**每个 run 固定**，第二波传入不同引擎会直接报错）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](#模型与档位选择)，跨家族拒绝）、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode` |
 | `wait` | 阻塞等待：`all` 等全部完成，`any` 等到有新任务完成就返回，方便边跑边审。返回状态表、墙钟时间、工人总耗时和 token 用量 |
 | `status` | 查看某个 run 的状态；不带参数就列出所有 run |
 | `result` | 工人报告、改动文件、越界文件、检查结果，以及 diff（截断显示，另给完整 patch 路径） |
@@ -218,23 +276,34 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 - 白名单只是防止误操作，**不是沙箱**：`node`、`python` 这类解释器本身什么都能执行。
 - 工人不加载你的 MCP 服务和用户级设置（`--strict-mcp-config --setting-sources project,local`）。
 
-**两种引擎都适用**
+**`muse` 引擎**
 
-- `permissionMode: "bypassPermissions"` 会去掉所有限制（dsh 下就是 `danger-full-access`），只在你明确同意时使用。
+- 无头运行 `muse exec --json`，用 `--workspace` 把工具门控在本工人 worktree（`--worktree off`，不让 Muse 再建一层 worktree），提示词经 `--prompt-file` 投递（工人规则前置在提示词里）。
+- 默认（`acceptEdits`）是沙箱保持开启、审批关闭（`--disable-approval`）：工具仍被沙箱限制在工作区内。`bypassPermissions` 对应 `--yolo`（审批与沙箱同时关），只在你明确同意时使用。
+- workers 的联网工具、子代理委派与提醒代理均被关掉（`--disable-web-tools` / `--disable-reminders`），登录态走本机 Muse 账户而非环境变量：不需要 `DEEPSEEK_API_KEY`，代码与提示词发往 Meta 而非 DeepSeek。
+- 续接返工用 `muse exec --session-id` 回到同一会话；模型名以 `--model` 显式传入，`maxTurns` 对应 `--max-model-steps`；`-contributor` 档位会自动附带 `--contributor-mode on`。
+
+**三种引擎都适用**
+
+- `permissionMode: "bypassPermissions"` 会去掉所有限制（dsh 下就是 `danger-full-access`，muse 下是 `--yolo`），只在你明确同意时使用。
 - 内部提交只出现在 `dsh/*` 分支上，作者是 “DeepSeek Harness”，并且会跳过仓库的 hooks。**你的分支永远不会被提交**：`land` 只修改工作区文件。
-- 代码和提示词会发到 DeepSeek 的服务器，按你的 DeepSeek 账户计费。只在你信任的仓库上用（Antigravity 只负责调度，工人同样是 DeepSeek）。
+- 代码和提示词会发到对应引擎的提供方服务器并按其账户计费（`dsh`/`claude` 走 DeepSeek，`muse` 走 Meta/Muse）。只在你信任的仓库上用（Antigravity / Codex 只负责调度，工人走哪家由引擎决定）。
 - 关闭会话、或在 DSH 里关掉插件时，harness 服务会退出，正在运行的工人会被结束，避免在后台继续扣费；之后可以用 `retry` 接着做。
-- Claude Code、DSH 与 Antigravity 可以同时开着，它们共用 `~/.deepseek-harness`。每个 run 会记下驱动它的服务进程；那个进程还活着时，另一边只会提示"由另一个 harness 服务在跑"，不会接管或改动这个 run。
+- Claude Code、DSH、Antigravity 与 Codex 可以同时开着，它们共用 `~/.deepseek-harness`。每个 run 会记下驱动它的服务进程；那个进程还活着时，另一边只会提示"由另一个 harness 服务在跑"，不会接管或改动这个 run。
 
 ## 配置（环境变量）
 
 | 变量 | 默认值 | 作用 |
 |---|---|---|
-| `DS_WORKERS_ENGINE` | 装了 DSH 时为 `dsh`，否则为 `claude` | 默认的工人引擎（只有 `dsh` / `claude` 两个值；Antigravity 是调度方，不是引擎） |
+| `DS_WORKERS_ENGINE` | 自动探测：`dsh` → `claude` → `muse` | 默认的工人引擎（`dsh` / `claude` / `muse`；Antigravity、Codex 是调度方，不是引擎） |
 | `DS_WORKERS_DSH` | Windows: `%LOCALAPPDATA%\Programs\DeepSeek Harness`；其余平台: PATH 与常见安装位置（含 macOS 的 `/Applications/DeepSeek Harness.app`） | DSH 的位置（目录、可执行文件或 macOS 的 `.app` 包） |
 | `DS_WORKERS_HOME` | `~/.deepseek-harness` | 存放 worktree、日志和状态 |
 | `DS_WORKERS_MAX_PARALLEL` | `12` | 全局同时运行的工人上限（每个 run 默认 6 个）；非数字或 ≤0 时回退到 12 |
 | `DS_WORKERS_CLAUDE` | `~/.local/bin/claude(.exe)`，或 PATH 里找到的 | `claude` 引擎用的可执行文件 |
+| `DS_WORKERS_MODEL` | 无（按引擎默认：`flash` / `ember`） | 默认工人模型，写法见[模型与档位选择](#模型与档位选择)；DSH 插件里对应配置页的「默认模型」，Antigravity / Codex 侧放进各自 MCP 配置的 `env`/`env_vars` |
+| `DS_WORKERS_EFFORT` | `max` | 默认推理档位（`none`…`ultra`）；非法值会被忽略并在 dispatch 时给出警告 |
+| `DS_WORKERS_MUSE` | `~/.local/bin/muse(.exe)`，或 PATH 里找到的 | `muse` 引擎用的 `muse` 可执行文件 |
+| `DS_WORKERS_MUSE_PROVIDER` | `meta` | `muse` 引擎的 provider；`echo` 是无需任何账户的离线冒烟模式（不走真实模型、拒绝 `--model`/`--reasoning-effort`） |
 | `DS_WORKERS_BASE_URL` | `https://api.deepseek.com/anthropic` | `claude` 引擎用的 Anthropic 兼容接口地址 |
 | `DS_WORKERS_VERIFY_TIMEOUT_MIN` | `15` | 单次 setup 或 verify 的时间上限（分钟）；非数字或 ≤0 时回退到 15 |
 
@@ -246,21 +315,23 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 - **找不到 `dsh`**：先确认桌面版已装。服务端会按 `DS_WORKERS_DSH` → PATH → Homebrew 常见位置 → macOS 应用包 `/Applications/DeepSeek Harness.app` 的顺序探测；都落空时把 `DS_WORKERS_DSH` 设为 `.app` 包路径（macOS）或安装目录（Windows）。
 - **`link` 里的目录是指向主仓库的 junction（目录联接）**。需要改依赖时改用 `setup`。
 - **Antigravity 里报错像"quota reached / RESOURCE_EXHAUSTED"**：那是 Antigravity 账户的模型额度问题，与本插件无关；等额度重置或换账号后再让它调度，工人的 DeepSeek 额度不受影响。
+- **Codex 里 harness 工具不可用**：先 `codex mcp get harness` 看解析出的命令/参数/`cwd` 是否指向插件安装目录、默认工具超时是否 3720 秒。若工具调用被审批策略拦住（无头 `codex exec` 下的 `approval policy is never`），插件默认已声明 `default_tools_approval_mode: "approve"`；仍被拦时多半是本机 config.toml 里对该服务器另有策略覆盖。不要改用根目录 `.mcp.json` 的写法给 Codex——它用 `${CLAUDE_PLUGIN_ROOT}`，Codex 不展开，会导致握手失败（Codex 的镜像行为若把 Claude marketplace 的同名插件也注册进来，以 Codex marketplace 安装的那份为准）。
+- **`muse` 工人起不来或立刻失败**：先在终端跑 `muse --version` 和 `muse exec --provider echo --json "reply ok"` 确认已登录可用；二进制不在常见路径时设 `DS_WORKERS_MUSE` 为绝对路径。任务的 stderr 在 `<task>.stderr.txt`，事件流在 `<task>.jsonl`。
 
 ## 开发与测试
 
 ```bash
 deno task check   # 类型检查（server + 全部测试）
 deno task lint    # server lint（零警告）
-deno task test    # 离线单元测试：9 项，不消耗 DeepSeek 额度
+deno task test    # 离线单元测试：16 项，不消耗任何模型额度
 ```
 
-`deno task test`（`test/unit.ts`）覆盖三块：`util.ts` 纯函数（环境变量整数解析、glob 作用域、行尾字节处理、格式化）、`git.ts` 在临时仓库里的快照/hash/checkpoint，以及 `dispatch` 的输入校验（坏任务 id、重复 id、非法 `effort`/`timeoutMin`/`maxParallel`、第二波换引擎必须直接拒绝——这些都要求在生成任何工人之前抛错）。
+`deno task test`（`test/unit.ts`，16 项）覆盖：`util.ts` 纯函数（环境变量整数解析、glob 作用域、行尾字节处理、格式化、三引擎模型解析矩阵与 effort 映射、环境默认项）、`git.ts` 在临时仓库里的快照/hash/checkpoint、`dispatch` 的输入校验（坏任务 id、重复 id、非法 `effort`/`timeoutMin`/`maxParallel`、跨家族模型、第二波换引擎必须直接拒绝——都要求在生成任何工人之前抛错）、`muse` 事件解析（会话/步数/工具/用量/终态）、用假 `muse` 二进制跑通的 muse 引擎全流程（提示词文件、环境默认模型/档位落盘、无 DeepSeek key），以及四宿主插件清单的可解析性与版本号一致性。
 
 两项需要真实 DeepSeek key 的端到端测试（会花少量额度）：
 
 ```bash
-deno run -A --no-config test/e2e.ts <一个空的临时目录> [dsh|claude]
+deno run -A --no-config test/e2e.ts <一个空的临时目录> [dsh|claude|muse]
 ```
 
 这个测试会建一个小的 Deno 库，派出 5 个工人（其中两个故意改同一行，用来测试冲突处理），然后把集成、落地（主工作区同时有一处并发修改）和清理整个流程走一遍，最后逐项打印 PASS/FAIL。历史实测记录（2026-10-23，10 项检查全部通过）：`dsh` 引擎墙钟 44 秒、工人耗时合计 1 分 54 秒；`claude` 引擎墙钟 29 秒。结论见仓库提交历史（`f0d6811`）。
@@ -277,6 +348,14 @@ Antigravity 插件清单本地校验：
 agy plugin validate <本仓库目录>   # 会提示 .mcp.json 那条预期警告，其余应为 skills 1 · mcpServers 1
 ```
 
+Codex 插件清单本地校验（会把市场与插件装进本机 Codex 配置，可用 `codex plugin remove` / `codex plugin marketplace remove` 还原）：
+
+```bash
+codex plugin marketplace add <本仓库目录>
+codex plugin add deepseek-harness@deepseek-harness
+codex mcp get harness   # 确认解析出 deno 启动命令、3720 秒工具超时与 approve 审批模式
+```
+
 ## 项目结构
 
 ```
@@ -285,24 +364,26 @@ deepseek-harness/
 │   ├── main.ts              #   stdio JSON-RPC 入口 + 9 个工具的 schema
 │   ├── harness.ts           #   run/任务模型、调度器、九个工具的实现
 │   ├── git.ts               #   worktree、快照基点、checkpoint、diff/落地
-│   └── util.ts              #   路径、进程、环境变量、引擎探测（dsh / claude）
+│   └── util.ts              #   路径、进程、环境变量、引擎探测（dsh / claude / muse）、模型与档位解析
 ├── lib/                     # DSH 插件宿主端 + 浏览器端
 │   ├── index.js             #   挂 MCP 客户端与技能、并行模式投影与 /parallel 命令
 │   └── client.js            #   输入栏「并行」开关（conversation.input.right）
 ├── skills/deliver/SKILL.md  # 调度方工作流（三宿主共用同一份技能）
 ├── .claude-plugin/          # Claude Code 插件清单 + marketplace
 ├── .antigravity-plugin/     # Antigravity 插件清单（plugin.json）
-├── .mcp.json                # Claude Code 的 MCP 配置
+├── .codex-plugin/           # Codex 插件清单（plugin.json）+ Codex 方言 MCP 配置（mcp.json）
+├── .agents/plugins/         # Codex marketplace 清单（marketplace.json，插件源为仓库根 "./"）
+├── .mcp.json                # Claude Code 方言的 MCP 配置（${CLAUDE_PLUGIN_ROOT}，Codex 不读）
 ├── mcp_config.json          # Antigravity 插件的 MCP 配置（deno + ${PLUGIN_ROOT}）
 ├── cordis.patch.yml         # DSH bundle 挂载行
 ├── locale/                  # DSH 插件中英文元信息
-├── test/                    # unit.ts（离线）/ e2e.ts / plugin-smoke.ts（需真实 key）
+├── test/                    # unit.ts（离线 16 项，含假 muse 全流程）/ e2e.ts / plugin-smoke.ts（需真实 key）
 └── icon.svg                 # 插件图标（双叉扇出：一个调度方分出多路工人）
 ```
 
 ## 更新日志
 
-见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v0.3.0**：新增 Antigravity 调度方插件；修复 macOS 下探不到 DSH 应用包、GUI 环境读不到 API key、`dispatch` 引擎每-run 固定未强制、非法数字参数等一批问题；新增离线单测与 CI。
+见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v0.4.0**：新增 Muse 工人引擎（`muse exec` 无头）与模型/档位自由选择（别名、全名、前缀限定、跨家族拒绝、环境变量默认、DSH 插件配置页默认项）；新增 Codex 调度方插件（marketplace + 插件清单 + Codex 方言 MCP 配置，含预批准审批模式）。
 
 ## 许可证
 

@@ -2,6 +2,19 @@
 
 本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
 
+## [0.4.0] - 2026-12-08
+
+### Added
+
+- **Muse 工人引擎**（`engine: "muse"`）：无头运行 `muse exec --json`，提示词经 `--prompt-file` 投递（工人规则前置）、事件流解析（会话/步数/工具/用量/终态）、`--session-id` 续接返工。`acceptEdits` 对应沙箱开启 + 审批关闭（`--disable-approval`），`bypassPermissions` 对应 `--yolo`；`maxTurns` 对应 `--max-model-steps`；`-contributor` 档位自动附带 `--contributor-mode on`。Muse 工人不需要 `DEEPSEEK_API_KEY`（走本机 Muse 登录态），新增 `DS_WORKERS_MUSE` 与离线冒烟模式 `DS_WORKERS_MUSE_PROVIDER=echo`。
+- **模型与推理档位自由选择**：`dispatch`/`retry` 的 `model` 接受档位别名（DeepSeek：`flash`/`pro`；Muse：`spark`/`ember`/`wonder`，含版本形与 contributor 形）、任意完整模型 id、以及 `deepseek:`/`muse:`（含 `dsh:`/`claude:`）前缀限定；跨家族模型在生成任何工人之前直接报错并给出正确用法。`effort` 档位扩到 `none`…`ultra` 八档并按引擎就近映射（DSH 的 `off/low/high/max`、Claude 的五档、Muse 全档）。新增环境默认 `DS_WORKERS_MODEL` / `DS_WORKERS_EFFORT` 与 DSH 插件配置页的默认引擎/模型/档位三项（经环境变量透传给服务端）。
+- **Codex 调度方插件**：新增 `.codex-plugin/plugin.json`、Codex 方言的 `.codex-plugin/mcp.json`（相对路径 + `cwd` + `env_vars` 转发、3720 秒工具超时、`default_tools_approval_mode: "approve"`）与 `.agents/plugins/marketplace.json`。与 Claude Code 共用根目录 `.mcp.json` 不可行（Claude 忽略 `cwd`、Codex 不展开 `${CLAUDE_PLUGIN_ROOT}`），故两宿主各用一份 MCP 配置。已在本机验证 marketplace 添加、插件安装、`codex mcp get harness` 解析与一次真实无头工具调用。
+- 离线单测扩到 16 项：模型解析矩阵、effort 映射、环境默认、Muse 事件解析、假 `muse` 二进制全流程、四宿主清单可解析性与版本号一致性（版本号不一致会直接红灯）。
+
+### Fixed
+
+- 模型家族校验与引擎二进制/DeepSeek key 探测的顺序对齐：跨家族模型、坏任务参数现在总在最前面报错，不再因本机缺某个 CLI 而给出无关错误（CI 首跑时捕获）。
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
