@@ -1,0 +1,36 @@
+# Changelog
+
+本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
+
+## [0.3.0] - 2026-12-08
+
+### Added
+
+- **Antigravity 调度方支持**：新增 `.antigravity-plugin/plugin.json` 与根目录 `mcp_config.json`，同一仓库现在同时是 DSH 插件、Claude Code 插件和 Antigravity 插件。Antigravity（App / IDE / CLI）里用 `agy plugin install` 即可装上 `deliver` 技能与 harness MCP 服务器；工人仍是 DeepSeek 的 `dsh` / `claude` 引擎。
+- 离线单元测试 `test/unit.ts`（9 项，覆盖 util 纯函数、git 快照/checkpoint、dispatch 输入校验与每-run 引擎强制），不消耗 DeepSeek 额度。
+- GitHub Actions CI：`deno check` + `deno lint` + 离线单测 + `lib/*.js` 语法检查。
+- `deno.json` 任务脚本（`deno task check` / `test` / `lint`）。
+
+### Fixed
+
+- macOS 上找不到桌面版 DSH：引擎探测新增 `/Applications/DeepSeek Harness.app`（与 Windows 版同样的 exe + app.asar 方式）以及 Homebrew 常见路径，GUI 启动、PATH 里没有 `dsh` 时也能命中。DSH 宿主插件寻找 `deno` 时同样补齐这些路径。
+- macOS GUI 应用读不到 shell 里 export 的 `DEEPSEEK_API_KEY`：服务端新增从 `launchctl getenv` 读取（`launchctl setenv` 设置后可见），缺 key 的错误提示按 Windows / macOS / Linux 分别给出可操作的设置方式。
+- `dispatch` 第二波任务可以传入与首波不同的 `engine`（工具描述承诺引擎每 run 固定，代码却没强制）：现在不一致直接报错，状态头也不会再误报引擎。
+- `timeoutMin` / `maxParallel` 传入 0、负数或非数字会被静默接受（`timeoutMin: 0` 等于立刻超时杀工人）：现在统一校验为正数。
+- `DS_WORKERS_MAX_PARALLEL` / `DS_WORKERS_VERIFY_TIMEOUT_MIN` 写了非数字值时 `Number(...)` 变 NaN 并静默禁用调度比较：改为非法值回退默认值。
+- run 归属探活在 POSIX 上用 SIGCONT，会把被暂停的宿主进程误唤醒：改用 signal 0 只探活、不投递信号。
+- `test/plugin-smoke.ts` 写死了 Windows 的 `claude.exe` 路径与注册表读法，在 macOS/Linux 上无法运行：改为复用 `findClaude()` 并按平台分支；测试脚本的路径处理兼容空格。
+
+### Changed
+
+- README 全面改版：徽章、目录、三种调度方（DSH / Claude Code / Antigravity）的安装并列成章、Mermaid 流程图、快速开始、排查手册。
+- `deliver` 技能文案注明工具名在不同宿主下可能被加前缀（如 `mcp__harness__*`），按宿主实际工具列表调用。
+
+## [0.2.0] - 2026-10-23
+
+第一个公开版本（见 git 历史）：
+
+- 同一仓库兼作 DSH 插件（`dsh-parallel-workers`）与 Claude Code 插件（`deepseek-harness`），共用同一份 Deno MCP 服务器与 `deliver` 技能。
+- 两种 DeepSeek 工人引擎：`dsh`（DSH headless，默认）与 `claude`（Claude Code CLI 指向 DeepSeek 接口）。
+- DSH 输入栏的「并行」开关：按会话记录并行交付模式，打开时系统提示自动引导智能体分发大任务。
+- 完整流程工具：`dispatch` / `wait` / `status` / `result` / `retry` / `cancel` / `integrate` / `land` / `cleanup`，含 worktree 快照基点、冲突处理、三方合并落地。
