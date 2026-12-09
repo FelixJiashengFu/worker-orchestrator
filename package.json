@@ -26,7 +26,7 @@
   "author": "Jiasheng Fu (https://github.com/FelixJiashengFu)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/FelixJiashengFu/Head-worker.git"
+    "url": "git+https://github.com/FelixJiashengFu/worker-orchestrator.git"
   },
   "keywords": ["dsh", "deepseek-harness", "deepseek", "parallel", "agents", "worktree"],
   "engines": {

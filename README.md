@@ -113,12 +113,12 @@ flowchart TD
 
 ### DeepSeek Harness（DSH）
 
-在 DSH 里打开 **插件 → 添加插件**，填 GitHub 仓库 `FelixJiashengFu/Head-worker`，或 clone 下来的本地目录路径，点"安装"，再点"立即启用"。插件列表里会出现"DeepSeek 并行工人 (dsh-parallel-workers)"。
+在 DSH 里打开 **插件 → 添加插件**，填 GitHub 仓库 `FelixJiashengFu/worker-orchestrator`，或 clone 下来的本地目录路径，点"安装"，再点"立即启用"。插件列表里会出现"DeepSeek 并行工人 (dsh-parallel-workers)"。
 
 也可以用命令行安装，但要先完全退出 DSH 桌面版：
 
 ```bash
-dsh plugin --profile desktop add github:FelixJiashengFu/Head-worker
+dsh plugin --profile desktop add github:FelixJiashengFu/worker-orchestrator
 ```
 
 它在 DSH 里是这样接入的：
@@ -132,7 +132,7 @@ dsh plugin --profile desktop add github:FelixJiashengFu/Head-worker
 ### Claude Code
 
 ```bash
-claude plugin marketplace add FelixJiashengFu/Head-worker
+claude plugin marketplace add FelixJiashengFu/worker-orchestrator
 ```
 
 ```bash
@@ -148,7 +148,7 @@ Antigravity（App / IDE / CLI）把技能和 MCP 服务器打包成插件安装�
 **用插件安装（推荐）**——先 clone 到本地（插件要带上同仓库里的 `server/` 和 `skills/`）：
 
 ```bash
-git clone https://github.com/FelixJiashengFu/Head-worker.git
+git clone https://github.com/FelixJiashengFu/worker-orchestrator.git
 agy plugin install <clone 下来的本地目录路径>
 ```
 
@@ -177,7 +177,7 @@ agy plugin install <clone 下来的本地目录路径>
 Codex（CLI / App / IDE 扩展）同样以插件形式接入：`.codex-plugin/plugin.json` 声明 `deliver` 技能，`.codex-plugin/mcp.json` 声明 harness 服务器（Codex 方言：相对路径 + `cwd` + `env_vars` 转发 + 62 分钟工具超时；与 Claude Code 的根目录 `.mcp.json` 是两份独立文件、互不干扰），插件市场清单在 `.agents/plugins/marketplace.json`。
 
 ```bash
-codex plugin marketplace add FelixJiashengFu/Head-worker
+codex plugin marketplace add FelixJiashengFu/worker-orchestrator
 codex plugin add deepseek-harness@deepseek-harness
 ```
 
