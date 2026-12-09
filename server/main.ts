@@ -3,9 +3,9 @@
 import * as H from "./harness.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 
-const INSTRUCTIONS = `DeepSeek Harness runs several DeepSeek-powered coding agents in parallel (DSH headless workers, or Claude Code CLI workers when DSH is not installed), each in its own git worktree, to deliver large tasks faster. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Flow: dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Their output is unverified: review diffs and run checks before landing. Code and prompts go to DeepSeek's servers. The deliver skill has the full workflow.`;
+const INSTRUCTIONS = `DeepSeek Harness runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines: DSH headless (DeepSeek, the default when DSH is installed), Claude Code CLI pointed at DeepSeek, or Muse Code (muse exec) running Muse models on the machine's Muse sign-in. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Flow: dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Their output is unverified: review diffs and run checks before landing. Code and prompts go to the worker engine's provider (DeepSeek, or Meta for muse workers). The deliver skill has the full workflow.`;
 
 const str = (description: string) => ({ type: "string", description });
 const strArr = (description: string) => ({ type: "array", items: { type: "string" }, description });
@@ -14,7 +14,7 @@ const TOOLS = [
   {
     name: "dispatch",
     description:
-      "Start DeepSeek workers on independent tasks in a git repo. Each task gets its own worktree and branch from one base commit and runs in the background (up to maxParallel at once). Returns at once with a run id; then use wait. By default the base is a snapshot of the current working tree, uncommitted edits included, so shared scaffolding you just wrote is visible to every worker without committing. Pass runId to add a second wave of tasks to an existing run.",
+      "Start workers on independent tasks in a git repo (DeepSeek models via the dsh/claude engines, Muse models via muse). Each task gets its own worktree and branch from one base commit and runs in the background (up to maxParallel at once). Returns at once with a run id; then use wait. By default the base is a snapshot of the current working tree, uncommitted edits included, so shared scaffolding you just wrote is visible to every worker without committing. Pass runId to add a second wave of tasks to an existing run.",
     inputSchema: {
       type: "object",
       properties: {
@@ -31,9 +31,9 @@ const TOOLS = [
               prompt: str("Complete, self-contained instructions: goal, where in the code, interfaces to honour, acceptance criteria. The worker cannot ask questions."),
               files: strArr("Files or globs this task owns, e.g. [\"src/api/**\", \"tests/api_test.ts\"]. Changes outside are reported."),
               verify: str("Shell command (Git Bash) that must pass in the worktree, e.g. \"deno test tests/api_test.ts\". Overrides the run's verify."),
-              model: str("\"flash\" (default, fast and cheap), \"pro\" (deepseek-v4-pro, stronger, about 3-4x the price) or a full model name."),
-              effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"], description: "Reasoning effort; default max." },
-              maxTurns: { type: "number", description: "Optional cap on agent turns for this task (claude engine only)." },
+              model: str("Worker model for this task. DeepSeek engines (dsh/claude): \"flash\" (default, fast and cheap), \"pro\" (deepseek-v4-pro, stronger, about 3-4x the price) or any deepseek-* id. Muse engine: \"spark\", \"ember\" (default) or \"wonder\" (versioned forms like spark-1.2, spark-contributor also work) or any muse-* id. Provider-qualified forms (deepseek:pro, muse:wonder) are accepted; a model from the other family is rejected. Overrides the run model, which overrides DS_WORKERS_MODEL."),
+              effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Reasoning effort tier; default max (or DS_WORKERS_EFFORT). Engines map tiers they do not support to the nearest equivalent." },
+              maxTurns: { type: "number", description: "Optional cap on agent steps for this task (claude: --max-turns; muse: --max-model-steps; dsh ignores it)." },
             },
             required: ["id", "prompt"],
           },
@@ -44,14 +44,14 @@ const TOOLS = [
         verify: str("Default check command for every task, also used by integrate."),
         setup: str("Shell command run once in each new worktree before the worker starts, e.g. \"npm ci\"."),
         link: strArr("Git-ignored folders to share read-only from the main checkout into each worktree, e.g. [\"node_modules\"]. Faster than setup; workers must not modify them."),
-        model: str("Default model for the tasks: flash (default) or pro."),
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"], description: "Default effort; default max." },
+        model: str("Default model for the tasks (see the per-task model for accepted forms): flash/pro for DeepSeek engines, spark/ember/wonder for muse. Defaults to DS_WORKERS_MODEL, else flash (DeepSeek engines) or ember (muse)."),
+        effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Default effort tier; default max (or DS_WORKERS_EFFORT). Engines map tiers they do not support to the nearest equivalent." },
         maxParallel: { type: "number", description: "Workers running at once for this run (default 6, capped by DS_WORKERS_MAX_PARALLEL, default 12)." },
         timeoutMin: { type: "number", description: "Per-attempt time limit in minutes (default 30)." },
-        maxTurns: { type: "number", description: "Default turn cap per task (claude engine only)." },
-        engine: { type: "string", enum: ["dsh", "claude"], description: "Worker engine. \"dsh\": DeepSeek Harness headless, the default when DSH is installed. \"claude\": Claude Code CLI pointed at DeepSeek. Fixed per run." },
-        allowedTools: strArr("claude engine only: extra permission rules, e.g. [\"Bash(docker compose *)\"]. The defaults cover file edits, git read commands and common build/test tools; anything else is denied without prompting."),
-        permissionMode: { type: "string", enum: ["acceptEdits", "bypassPermissions"], description: "acceptEdits (default): writes only inside the worktree (dsh: workspace-write sandbox; claude: edits in the worktree, shell limited to the allow list). bypassPermissions: no confinement (dsh: danger-full-access); only when the user asked for it." },
+        maxTurns: { type: "number", description: "Default step cap per task (claude/muse engines only)." },
+        engine: { type: "string", enum: ["dsh", "claude", "muse"], description: "Worker engine. \"dsh\": DeepSeek Harness headless, the default when DSH is installed. \"claude\": Claude Code CLI pointed at DeepSeek. \"muse\": Muse Code CLI (muse exec) running Muse models on the machine's Muse sign-in — no DeepSeek key needed. Fixed per run." },
+        allowedTools: strArr("claude engine only: extra permission rules, e.g. [\"Bash(docker compose *)\"]. The defaults cover file edits, git read commands and common build/test tools; anything else is denied without prompting. Ignored (with a warning) for dsh/muse."),
+        permissionMode: { type: "string", enum: ["acceptEdits", "bypassPermissions"], description: "acceptEdits (default): writes only inside the worktree (dsh: workspace-write sandbox; claude: edits in the worktree, shell limited to the allow list; muse: sandbox on with approvals disabled, gated to the worktree). bypassPermissions: no confinement (dsh: danger-full-access; muse: --yolo, approval and sandbox off); only when the user asked for it." },
       },
       required: ["repo", "tasks"],
     },
@@ -102,8 +102,8 @@ const TOOLS = [
         taskId: str("Task id."),
         feedback: str("What is wrong and what to change. Be specific."),
         fresh: { type: "boolean", description: "Start a new worker conversation instead of resuming." },
-        model: str("Switch model for this retry, e.g. \"pro\" for a task flash could not do."),
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+        model: str("Switch model for this retry (same specs as dispatch; must match the run engine's model family), e.g. \"pro\" or \"wonder\" for a task the default tier could not do."),
+        effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Reasoning effort tier for this retry." },
         timeoutMin: { type: "number" },
       },
       required: ["runId", "taskId", "feedback"],

@@ -1,11 +1,11 @@
 ---
 name: deliver
-description: Deliver a large, splittable coding task faster by running several DeepSeek-powered coding agents in parallel, each in its own git worktree, then reviewing, integrating and landing their work with the DeepSeek Harness tools (dispatch, wait, result, retry, integrate, land, cleanup). Use when the user asks to parallelize, fan out, split work across agents or workers, use the DeepSeek harness or DeepSeek workers, or says 并行, 拆分任务, 多 agent, 子 agent, 加速交付, 用 DeepSeek 干活; also when a task in a git repo clearly breaks into three or more independent parts that each take more than a few minutes.
+description: Deliver a large, splittable coding task faster by running several DeepSeek- or Muse-powered coding agents in parallel, each in its own git worktree, then reviewing, integrating and landing their work with the DeepSeek Harness tools (dispatch, wait, result, retry, integrate, land, cleanup). Use when the user asks to parallelize, fan out, split work across agents or workers, use the DeepSeek harness, DeepSeek workers or Muse workers, or says 并行, 拆分任务, 多 agent, 子 agent, 加速交付, 用 DeepSeek 干活, 用 Muse 干活; also when a task in a git repo clearly breaks into three or more independent parts that each take more than a few minutes.
 ---
 
 # Parallel delivery with DeepSeek Harness
 
-You are the orchestrator. Workers are headless coding agents on DeepSeek (`deepseek-flash` by default), each in its own worktree on branch `dsh/<run>/<task>`. They run on DeepSeek Harness's headless mode when DSH is installed (engine `dsh`), otherwise on the Claude Code CLI (engine `claude`). They cannot ask you questions, their output is unverified, and their code and prompts go to DeepSeek's servers. You own the split, the review and the final result.
+You are the orchestrator. Workers are headless coding agents, each in its own worktree on branch `dsh/<run>/<task>`. Three engines exist, fixed per run: DeepSeek Harness headless (engine `dsh`, the default when DSH is installed), the Claude Code CLI pointed at DeepSeek (engine `claude`), or Muse Code headless running Muse models on the machine's Muse sign-in (engine `muse`). They cannot ask you questions, their output is unverified, and their code and prompts go to the engine's provider (DeepSeek, or Meta for muse). You own the split, the review and the final result.
 
 Tool names below are written bare (`dispatch`, `wait`, ...). Hosts namespace them differently (for example `mcp__harness__dispatch` in Claude Code and DSH, and a plugin-prefixed name in Antigravity); call whichever harness tools your tool list actually shows.
 
@@ -38,11 +38,12 @@ Call `dispatch` with:
 - `context`: conventions every worker needs (language and style rules, commands, how to run tests),
 - `verify`: the default check, also used for the combined result,
 - `link: ["node_modules"]` (or `.venv` and so on) so git-ignored dependency folders are shared read-only instead of reinstalled. Use `setup: "npm ci"` only when workers must change dependencies.
-- `model: "pro"` for genuinely hard tasks only (about 3 to 4 times the price). `effort` defaults to max; use `low` for mechanical edits.
+- Pick the model tier per task — the user can also preset defaults (`DS_WORKERS_MODEL` / `DS_WORKERS_EFFORT`, or the DSH plugin's default model/effort settings), which per-task values override. DeepSeek engines: `flash` (default, fast/cheap) or `pro` (about 3–4x the price) for genuinely hard tasks, or any `deepseek-*` id. Muse engine: `spark`, `ember` (default) or `wonder`, or any `muse-*` id (`muse exec --list-models` shows the catalog). Provider-qualified forms (`deepseek:pro`, `muse:wonder`) work too; a model from the other family is rejected. `effort` defaults to max (tiers `none`…`ultra`, mapped to the nearest engine equivalent); use `low` for mechanical edits.
 
 Workers may write only inside their worktree.
 - **dsh engine**: DSH's workspace-write sandbox enforces this for every file tool and shell command. Writes elsewhere fail, and so do tool caches outside the worktree. If a build needs them, share them with `link` or point the cache into the worktree through `context` instructions.
 - **claude engine**: workers can run the allowed shell commands: git read commands, common build and test tools, and file helpers. Anything else is denied without a prompt. Add rules with `allowedTools`, for example `["Bash(docker compose *)"]`.
+- **muse engine**: `muse exec` headless with its sandbox on, approvals disabled, and tools gated to the worktree (`--disable-approval`); web tools and delegation are disabled, and some sandbox-blocked checks (paths/network) may need the same workarounds as the dsh engine. Muse workers need no DeepSeek key — they use the machine's Muse sign-in — but their prompts and code go to Meta, not DeepSeek.
 
 Use `permissionMode: "bypassPermissions"` (no confinement) only when the user explicitly agrees.
 
@@ -58,7 +59,7 @@ Call `result` for the finished tasks and check:
 - `Outside the task's scope` files: possible collisions with other tasks,
 - the diff itself. Read it like a code review. Don't trust "all tests pass" claims you haven't seen.
 
-If something is wrong, call `retry` with concrete feedback ("`median` mutates its input; sort a copy", not "fix bugs"). Retry resumes the same worker conversation in the same worktree, so it is cheap, and a failed check's output is attached automatically. Use `model: "pro"` on a retry that flash could not solve. If a task is hopeless, cancel it and do that part yourself.
+If something is wrong, call `retry` with concrete feedback ("`median` mutates its input; sort a copy", not "fix bugs"). Retry resumes the same worker conversation in the same worktree, so it is cheap, and a failed check's output is attached automatically. Use a stronger tier on a retry the default could not solve (`model: "pro"` for DeepSeek engines, `model: "wonder"` for muse). If a task is hopeless, cancel it and do that part yourself.
 
 ## 6. Integrate, then land
 

@@ -153,16 +153,36 @@ export function inScope(path: string, globs: string[]): boolean {
   });
 }
 
-export function findClaude(): string {
-  const env = Deno.env.get("DS_WORKERS_CLAUDE");
+function findOnPath(envName: string, binBase: string): string | null {
+  const env = Deno.env.get(envName);
   if (env) return env;
-  const name = IS_WIN ? "claude.exe" : "claude";
+  const name = IS_WIN ? `${binBase}.exe` : binBase;
   const candidates = [join(HOME, ".local", "bin", name)];
   // GUI apps on macOS inherit a minimal PATH without Homebrew, so check the well-known spots too.
   if (!IS_WIN) candidates.push(join("/opt/homebrew/bin", name), join("/usr/local/bin", name));
   for (const dir of (Deno.env.get("PATH") ?? "").split(IS_WIN ? ";" : ":")) if (dir) candidates.push(join(dir, name));
   for (const c of candidates) if (exists(c)) return c;
+  return null;
+}
+
+export function findClaudeOpt(): string | null {
+  return findOnPath("DS_WORKERS_CLAUDE", "claude");
+}
+
+export function findClaude(): string {
+  const found = findClaudeOpt();
+  if (found) return found;
   throw new Error("Claude Code CLI not found. Install it (irm https://claude.ai/install.ps1 | iex) or set DS_WORKERS_CLAUDE to claude.exe.");
+}
+
+export function findMuseOpt(): string | null {
+  return findOnPath("DS_WORKERS_MUSE", "muse");
+}
+
+export function findMuse(): string {
+  const found = findMuseOpt();
+  if (found) return found;
+  throw new Error("Muse Code CLI not found. Install Muse Code (the `muse` CLI, signed in to your Muse account) or set DS_WORKERS_MUSE to its path.");
 }
 
 export function findBash(): string | null {
@@ -288,30 +308,128 @@ export function findDsh(): DshLauncher | null {
   return null;
 }
 
-export type Engine = "dsh" | "claude";
+export type Engine = "dsh" | "claude" | "muse";
+
+/** Which model family an engine's workers run: dsh/claude are DeepSeek, muse is Meta/Muse. */
+export function engineFamily(engine: Engine): "deepseek" | "muse" {
+  return engine === "muse" ? "muse" : "deepseek";
+}
 
 export function defaultEngine(): Engine {
   const e = Deno.env.get("DS_WORKERS_ENGINE");
-  if (e === "dsh" || e === "claude") return e;
-  return findDsh() ? "dsh" : "claude";
+  if (e === "dsh" || e === "claude" || e === "muse") return e;
+  if (findDsh()) return "dsh";
+  if (findClaudeOpt()) return "claude";
+  if (findMuseOpt()) return "muse";
+  return "claude"; // preserve the historical "install claude" error as the last resort
 }
 
-// Model ids as each engine names them. DSH routes deepseek-official straight to DeepSeek's API.
+/** Default worker model from DS_WORKERS_MODEL (any spec resolveWorkerModel accepts). */
+export function envDefaultModel(): string | undefined {
+  const v = Deno.env.get("DS_WORKERS_MODEL")?.trim();
+  return v ? v : undefined;
+}
+
+/** Default reasoning-effort tier from DS_WORKERS_EFFORT (validated by the caller). */
+export function envDefaultEffort(): string | undefined {
+  const v = Deno.env.get("DS_WORKERS_EFFORT")?.trim();
+  return v ? v : undefined;
+}
+
+/** Every reasoning-effort tier name any engine understands; engines map tiers they lack to the nearest equivalent. */
+export const EFFORT_TIERS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+
+export const DEEPSEEK_MODEL_ALIASES: Record<string, string> = { flash: "deepseek-flash", pro: "deepseek-v4-pro" };
+export const MUSE_MODEL_ALIASES: Record<string, string> = {
+  spark: "muse-spark-1.3",
+  ember: "muse-ember-1.1",
+  wonder: "muse-wonder-1.0",
+};
+const MUSE_LATEST: Record<string, string> = { spark: "1.3", ember: "1.1", wonder: "1.0" };
+
+function museAlias(specLower: string): string | null {
+  const direct = MUSE_MODEL_ALIASES[specLower];
+  if (direct) return direct;
+  const m = /^(spark|ember|wonder)(?:-(\d+\.\d+))?(?:-(contributor))?$/.exec(specLower);
+  if (!m) return null;
+  return `muse-${m[1]}-${m[2] ?? MUSE_LATEST[m[1]]}${m[3] ? "-contributor" : ""}`;
+}
+
+/**
+ * Resolve a user-chosen model spec to the canonical model id for an engine. Accepted forms:
+ * tier aliases (`flash`/`pro` for DeepSeek engines, `spark`/`ember`/`wonder` for Muse, with
+ * versioned Muse forms like `spark-1.2` or `spark-contributor`), full catalog ids
+ * (`deepseek-v4-pro`, `muse-ember-1.1`), and provider-qualified ids (`deepseek:pro`,
+ * `muse:muse-wonder-1.0`, `dsh:`/`claude:` also name the DeepSeek family). A spec from the other
+ * model family is rejected with guidance instead of being sent to the wrong API.
+ */
+export function resolveWorkerModel(engine: Engine, spec?: string): string {
+  const family = engineFamily(engine);
+  const raw = (spec ?? "").trim();
+  if (!raw) {
+    return family === "muse" ? MUSE_MODEL_ALIASES.ember : engine === "claude" ? "deepseek-flash[1m]" : "deepseek-flash";
+  }
+  let qualified: "deepseek" | "muse" | null = null;
+  let name = raw;
+  const colon = raw.indexOf(":");
+  if (colon > 0) {
+    const head = raw.slice(0, colon).toLowerCase();
+    const fam = head === "muse" ? "muse" : head === "deepseek" || head === "dsh" || head === "claude" ? "deepseek" : null;
+    if (fam) {
+      qualified = fam;
+      name = raw.slice(colon + 1);
+    }
+  }
+  if (qualified && qualified !== family) {
+    throw new Error(`Model "${raw}" targets ${qualified} models, but engine "${engine}" runs ${family} models. Use a ${family} model (or the matching engine) instead.`);
+  }
+  const lower = name.trim().toLowerCase();
+  const isMuseSpec = lower.startsWith("muse-") || museAlias(lower) !== null;
+  const isDeepseekSpec = lower.startsWith("deepseek-") || lower in DEEPSEEK_MODEL_ALIASES;
+  if (family === "deepseek") {
+    if (isMuseSpec) {
+      throw new Error(`Model "${raw}" is a Muse model, but engine "${engine}" runs DeepSeek models. Use engine "muse" for Muse models, or a DeepSeek model (flash, pro, or a deepseek-* id).`);
+    }
+    const base = DEEPSEEK_MODEL_ALIASES[lower] ?? name.trim();
+    if (engine === "claude") return lower in DEEPSEEK_MODEL_ALIASES ? `${base}[1m]` : base;
+    return base.replace(/\[1m\]$/, "");
+  }
+  if (isDeepseekSpec) {
+    throw new Error(`Model "${raw}" is a DeepSeek model, but engine "muse" runs Muse models. Use a DeepSeek engine (dsh/claude) for DeepSeek models, or a Muse model (spark, ember, wonder, or a muse-* id).`);
+  }
+  const resolved = museAlias(lower) ?? name.trim();
+  if (!resolved.toLowerCase().startsWith("muse-")) {
+    throw new Error(`Unknown Muse model "${raw}". Use spark, ember or wonder (versioned forms like spark-1.2 and spark-contributor work too), or a full muse-* model id — run \`muse exec --list-models\` for the catalog.`);
+  }
+  return resolved;
+}
+
+// Model ids as each DeepSeek engine names them. DSH routes deepseek-official straight to DeepSeek's API.
 export function dshModelId(m?: string): string {
-  if (!m || m === "flash") return "deepseek-flash";
-  if (m === "pro") return "deepseek-v4-pro";
-  return m.replace(/\[1m\]$/, "");
-}
-
-// DSH's DeepSeek route accepts off | low | high | max.
-export function dshEffort(e: string): string {
-  return ({ low: "low", medium: "high", high: "high", xhigh: "max", max: "max" } as Record<string, string>)[e] ?? "max";
+  return resolveWorkerModel("dsh", m);
 }
 
 export const MODELS: Record<string, string> = { flash: "deepseek-flash[1m]", pro: "deepseek-v4-pro[1m]" };
 
 export function modelId(m?: string): string {
-  return MODELS[m ?? "flash"] ?? m!;
+  return resolveWorkerModel("claude", m);
+}
+
+// DSH's DeepSeek route accepts off | low | high | max.
+export function dshEffort(e: string): string {
+  return ({ none: "off", minimal: "low", low: "low", medium: "high", high: "high", xhigh: "max", max: "max", ultra: "max" } as Record<string, string>)[e] ?? "max";
+}
+
+// Claude Code's --effort accepts low | medium | high | xhigh | max.
+export function claudeEffort(e: string): string {
+  if (e === "none" || e === "minimal") return "low";
+  if (e === "ultra") return "max";
+  return (EFFORT_TIERS as readonly string[]).includes(e) ? e : "max";
+}
+
+// Muse's --reasoning-effort accepts the full tier list as-is.
+export function museEffort(e: string): string {
+  return (EFFORT_TIERS as readonly string[]).includes(e) ? e : "max";
 }
 
 // Same settings as claude-deepseek.cmd (DeepSeek's Claude Code guide), set only for the worker process.

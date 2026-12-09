@@ -1,7 +1,7 @@
 {
   "name": "dsh-parallel-workers",
-  "version": "0.3.0",
-  "description": "DeepSeek Harness plugin: run DeepSeek-powered coding agents (DSH headless workers) in parallel git worktrees to deliver large, splittable tasks faster, then review, integrate and land their work.",
+  "version": "0.4.0",
+  "description": "DeepSeek Harness plugin: run DeepSeek- or Muse-powered coding agents in parallel git worktrees to deliver large, splittable tasks faster, then review, integrate and land their work.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

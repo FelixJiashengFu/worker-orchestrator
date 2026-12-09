@@ -1,23 +1,29 @@
-// Runs, tasks and the worker scheduler. Each task is one headless agent process on DeepSeek, working
-// in its own git worktree on branch dsh/<run>/<task>: DeepSeek Harness's `dsh --profile headless`
-// (engine "dsh", the default when DSH is installed) or `claude -p` (engine "claude").
+// Runs, tasks and the worker scheduler. Each task is one headless agent process, working in its
+// own git worktree on branch dsh/<run>/<task>: DeepSeek Harness's `dsh --profile headless` (engine
+// "dsh", the default when DSH is installed), `claude -p` against DeepSeek (engine "claude"), or
+// `muse exec` against Meta's Muse models (engine "muse").
 
 import * as G from "./git.ts";
 import {
   cleanEnv,
   clip,
+  claudeEffort,
   deepseekKey,
   defaultEngine,
   dshEffort,
-  dshModelId,
+  EFFORT_TIERS,
   type Engine,
+  engineFamily,
   STATE_HOME,
   ensureDir,
+  envDefaultEffort,
+  envDefaultModel,
   eolOf,
   exec,
   exists,
   findClaude,
   findDsh,
+  findMuse,
   fmtMs,
   fmtTokens,
   inScope,
@@ -26,9 +32,10 @@ import {
   join,
   killTree,
   log,
-  modelId,
+  museEffort,
   Mutex,
   positiveEnvInt,
+  resolveWorkerModel,
   shellArgs,
   tailText,
   toLF,
@@ -293,9 +300,11 @@ function systemPrompt(run: Run, t: Task): string {
     `- Nobody can answer questions while you work. When something is unclear, pick the most reasonable option, note the assumption, and keep going.`,
     t.engine === "dsh"
       ? `- A sandbox lets you write only inside this worktree and a private temp folder, and it blocks named pipes, so some test runners (for example \`deno test\`) crash inside it. Nobody can approve sandbox escalation, so do not request it. If a check cannot run in the sandbox, verify another way (type-check, run the code directly) and say so in your report.${links}`
+      : t.engine === "muse"
+      ? `- You run headless under Muse Code with approvals disabled and its sandbox on, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. If a check cannot run under the sandbox (it restricts paths and network), verify another way (type-check, run the code directly) and say so in your report.${links}`
       : `- Shell commands outside the allowed list are denied automatically. If one is denied, use another way instead of retrying it.${links}`,
     t.verify
-      ? `- When you finish, the orchestrator runs \`${t.verify}\` in your worktree${t.engine === "dsh" ? " outside the sandbox" : ""}. Run it yourself first and fix what fails.`
+      ? `- When you finish, the orchestrator runs \`${t.verify}\` in your worktree${t.engine === "claude" ? "" : " outside the sandbox"}. Run it yourself first and fix what fails.`
       : `- Check your work before finishing (run the project's tests or build when there are any).`,
     `- End with a short report: files changed, how you verified, assumptions, anything left undone.`,
   ].join("\n");
@@ -402,6 +411,55 @@ function onDshEvent(t: Task, a: Attempt, line: string) {
   }
 }
 
+// `muse exec --json`: every record carries a payload envelope (payload_type + payload) on a
+// session stream. Text arrives as run.output.delta chunks with the full text repeated on the
+// run.terminal.* record; model steps announce themselves as task.lifecycle.proposed with a
+// model.* task_kind; run.usage is a cumulative snapshot, not a delta.
+export function onMuseEvent(t: Task, a: Attempt, line: string) {
+  const e = parseEvent(line);
+  if (!e) return;
+  t.progress.at = Date.now();
+  // deno-lint-ignore no-explicit-any
+  const p = (e.payload && typeof e.payload === "object" ? e.payload : {}) as Record<string, any>;
+  const pt = typeof e.payload_type === "string" ? e.payload_type : "";
+  // deno-lint-ignore no-explicit-any
+  const stream = (e.stream && typeof e.stream === "object" ? e.stream : {}) as Record<string, any>;
+  if (stream.kind === "session" && typeof stream.id === "string") t.sessionId = a.sessionId = stream.id;
+  if (pt === "run.model.configured") {
+    if (typeof p.model_id === "string") a.model = p.model_id;
+    else if (typeof p.display_label === "string") a.model = p.display_label;
+  } else if (pt === "task.lifecycle.proposed" && typeof p.event?.task_kind === "string" && p.event.task_kind.startsWith("model.")) {
+    a.turns = t.progress.turns = (a.turns ?? 0) + 1;
+  } else if (pt === "run.output.delta" && typeof p.text === "string" && p.text) {
+    a.resultText = (a.resultText ?? "") + p.text;
+    t.progress.lastText = p.text.trim().replace(/\s+/g, " ").slice(0, 160);
+  } else if (pt === "tool.result") {
+    t.progress.tools++;
+    const tool = typeof p.correlation_facts?.tool_name === "string" ? p.correlation_facts.tool_name : "tool";
+    const summary = typeof p.text === "string" ? p.text.split("\n")[0].trim().replace(/\s+/g, " ").slice(0, 70) : "";
+    t.progress.last = summary ? `${tool}: ${summary}` : tool;
+  } else if (pt === "run.usage" && Array.isArray(p.models)) {
+    const u = { input: 0, output: 0, cacheRead: 0 };
+    for (const m of p.models) {
+      u.input += m?.input_tokens ?? 0;
+      u.output += m?.output_tokens ?? 0;
+      u.cacheRead += m?.cached_tokens ?? 0;
+      if (typeof m?.model === "string") a.model = m.model;
+    }
+    a.usage = u;
+  } else if (pt.startsWith("run.terminal.")) {
+    const terminal = typeof p.terminal === "string" ? p.terminal : pt.slice("run.terminal.".length);
+    a.subtype = terminal;
+    a.isError = terminal !== "completed";
+    if (typeof p.text === "string" && p.text) a.resultText = p.text;
+    else if (typeof p.reason === "string" && p.reason) a.resultText = a.resultText ?? p.reason;
+  } else if (/error/i.test(pt)) {
+    a.isError = true;
+    a.subtype = pt;
+    if (typeof p.text === "string" && p.text) a.resultText = p.text;
+  }
+}
+
 // ---------- links (shared dependency folders) ----------
 
 async function makeLink(target: string, linkPath: string) {
@@ -486,6 +544,8 @@ interface Launch {
   args: string[];
   env: Record<string, string>;
   onLine: (line: string) => void;
+  /** False when the worker takes its prompt from a file instead of stdin (muse exec). */
+  feedStdin?: boolean;
 }
 
 function claudeLaunch(run: Run, t: Task, a: Attempt, key: string, resume: boolean): Launch {
@@ -493,14 +553,14 @@ function claudeLaunch(run: Run, t: Task, a: Attempt, key: string, resume: boolea
     "-p", "--output-format", "stream-json", "--verbose",
     "--permission-mode", run.permissionMode, "--permission-prompts", "none",
     "--strict-mcp-config", "--setting-sources", "project,local",
-    "--effort", t.effort,
+    "--effort", claudeEffort(t.effort),
     ...(t.maxTurns ? ["--max-turns", String(t.maxTurns)] : []),
     ...(resume ? ["--resume", t.sessionId!] : []),
     "--append-system-prompt", systemPrompt(run, t),
     "--allowedTools", ...DEFAULT_ALLOWED, ...run.allowedTools,
     "--disallowedTools", ...DEFAULT_DENIED,
   ];
-  return { cmd: findClaude(), args, env: workerEnv(modelId(t.model), key), onLine: (l) => onClaudeEvent(t, a, l) };
+  return { cmd: findClaude(), args, env: workerEnv(resolveWorkerModel("claude", t.model), key), onLine: (l) => onClaudeEvent(t, a, l) };
 }
 
 // Each DSH worker gets its own DSH_HOME: an isolated session store, and an AGENTS.md there that
@@ -517,7 +577,7 @@ function dshLaunch(run: Run, t: Task, a: Attempt, key: string, resume: boolean):
     "  name: '@deepseek-ai/dsh-agent-default-model'",
     "  config:",
     "    provider: deepseek-official",
-    `    model: ${JSON.stringify(dshModelId(t.model))}`,
+    `    model: ${JSON.stringify(resolveWorkerModel("dsh", t.model))}`,
     `    reasoningEffort: ${dshEffort(t.effort)}`,
     "",
   ].join("\n"));
@@ -532,8 +592,39 @@ function dshLaunch(run: Run, t: Task, a: Attempt, key: string, resume: boolean):
   return { cmd: dsh.cmd, args, env, onLine: (l) => onDshEvent(t, a, l) };
 }
 
+// Muse Code workers run `muse exec` headless with a JSONL event stream. The prompt arrives via
+// --prompt-file (muse exec has no stdin prompt channel) with the worker rules prepended by
+// runWorker, since there is no --append-system-prompt equivalent. acceptEdits maps to sandbox-on
+// with approvals disabled; bypassPermissions maps to --yolo. No DeepSeek key is involved: muse
+// uses the machine's own Muse sign-in, and DS_WORKERS_MUSE_PROVIDER=echo is a quota-free smoke mode.
+function museLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: string): Launch {
+  const model = resolveWorkerModel("muse", t.model);
+  const provider = (Deno.env.get("DS_WORKERS_MUSE_PROVIDER")?.trim() || "meta").toLowerCase();
+  if (provider !== "meta" && provider !== "echo") {
+    throw new Error(`DS_WORKERS_MUSE_PROVIDER must be "meta" or "echo", got "${provider}".`);
+  }
+  const promptFile = join(runDir(run.id), `${t.id}.prompt.txt`);
+  Deno.writeTextFileSync(promptFile, promptText);
+  const args = [
+    "exec", "--json",
+    ...(provider === "echo" ? ["--provider", "echo"] : []),
+    "--worktree", "off",
+    "--workspace", t.worktree,
+    "--prompt-file", promptFile,
+    ...(run.permissionMode === "bypassPermissions" ? ["--yolo"] : ["--disable-approval"]),
+    "--disable-web-tools", "--disable-reminders", "--no-foreign-personal-context",
+    // The echo provider rejects --model/--reasoning-effort; both are meta-provider settings.
+    ...(provider === "echo" ? [] : ["--model", model, "--reasoning-effort", museEffort(t.effort)]),
+    ...(provider !== "echo" && model.endsWith("-contributor") ? ["--contributor-mode", "on"] : []),
+    ...(t.maxTurns ? ["--max-model-steps", String(t.maxTurns)] : []),
+    ...(resume && t.sessionId ? ["--session-id", t.sessionId] : []),
+  ];
+  return { cmd: findMuse(), args, env: cleanEnv(), onLine: (l) => onMuseEvent(t, a, l), feedStdin: false };
+}
+
 async function runWorker(run: Run, t: Task) {
-  const key = await deepseekKey();
+  // Muse workers bill to the machine's Muse sign-in, not to a DeepSeek key.
+  const key = t.engine === "muse" ? "" : await deepseekKey();
   const a: Attempt = { n: t.attempts.length + 1, startedAt: Date.now() };
   t.attempts.push(a);
   const resume = !!(t.resume && t.sessionId);
@@ -542,13 +633,19 @@ async function runWorker(run: Run, t: Task) {
   t.resume = false;
   t.timedOut = false;
   t.progress = { turns: 0, tools: 0, at: Date.now() };
-  const launch = t.engine === "dsh" ? dshLaunch(run, t, a, key, resume) : claudeLaunch(run, t, a, key, resume);
+  // Muse has no system-prompt channel, so the worker rules ride at the top of its prompt file.
+  const museInput = t.engine === "muse" ? `${systemPrompt(run, t)}\n\n---\n\n${input}` : input;
+  const launch = t.engine === "dsh"
+    ? dshLaunch(run, t, a, key, resume)
+    : t.engine === "muse"
+    ? museLaunch(run, t, a, resume, museInput)
+    : claudeLaunch(run, t, a, key, resume);
   const child = new Deno.Command(launch.cmd, {
     args: launch.args,
     cwd: t.worktree,
     env: launch.env,
     clearEnv: true,
-    stdin: "piped",
+    stdin: launch.feedStdin === false ? "null" : "piped",
     stdout: "piped",
     stderr: "piped",
   }).spawn();
@@ -559,11 +656,13 @@ async function runWorker(run: Run, t: Task) {
   if (t.cancelRequested) killTree(child.pid); // cancel arrived while the process was starting
   save(run);
   notify();
-  (async () => {
-    const w = child.stdin.getWriter();
-    await w.write(new TextEncoder().encode(input));
-    await w.close();
-  })().catch(() => {});
+  if (launch.feedStdin !== false) {
+    (async () => {
+      const w = child.stdin.getWriter();
+      await w.write(new TextEncoder().encode(input));
+      await w.close();
+    })().catch(() => {});
+  }
   const timer = setTimeout(() => {
     t.timedOut = true;
     killTree(child.pid);
@@ -687,7 +786,7 @@ export function statusText(run: Run, note = ""): string {
   const work = run.tasks.reduce((s, t) => s + taskTime(t), 0);
   const u = run.tasks.map(usageOf).reduce((x, y) => ({ input: x.input + y.input, output: x.output + y.output, cacheRead: x.cacheRead + y.cacheRead }), { input: 0, output: 0, cacheRead: 0 });
   const lines = [
-    `Run ${run.id} · ${run.repo} · base ${run.baseSha.slice(0, 8)} (${run.baseLabel}) · ${run.engine === "dsh" ? "DSH" : "Claude Code"} workers${run.cleaned ? " · cleaned up" : ""}`,
+    `Run ${run.id} · ${run.repo} · base ${run.baseSha.slice(0, 8)} (${run.baseLabel}) · ${run.engine === "muse" ? "Muse Code" : run.engine === "dsh" ? "DSH" : "Claude Code"} workers${run.cleaned ? " · cleaned up" : ""}`,
     fmt(head),
     ...rows.map(fmt),
     `done ${count("done")} · running ${count("running") + count("preparing") + count("finishing")} · queued ${count("queued")} · failed ${count("failed") + count("timeout")} · cancelled ${count("cancelled")}` +
@@ -744,18 +843,17 @@ export interface DispatchInput {
   engine?: string;
 }
 
-const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const EFFORTS = new Set<string>(EFFORT_TIERS);
 
 export async function dispatch(a: DispatchInput): Promise<string> {
   if (!a.tasks?.length) throw new Error("tasks must list at least one task");
-  if (a.engine && a.engine !== "dsh" && a.engine !== "claude") throw new Error('engine must be "dsh" or "claude"');
+  if (a.engine && a.engine !== "dsh" && a.engine !== "claude" && a.engine !== "muse") throw new Error('engine must be "dsh", "claude" or "muse"');
   if (a.timeoutMin !== undefined && (!Number.isFinite(a.timeoutMin) || a.timeoutMin <= 0)) {
     throw new Error("timeoutMin must be a positive number of minutes");
   }
   if (a.maxParallel !== undefined && (!Number.isFinite(a.maxParallel) || a.maxParallel < 1)) {
     throw new Error("maxParallel must be a positive number");
   }
-  await deepseekKey();
   const repo = await G.repoRoot(a.repo);
   let run: Run;
   const warnings: string[] = [];
@@ -798,12 +896,27 @@ export async function dispatch(a: DispatchInput): Promise<string> {
     throw new Error(`Run ${run.id} already uses the "${run.engine}" engine (fixed per run). Omit engine to continue with it, or start a new run.`);
   }
   const engine: Engine = run.engine ?? (a.engine as Engine | undefined) ?? defaultEngine();
-  if (engine === "dsh" && !findDsh()) throw new Error("DeepSeek Harness (DSH) is not installed here. Install it, set DS_WORKERS_DSH to its folder, or pass engine: \"claude\".");
+  // Resolve every task's model against the engine's family before touching any worker binary or
+  // API key, so a mismatched model (e.g. flash for a muse run) fails the same way everywhere.
+  const envModel = envDefaultModel();
+  for (const s of a.tasks) resolveWorkerModel(engine, s.model ?? a.model ?? envModel);
+  const envEffort = envDefaultEffort();
+  const defaultEffort = envEffort && EFFORTS.has(envEffort) ? envEffort : "max";
+  if (envEffort && !EFFORTS.has(envEffort)) {
+    warnings.push(`DS_WORKERS_EFFORT "${envEffort}" is not a known tier (${[...EFFORTS].join(", ")}); ignoring it.`);
+  }
+  if (engine === "dsh" && !findDsh()) throw new Error("DeepSeek Harness (DSH) is not installed here. Install it, set DS_WORKERS_DSH to its folder, or pass engine: \"claude\" or \"muse\".");
   if (engine === "claude") findClaude();
+  if (engine === "muse") findMuse();
   run.engine = engine;
+  if (engineFamily(engine) === "deepseek") await deepseekKey();
   if (engine === "dsh") {
-    if (a.maxTurns || a.tasks.some((s) => s.maxTurns)) warnings.push("maxTurns applies only to the claude engine; DSH workers ignore it (timeoutMin still applies).");
-    if (a.allowedTools?.length) warnings.push("allowedTools applies only to the claude engine; DSH workers are confined by its workspace-write sandbox instead.");
+    if (a.maxTurns || a.tasks.some((s) => s.maxTurns)) warnings.push("maxTurns applies only to the claude and muse engines; DSH workers ignore it (timeoutMin still applies).");
+  }
+  if (a.allowedTools?.length && engine !== "claude") {
+    warnings.push(engine === "muse"
+      ? "allowedTools applies only to the claude engine; Muse workers are confined by their sandbox and workspace gating instead."
+      : "allowedTools applies only to the claude engine; DSH workers are confined by its workspace-write sandbox instead.");
   }
 
   // Base commit for the new tasks.
@@ -857,8 +970,8 @@ export async function dispatch(a: DispatchInput): Promise<string> {
       verify: s.verify ?? run.verify,
       context: run.context,
       engine,
-      model: s.model ?? a.model ?? "flash",
-      effort: s.effort ?? a.effort ?? "max",
+      model: resolveWorkerModel(engine, s.model ?? a.model ?? envModel),
+      effort: s.effort ?? a.effort ?? defaultEffort,
       maxTurns: s.maxTurns ?? a.maxTurns,
       timeoutMin: a.timeoutMin ?? 30,
       branch: `dsh/${run.id}/${s.id}`,
@@ -875,7 +988,7 @@ export async function dispatch(a: DispatchInput): Promise<string> {
   pump();
   const lines = [
     `${a.runId ? "Added" : "Started"} ${a.tasks.length} task(s) in run ${run.id}; up to ${run.maxParallel} run at once.`,
-    `Base: ${baseSha.slice(0, 8)} (${baseLabel}). Workers: ${engine === "dsh" ? `DSH headless, ${dshModelId(a.model)}` : `Claude Code CLI, ${modelId(a.model)}`}. Worktrees: ${wtDir(run.id)}`,
+    `Base: ${baseSha.slice(0, 8)} (${baseLabel}). Workers: ${engine === "dsh" ? `DSH headless, ${resolveWorkerModel(engine, a.model ?? envModel)}` : engine === "muse" ? `Muse Code, ${resolveWorkerModel(engine, a.model ?? envModel)}` : `Claude Code CLI, ${resolveWorkerModel(engine, a.model ?? envModel)}`}. Worktrees: ${wtDir(run.id)}`,
     ...warnings.map((w) => `Warning: ${w}`),
     "",
     statusText(run),
@@ -982,7 +1095,7 @@ export async function retry(a: { runId: string; taskId: string; feedback: string
     ? `${taskPrompt(t)}\n\n## Feedback on the previous attempt\nThe previous attempt's changes are already in this worktree; continue from them.\n\n${a.feedback.trim()}${verifyNote}`
     : `Feedback from the orchestrator on your work:\n\n${a.feedback.trim()}${verifyNote}\n\nFix this in the same worktree, check again, and end with an updated report.`;
   t.resume = !fresh;
-  if (a.model) t.model = a.model;
+  if (a.model) t.model = resolveWorkerModel(t.engine, a.model);
   if (a.effort) t.effort = a.effort;
   if (a.timeoutMin) t.timeoutMin = a.timeoutMin;
   t.state = "queued";
