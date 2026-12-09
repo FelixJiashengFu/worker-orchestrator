@@ -29,6 +29,16 @@ async function throws(fn: () => Promise<unknown>, pattern: RegExp) {
   }
   throw new Error(`expected a throw matching ${pattern}, got success`);
 }
+function throwsSync(fn: () => unknown, pattern: RegExp) {
+  try {
+    fn();
+  } catch (e) {
+    const m = String((e as Error).message ?? e);
+    if (pattern.test(m)) return;
+    throw new Error(`wrong error (wanted ${pattern}): ${m}`);
+  }
+  throw new Error(`expected a throw matching ${pattern}, got success`);
+}
 async function sh(args: string[], cwd: string): Promise<string> {
   const r = await new Deno.Command("git", { args, cwd, stdout: "piped", stderr: "piped" }).output();
   const out = new TextDecoder().decode(r.stdout) + new TextDecoder().decode(r.stderr);
@@ -162,6 +172,210 @@ Deno.test("dispatch enforces the per-run engine on a second wave", async () => {
   } finally {
     Deno.removeSync(dir, { recursive: true });
   }
+});
+
+Deno.test("worker model resolution across engines", () => {
+  eq(U.resolveWorkerModel("dsh"), "deepseek-flash");
+  eq(U.resolveWorkerModel("dsh", "flash"), "deepseek-flash");
+  eq(U.resolveWorkerModel("dsh", "pro"), "deepseek-v4-pro");
+  eq(U.resolveWorkerModel("dsh", "deepseek-v4-pro[1m]"), "deepseek-v4-pro");
+  eq(U.resolveWorkerModel("dsh", "deepseek:pro"), "deepseek-v4-pro");
+  eq(U.resolveWorkerModel("dsh", "claude:flash"), "deepseek-flash");
+  eq(U.resolveWorkerModel("claude", "flash"), "deepseek-flash[1m]");
+  eq(U.resolveWorkerModel("claude", "pro"), "deepseek-v4-pro[1m]");
+  eq(U.resolveWorkerModel("claude", "deepseek-chat"), "deepseek-chat");
+  eq(U.resolveWorkerModel("muse"), "muse-ember-1.1");
+  eq(U.resolveWorkerModel("muse", "spark"), "muse-spark-1.3");
+  eq(U.resolveWorkerModel("muse", "spark-1.2"), "muse-spark-1.2");
+  eq(U.resolveWorkerModel("muse", "spark-contributor"), "muse-spark-1.3-contributor");
+  eq(U.resolveWorkerModel("muse", "spark-1.2-contributor"), "muse-spark-1.2-contributor");
+  eq(U.resolveWorkerModel("muse", "ember-1.0"), "muse-ember-1.0");
+  eq(U.resolveWorkerModel("muse", "wonder"), "muse-wonder-1.0");
+  eq(U.resolveWorkerModel("muse", "muse:muse-wonder-1.0"), "muse-wonder-1.0");
+  throwsSync(() => U.resolveWorkerModel("muse", "flash"), /is a DeepSeek model/);
+  throwsSync(() => U.resolveWorkerModel("muse", "deepseek-v4-pro"), /is a DeepSeek model/);
+  throwsSync(() => U.resolveWorkerModel("dsh", "spark"), /is a Muse model/);
+  throwsSync(() => U.resolveWorkerModel("claude", "muse-ember-1.1"), /is a Muse model/);
+  throwsSync(() => U.resolveWorkerModel("muse", "deepseek:spark"), /targets deepseek models/);
+  throwsSync(() => U.resolveWorkerModel("dsh", "muse:wonder"), /targets muse models/);
+  throwsSync(() => U.resolveWorkerModel("muse", "gpt-whatever"), /Unknown Muse model/);
+});
+
+Deno.test("effort tiers map onto each engine", () => {
+  eq(U.engineFamily("muse"), "muse");
+  eq(U.engineFamily("dsh"), "deepseek");
+  eq(U.engineFamily("claude"), "deepseek");
+  eq(U.dshEffort("none"), "off");
+  eq(U.dshEffort("minimal"), "low");
+  eq(U.dshEffort("medium"), "high");
+  eq(U.dshEffort("ultra"), "max");
+  eq(U.dshEffort("bogus"), "max");
+  eq(U.claudeEffort("none"), "low");
+  eq(U.claudeEffort("minimal"), "low");
+  eq(U.claudeEffort("ultra"), "max");
+  eq(U.claudeEffort("xhigh"), "xhigh");
+  eq(U.museEffort("ultra"), "ultra");
+  eq(U.museEffort("none"), "none");
+  eq(U.museEffort("bogus"), "max");
+});
+
+Deno.test("env defaults for engine, model and muse binary", () => {
+  try {
+    for (const e of ["dsh", "claude", "muse"] as const) {
+      Deno.env.set("DS_WORKERS_ENGINE", e);
+      eq(U.defaultEngine(), e);
+    }
+    Deno.env.set("DS_WORKERS_MODEL", " spark ");
+    eq(U.envDefaultModel(), "spark");
+    Deno.env.set("DS_WORKERS_EFFORT", "low");
+    eq(U.envDefaultEffort(), "low");
+    Deno.env.set("DS_WORKERS_MUSE", "/somewhere/fake-muse");
+    eq(U.findMuse(), "/somewhere/fake-muse");
+    eq(U.findMuseOpt(), "/somewhere/fake-muse");
+  } finally {
+    Deno.env.delete("DS_WORKERS_ENGINE");
+    Deno.env.delete("DS_WORKERS_MODEL");
+    Deno.env.delete("DS_WORKERS_EFFORT");
+    Deno.env.delete("DS_WORKERS_MUSE");
+  }
+  eq(U.envDefaultModel(), undefined);
+  eq(U.envDefaultEffort(), undefined);
+});
+
+Deno.test("muse event parsing (session, turns, tools, usage, terminal)", () => {
+  type TTask = Parameters<typeof H.onMuseEvent>[0];
+  type TAttempt = Parameters<typeof H.onMuseEvent>[1];
+  const t = { id: "m1", worktree: "/wt", progress: { turns: 0, tools: 0 } } as unknown as TTask;
+  const a: TAttempt = { n: 1, startedAt: Date.now() };
+  const feed = (payload_type: string, payload: unknown, id = "sess-1") =>
+    H.onMuseEvent(t, a, JSON.stringify({ payload_type, stream: { kind: "session", id }, payload }));
+  feed("run.model.configured", { model_id: "muse-spark-1.3" });
+  feed("task.lifecycle.proposed", { event: { task_kind: "model.meta.response" } });
+  feed("task.lifecycle.proposed", { event: { task_kind: "reminder.agent.goal-reminder" } });
+  feed("run.output.delta", { text: "reading " });
+  feed("tool.result", {
+    correlation_facts: { tool_name: "read_file", outcome: "success" },
+    text: "Read text file `num.txt`.\n1|the-answer-is-42",
+  });
+  feed("run.usage", { models: [{ model: "muse-spark-1.3", input_tokens: 100, output_tokens: 20, cached_tokens: 30 }] });
+  feed("run.terminal.completed", { terminal: "completed", text: "final answer" });
+  eq(t.sessionId, "sess-1");
+  eq(a.sessionId, "sess-1");
+  eq(a.model, "muse-spark-1.3");
+  eq(a.turns, 1, "only model.* proposals count as turns");
+  eq(t.progress.tools, 1);
+  ok(t.progress.last?.startsWith("read_file:"), t.progress.last);
+  eq(a.usage, { input: 100, output: 20, cacheRead: 30 });
+  eq(a.resultText, "final answer");
+  eq(a.isError, false);
+  eq(a.subtype, "completed");
+  const a2: TAttempt = { n: 1, startedAt: Date.now() };
+  H.onMuseEvent(t, a2, JSON.stringify({
+    payload_type: "run.terminal.failed",
+    stream: { kind: "session", id: "sess-1" },
+    payload: { terminal: "failed", reason: "boom" },
+  }));
+  eq(a2.isError, true);
+  eq(a2.subtype, "failed");
+});
+
+Deno.test("dispatch rejects models from the other family", async () => {
+  const one = { id: "m1", prompt: "do a thing" };
+  await throws(() => H.dispatch({ repo, engine: "muse", tasks: [{ ...one, model: "flash" }] }), /is a DeepSeek model/);
+  await throws(() => H.dispatch({ repo, engine: "muse", tasks: [{ ...one, model: "gpt-whatever" }] }), /Unknown Muse model/);
+  await throws(() => H.dispatch({ repo, engine: "dsh", tasks: [{ ...one, model: "spark" }] }), /is a Muse model/);
+  await throws(() => H.dispatch({ repo, engine: "claude", tasks: [{ ...one, model: "muse:wonder" }] }), /targets muse models/);
+});
+
+Deno.test({
+  name: "muse engine runs a fake muse binary end to end",
+  ignore: U.IS_WIN,
+  fn: async () => {
+    const script = `${scratch}/fake-muse.sh`;
+    Deno.writeTextFileSync(script, `#!/bin/sh
+prompt_file=""
+workspace=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prompt-file) prompt_file="$2"; shift 2;;
+    --workspace) workspace="$2"; shift 2;;
+    *) shift;;
+  esac
+done
+cat "$prompt_file" > "$workspace/prompt-seen.txt"
+mkdir -p "$workspace/src"
+printf 'export const made = true;\\n' > "$workspace/src/made.ts"
+emit() { printf '%s\\n' "$1"; }
+emit '{"payload_type":"run.model.configured","stream":{"kind":"session","id":"fake-session-1"},"payload":{"model_id":"muse-spark-1.3"}}'
+emit '{"payload_type":"task.lifecycle.proposed","stream":{"kind":"session","id":"fake-session-1"},"payload":{"event":{"task_kind":"model.meta.response"}}}'
+emit '{"payload_type":"run.output.delta","stream":{"kind":"session","id":"fake-session-1"},"payload":{"text":"fake report"}}'
+emit '{"payload_type":"tool.result","stream":{"kind":"session","id":"fake-session-1"},"payload":{"correlation_facts":{"tool_name":"write_file","outcome":"success"},"text":"wrote src/made.ts"}}'
+emit '{"payload_type":"run.usage","stream":{"kind":"session","id":"fake-session-1"},"payload":{"models":[{"model":"muse-spark-1.3","input_tokens":100,"output_tokens":20,"cached_tokens":30}]}}'
+emit '{"payload_type":"run.terminal.completed","stream":{"kind":"session","id":"fake-session-1"},"payload":{"terminal":"completed","text":"fake report done"}}'
+`);
+    Deno.chmodSync(script, 0o755);
+    const savedKey = Deno.env.get("DEEPSEEK_API_KEY");
+    Deno.env.set("DS_WORKERS_MUSE", script);
+    Deno.env.set("DS_WORKERS_MODEL", "spark");
+    Deno.env.set("DS_WORKERS_EFFORT", "low");
+    Deno.env.delete("DEEPSEEK_API_KEY"); // muse workers must not need a DeepSeek key
+    try {
+      const d = await H.dispatch({
+        repo,
+        engine: "muse",
+        verify: "test -f src/made.ts",
+        tasks: [{ id: "fakemuse", title: "fake", prompt: "Create src/made.ts exporting made=true.", files: ["src/made.ts"] }],
+      });
+      const runId = d.match(/run (\S+);/)![1];
+      const w = await H.wait({ runId, timeoutSec: 30 });
+      ok(w.includes("have finished"), w);
+      const res = await H.result({ runId, taskIds: ["fakemuse"], includeDiff: false });
+      ok(res.includes("fake report done"), res);
+      ok(res.includes("src/made.ts"), res);
+      ok(res.includes("fake-session-1"), res);
+      const saved = JSON.parse(Deno.readTextFileSync(U.join(U.STATE_HOME, "runs", runId, "run.json"))) as {
+        tasks: { model: string; effort: string }[];
+      };
+      eq(saved.tasks[0].model, "muse-spark-1.3", "env default model resolved to the catalog id");
+      eq(saved.tasks[0].effort, "low", "env default effort applied");
+      const promptSeen = Deno.readTextFileSync(U.join(U.STATE_HOME, "runs", runId, "fakemuse.prompt.txt"));
+      ok(promptSeen.startsWith("You are worker"), "worker rules are prepended to the muse prompt file");
+      ok(promptSeen.includes("Create src/made.ts"), "task prompt present in the prompt file");
+      await H.cleanup({ runId, force: true, deleteLogs: true });
+    } finally {
+      Deno.env.delete("DS_WORKERS_MUSE");
+      Deno.env.delete("DS_WORKERS_MODEL");
+      Deno.env.delete("DS_WORKERS_EFFORT");
+      if (savedKey !== undefined) Deno.env.set("DEEPSEEK_API_KEY", savedKey);
+    }
+  },
+});
+
+Deno.test("host plugin manifests stay parseable and version-aligned", () => {
+  const root = decodeURIComponent(new URL("..", import.meta.url).pathname);
+  const read = (rel: string) => Deno.readTextFileSync(`${root}/${rel}`);
+  const pkg = JSON.parse(read("package.json")) as { version: string };
+  const claude = JSON.parse(read(".claude-plugin/plugin.json")) as { version: string };
+  const antigravity = JSON.parse(read(".antigravity-plugin/plugin.json")) as { version: string };
+  const codex = JSON.parse(read(".codex-plugin/plugin.json")) as { version: string; skills: string; mcpServers: string };
+  const marketplace = JSON.parse(read(".agents/plugins/marketplace.json")) as {
+    plugins: { name: string; version: string; source: { source: string; path: string } }[];
+  };
+  const codexMcp = JSON.parse(read(".codex-plugin/mcp.json")) as {
+    mcpServers: { harness: { command: string; cwd: string; tool_timeout_sec: number; default_tools_approval_mode: string } };
+  };
+  eq(claude.version, pkg.version, "claude plugin version");
+  eq(antigravity.version, pkg.version, "antigravity plugin version");
+  eq(codex.version, pkg.version, "codex plugin version");
+  eq(marketplace.plugins[0].version, pkg.version, "codex marketplace version");
+  eq(marketplace.plugins[0].source.path, "./");
+  eq(codex.skills, "./skills/");
+  ok(read("server/main.ts").includes(`const VERSION = "${pkg.version}"`), "server VERSION matches package.json");
+  const srv = codexMcp.mcpServers.harness;
+  eq(srv.command, "deno");
+  eq(srv.cwd, ".");
+  ok(srv.tool_timeout_sec >= 3600, "codex tool timeout must outlast a 3600s wait");
+  ok(typeof srv.default_tools_approval_mode === "string" && srv.default_tools_approval_mode.length > 0);
 });
 
 Deno.test("cleanup scratch home", async () => {
