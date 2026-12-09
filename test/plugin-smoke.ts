@@ -5,9 +5,11 @@
 // no worker tokens are spent on it. The plugin's .mcp.json itself is checked with `claude mcp list`.
 // Usage: deno run -A --no-config test/plugin-smoke.ts <empty scratch dir>
 
+import { findClaude, IS_WIN } from "../server/util.ts";
+
 const base = Deno.args[0];
 if (!base) throw new Error("usage: plugin-smoke.ts <scratch dir>");
-const pluginDir = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1").replace(/[\\/]$/, "");
+const pluginDir = decodeURIComponent(new URL("..", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1").replace(/[\\/]$/, "");
 const repo = `${base}/repo`;
 Deno.mkdirSync(repo, { recursive: true });
 const git = (...args: string[]) => new Deno.Command("git", { args, cwd: repo }).outputSync();
@@ -17,10 +19,11 @@ git("add", "-A");
 git("-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "init");
 
 let key = Deno.env.get("DEEPSEEK_API_KEY") ?? "";
-if (!key) {
+if (!key && IS_WIN) {
   const out = new TextDecoder().decode(new Deno.Command("reg", { args: ["query", "HKCU\\Environment", "/v", "DEEPSEEK_API_KEY"] }).outputSync().stdout);
   key = out.match(/DEEPSEEK_API_KEY\s+REG_\w+\s+(\S+)/)?.[1] ?? "";
 }
+if (!key) throw new Error("DEEPSEEK_API_KEY is not set in the environment");
 const env: Record<string, string> = {};
 for (const [k, v] of Object.entries(Deno.env.toObject())) if (!/^(CLAUDE|ANTHROPIC)/i.test(k)) env[k] = v;
 Object.assign(env, {
@@ -47,7 +50,7 @@ const prompt = `Use the harness MCP tools (mcp__harness__dispatch, mcp__harness_
 3. Call cleanup with that runId and force true.
 Then reply with: the first line of the wait result, and whether any tool call returned an error.`;
 const t0 = Date.now();
-const child = new Deno.Command(`${Deno.env.get("USERPROFILE")}\\.local\\bin\\claude.exe`, {
+const child = new Deno.Command(findClaude(), {
   args: [
     "-p", "--output-format", "stream-json", "--verbose", "--plugin-dir", pluginDir,
     "--mcp-config", mcpConfig, "--strict-mcp-config",

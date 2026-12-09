@@ -11,7 +11,7 @@ if (!base) throw new Error("usage: e2e.ts <scratch dir> [dsh|claude]");
 const sep = Deno.build.os === "windows" ? "\\" : "/";
 const repo = `${base}${sep}demo`;
 const home = `${base}${sep}home`;
-const server = new URL("../server/main.ts", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const server = decodeURIComponent(new URL("../server/main.ts", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
 
 function sh(cmd: string, args: string[], cwd = repo) {
   const r = new Deno.Command(cmd, { args, cwd, stdout: "piped", stderr: "piped" }).outputSync();
