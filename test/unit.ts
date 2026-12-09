@@ -378,6 +378,97 @@ Deno.test("host plugin manifests stay parseable and version-aligned", () => {
   ok(typeof srv.default_tools_approval_mode === "string" && srv.default_tools_approval_mode.length > 0);
 });
 
+Deno.test("panel snapshot maps worker states to work/rest phases", () => {
+  const runId = "panelrun1";
+  const dir = U.join(U.STATE_HOME, "runs", runId);
+  U.ensureDir(dir);
+  const now = Date.now();
+  const task = (over: Record<string, unknown>) => ({
+    id: "t", title: "t", prompt: "p", files: [], engine: "muse", model: "muse-ember-1.1", effort: "max",
+    timeoutMin: 30, branch: `dsh/${runId}/t`, worktree: "/wt", baseSha: head, attempts: [],
+    progress: { turns: 0, tools: 0 }, ...over,
+  });
+  Deno.writeTextFileSync(U.join(dir, "run.json"), JSON.stringify({
+    id: runId, repo: "/some/repo/demo", createdAt: now, baseSha: head, baseLabel: "HEAD",
+    link: [], allowedTools: [], permissionMode: "acceptEdits", maxParallel: 6, engine: "muse",
+    tasks: [
+      task({ id: "queued1", title: "waiting", state: "queued" }),
+      task({
+        id: "running1", title: "busy", state: "running",
+        attempts: [{ n: 1, startedAt: now - 5000 }],
+        progress: { turns: 3, tools: 7, last: "Edit src/a.ts", lastText: "working on it" },
+      }),
+      task({
+        id: "done1", title: "finished", state: "done", verify: "deno test",
+        attempts: [{ n: 1, startedAt: now - 9000, endedAt: now - 4000, turns: 5 }],
+        progress: { turns: 5, tools: 9 }, changed: ["src/a.ts"],
+        verifyResult: { ok: true, code: 0, ms: 10, tail: "", file: "f", command: "deno test" },
+      }),
+      task({
+        id: "failed1", title: "broken", state: "failed", error: "boom\nsecond line",
+        attempts: [{ n: 1, startedAt: now - 3000, endedAt: now - 1000 }],
+        progress: { turns: 1, tools: 2 },
+      }),
+    ],
+  }));
+  try {
+    const snap = H.panelSnapshot();
+    const run = snap.runs.find((r) => r.id === runId)!;
+    ok(run, "fixture run present in snapshot");
+    eq(run.engineLabel, "Muse Code");
+    eq(run.counts, { working: 1, resting: 1, done: 1, failed: 1 });
+    const byId = Object.fromEntries(run.tasks.map((t) => [t.id, t]));
+    eq(byId.queued1.phase, "resting");
+    eq(byId.queued1.phaseLabel, "休息待命");
+    eq(byId.running1.phase, "working");
+    eq(byId.running1.phaseLabel, "工作中");
+    eq(byId.running1.now, "Edit src/a.ts");
+    eq(byId.running1.turns, 3);
+    eq(byId.running1.tools, 7);
+    eq(byId.done1.phase, "done");
+    eq(byId.done1.verify, "passed");
+    eq(byId.done1.changed, 1);
+    eq(byId.failed1.phase, "failed");
+    eq(byId.failed1.error, "boom");
+  } finally {
+    Deno.removeSync(dir, { recursive: true });
+  }
+});
+
+Deno.test("panel http serves the board page and status json", async () => {
+  const P = await import("../server/panel.ts");
+  const runId = "panelrun2";
+  const dir = U.join(U.STATE_HOME, "runs", runId);
+  U.ensureDir(dir);
+  Deno.writeTextFileSync(U.join(dir, "run.json"), JSON.stringify({
+    id: runId, repo: "/some/repo/demo", createdAt: Date.now(), baseSha: head, baseLabel: "HEAD",
+    link: [], allowedTools: [], permissionMode: "acceptEdits", maxParallel: 6, engine: "dsh",
+    tasks: [{
+      id: "w1", title: "panel task", prompt: "p", files: [], engine: "dsh", model: "deepseek-flash",
+      effort: "max", timeoutMin: 30, branch: "b", worktree: "/wt", baseSha: head, state: "running",
+      attempts: [{ n: 1, startedAt: Date.now() - 2000 }], progress: { turns: 2, tools: 4, last: "running tests" },
+    }],
+  }));
+  try {
+    const info = await P.ensurePanel({ port: 0, open: false });
+    ok(info && info.port > 0, "panel bound an ephemeral port");
+    const page = await (await fetch(info!.baseUrl)).text();
+    ok(page.includes("调度与工人"), "board page carries the project name");
+    ok(page.includes("/api/status"), "board page polls the status endpoint");
+    const status = await (await fetch(`${info!.baseUrl}api/status`)).json() as {
+      runs: { id: string; tasks: { id: string; phase: string }[] }[];
+    };
+    const run = status.runs.find((r) => r.id === runId);
+    ok(run, "status json contains the fixture run");
+    eq(run!.tasks[0].phase, "working");
+    const notFound = await fetch(`${info!.baseUrl}nope`);
+    eq(notFound.status, 404);
+  } finally {
+    await P.shutdownPanel();
+    Deno.removeSync(dir, { recursive: true });
+  }
+});
+
 Deno.test("cleanup scratch home", async () => {
   await sh(["worktree", "prune"], repo).catch(() => {});
   await Deno.remove(scratch, { recursive: true });
