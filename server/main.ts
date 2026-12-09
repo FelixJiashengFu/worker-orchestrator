@@ -1,11 +1,12 @@
 // DeepSeek Harness MCP server (stdio, newline-delimited JSON-RPC, no dependencies).
 
 import * as H from "./harness.ts";
+import { ensurePanel, shutdownPanel } from "./panel.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 
-const INSTRUCTIONS = `DeepSeek Harness runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines: DSH headless (DeepSeek, the default when DSH is installed), Claude Code CLI pointed at DeepSeek, or Muse Code (muse exec) running Muse models on the machine's Muse sign-in. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Flow: dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Their output is unverified: review diffs and run checks before landing. Code and prompts go to the worker engine's provider (DeepSeek, or Meta for muse workers). The deliver skill has the full workflow.`;
+const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines: DSH headless (DeepSeek, the default when DSH is installed), Claude Code CLI pointed at DeepSeek, or Muse Code (muse exec) running Muse models on the machine's Muse sign-in. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Flow: dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Their output is unverified: review diffs and run checks before landing. Code and prompts go to the worker engine's provider (DeepSeek, or Meta for muse workers). The deliver skill has the full workflow.`;
 
 const str = (description: string) => ({ type: "string", description });
 const strArr = (description: string) => ({ type: "array", items: { type: "string" }, description });
@@ -180,8 +181,18 @@ async function callTool(name: string, args: any, progressToken: unknown): Promis
       send({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: done, total, message } })
     : undefined;
   switch (name) {
-    case "dispatch":
-      return await H.dispatch(args);
+    case "dispatch": {
+      const text = await H.dispatch(args);
+      try {
+        const panel = await ensurePanel();
+        if (panel) {
+          return `${text}\nWorker panel (调度与工人): ${panel.baseUrl}${panel.opened ? " (opened in your browser)" : panel.existed ? " (already open)" : ""}`;
+        }
+      } catch (e) {
+        log("panel start failed", String(e));
+      }
+      return text;
+    }
     case "wait":
       return await H.wait(args, progress);
     case "status":
@@ -241,10 +252,13 @@ async function handle(msg: any) {
 async function main() {
   ensureDir(STATE_HOME);
   await H.loadRuns();
-  log(`deepseek-harness ${VERSION} started (pid ${Deno.pid}, home ${STATE_HOME})`);
+  log(`调度与工人 deepseek-harness ${VERSION} started (pid ${Deno.pid}, home ${STATE_HOME})`);
   for (const sig of ["SIGINT", "SIGTERM", "SIGBREAK"] as const) {
     try {
-      Deno.addSignalListener(sig, () => H.shutdown().finally(() => Deno.exit(0)));
+      Deno.addSignalListener(sig, () => {
+        shutdownPanel().catch(() => {});
+        H.shutdown().finally(() => Deno.exit(0));
+      });
     } catch { /* signal not supported on this OS */ }
   }
   const dec = new TextDecoder();
@@ -268,6 +282,7 @@ async function main() {
   }
   // The client closed stdin: stop workers so nothing keeps billing in the background.
   log("stdin closed; shutting down");
+  await shutdownPanel().catch(() => {});
   await H.shutdown();
   await writeChain;
   Deno.exit(0);

@@ -767,6 +767,10 @@ function nowText(t: Task): string {
   return t.state === "done" ? s : `${t.error ? clip(t.error.split("\n")[0], 90) : t.state}${n ? " · " + s : ""}`;
 }
 
+export function engineLabel(engine: Engine | undefined): string {
+  return engine === "muse" ? "Muse Code" : engine === "dsh" ? "DSH" : "Claude Code";
+}
+
 export function statusText(run: Run, note = ""): string {
   const rows = run.tasks.map((t) => [
     t.id,
@@ -786,7 +790,7 @@ export function statusText(run: Run, note = ""): string {
   const work = run.tasks.reduce((s, t) => s + taskTime(t), 0);
   const u = run.tasks.map(usageOf).reduce((x, y) => ({ input: x.input + y.input, output: x.output + y.output, cacheRead: x.cacheRead + y.cacheRead }), { input: 0, output: 0, cacheRead: 0 });
   const lines = [
-    `Run ${run.id} · ${run.repo} · base ${run.baseSha.slice(0, 8)} (${run.baseLabel}) · ${run.engine === "muse" ? "Muse Code" : run.engine === "dsh" ? "DSH" : "Claude Code"} workers${run.cleaned ? " · cleaned up" : ""}`,
+    `Run ${run.id} · ${run.repo} · base ${run.baseSha.slice(0, 8)} (${run.baseLabel}) · ${engineLabel(run.engine)} workers${run.cleaned ? " · cleaned up" : ""}`,
     fmt(head),
     ...rows.map(fmt),
     `done ${count("done")} · running ${count("running") + count("preparing") + count("finishing")} · queued ${count("queued")} · failed ${count("failed") + count("timeout")} · cancelled ${count("cancelled")}` +
@@ -809,6 +813,140 @@ export function listRunsText(): string {
     const active = r.tasks.filter((t) => !TERMINAL.has(t.state)).length;
     return `${r.id}  ${new Date(r.createdAt).toLocaleString()}  ${r.repo}  tasks ${r.tasks.length} (done ${c("done")}, active ${active}, failed ${c("failed") + c("timeout")})${r.landedSha ? " · landed" : ""}${r.cleaned ? " · cleaned" : ""}`;
   }).join("\n");
+}
+
+// ---------- worker panel snapshot ----------
+// JSON-safe view of every recent run for the local panel page (server/panel.ts). In-memory runs
+// win over their run.json on disk (fresher progress); disk-only runs (driven by another harness
+// server sharing this state home) are merged in so one panel shows the whole picture.
+
+export type PanelPhase = "working" | "resting" | "done" | "failed";
+
+export interface PanelTask {
+  id: string;
+  title: string;
+  state: TaskState;
+  phase: PanelPhase;
+  phaseLabel: string;
+  attempts: number;
+  turns: number;
+  tools: number;
+  elapsedMs: number;
+  now: string;
+  lastText?: string;
+  changed: number;
+  verify: "passed" | "failed" | "skipped" | null;
+  outOfScope: number;
+  model: string;
+  effort: string;
+  error?: string;
+}
+
+export interface PanelRun {
+  id: string;
+  repo: string;
+  engine: Engine | undefined;
+  engineLabel: string;
+  baseLabel: string;
+  createdAt: number;
+  landed: boolean;
+  cleaned: boolean;
+  wallMs: number;
+  workerMs: number;
+  ratio: number;
+  counts: Record<PanelPhase, number>;
+  tasks: PanelTask[];
+}
+
+export interface PanelSnapshot {
+  generatedAt: number;
+  runs: PanelRun[];
+}
+
+function panelPhase(t: Task): { phase: PanelPhase; label: string } {
+  switch (t.state) {
+    case "preparing":
+      return { phase: "working", label: "上工准备" };
+    case "running":
+      return { phase: "working", label: "工作中" };
+    case "finishing":
+      return { phase: "working", label: "收尾检查" };
+    case "queued":
+      return { phase: "resting", label: t.attempts.length ? "休息待命（等返工）" : "休息待命" };
+    case "done":
+      return { phase: "done", label: "已完工" };
+    case "failed":
+      return { phase: "failed", label: "失败" };
+    case "timeout":
+      return { phase: "failed", label: "已超时" };
+    case "cancelled":
+      return { phase: "resting", label: "已停止休息" };
+    case "interrupted":
+      return { phase: "resting", label: "中断休息" };
+  }
+}
+
+export function panelSnapshot(): PanelSnapshot {
+  const byId = new Map<string, Run>();
+  try {
+    for (const e of Deno.readDirSync(join(STATE_HOME, "runs"))) {
+      if (!e.isDirectory) continue;
+      try {
+        const r = JSON.parse(Deno.readTextFileSync(join(runDir(e.name), "run.json"))) as Run;
+        if (r && typeof r.id === "string" && Array.isArray(r.tasks)) byId.set(r.id, r);
+      } catch { /* not a run */ }
+    }
+  } catch { /* no state dir yet */ }
+  for (const r of runs.values()) byId.set(r.id, r);
+  const recent = [...byId.values()].filter((r) => !r.cleaned).sort((a, b) => b.createdAt - a.createdAt).slice(0, 8);
+  return {
+    generatedAt: Date.now(),
+    runs: recent.map((run) => {
+      const counts: Record<PanelPhase, number> = { working: 0, resting: 0, done: 0, failed: 0 };
+      const tasks: PanelTask[] = run.tasks.map((t) => {
+        const { phase, label } = panelPhase(t);
+        counts[phase]++;
+        return {
+          id: t.id,
+          title: t.title,
+          state: t.state,
+          phase,
+          phaseLabel: label,
+          attempts: t.attempts.length,
+          turns: t.state === "running" ? t.progress.turns : t.attempts.at(-1)?.turns ?? t.progress.turns ?? 0,
+          tools: t.progress.tools,
+          elapsedMs: t.attempts.length ? taskTime(t) : 0,
+          now: nowText(t),
+          ...(t.progress.lastText ? { lastText: t.progress.lastText } : {}),
+          changed: t.changed?.length ?? 0,
+          verify: t.verifyResult ? (t.verifyResult.ok ? "passed" : "failed") : t.verify && TERMINAL.has(t.state) ? "skipped" : null,
+          outOfScope: t.outOfScope?.length ?? 0,
+          model: t.model,
+          effort: t.effort,
+          ...(t.error ? { error: clip(t.error.split("\n")[0], 140) } : {}),
+        };
+      });
+      const starts = run.tasks.flatMap((t) => t.attempts.map((a) => a.startedAt));
+      const ends = run.tasks.flatMap((t) => t.attempts.map((a) => a.endedAt ?? Date.now()));
+      const wallMs = starts.length ? Math.max(...ends) - Math.min(...starts) : 0;
+      const workerMs = run.tasks.reduce((s, t) => s + taskTime(t), 0);
+      return {
+        id: run.id,
+        repo: run.repo,
+        engine: run.engine,
+        engineLabel: engineLabel(run.engine),
+        baseLabel: run.baseLabel,
+        createdAt: run.createdAt,
+        landed: !!run.landedSha,
+        cleaned: !!run.cleaned,
+        wallMs,
+        workerMs,
+        ratio: wallMs ? workerMs / wallMs : 0,
+        counts,
+        tasks,
+      };
+    }),
+  };
 }
 
 // ---------- tool implementations ----------
