@@ -771,6 +771,17 @@ export async function dispatch(a: DispatchInput): Promise<string> {
       permissionMode: "acceptEdits", maxParallel: 6, tasks: [],
     };
   }
+  // Validate the task specs before mutating the run or probing for worker binaries, so malformed
+  // input fails identically on every machine (a missing dsh/claude must not mask a bad task id).
+  const ids = new Set(run.tasks.map((t) => t.id));
+  for (const s of a.tasks) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(s.id ?? "")) throw new Error(`Bad task id "${s.id}": use letters, digits, - and _ (max 40).`);
+    if (ids.has(s.id)) throw new Error(`Duplicate task id ${s.id}`);
+    if (!s.prompt?.trim()) throw new Error(`Task ${s.id} has no prompt`);
+    for (const e of [s.effort, a.effort]) if (e && !EFFORTS.has(e)) throw new Error(`effort must be one of ${[...EFFORTS].join(", ")}`);
+    ids.add(s.id);
+  }
+
   if (a.permissionMode) {
     if (!["acceptEdits", "bypassPermissions"].includes(a.permissionMode)) throw new Error("permissionMode must be acceptEdits or bypassPermissions");
     run.permissionMode = a.permissionMode;
@@ -793,15 +804,6 @@ export async function dispatch(a: DispatchInput): Promise<string> {
   if (engine === "dsh") {
     if (a.maxTurns || a.tasks.some((s) => s.maxTurns)) warnings.push("maxTurns applies only to the claude engine; DSH workers ignore it (timeoutMin still applies).");
     if (a.allowedTools?.length) warnings.push("allowedTools applies only to the claude engine; DSH workers are confined by its workspace-write sandbox instead.");
-  }
-
-  const ids = new Set(run.tasks.map((t) => t.id));
-  for (const s of a.tasks) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(s.id ?? "")) throw new Error(`Bad task id "${s.id}": use letters, digits, - and _ (max 40).`);
-    if (ids.has(s.id)) throw new Error(`Duplicate task id ${s.id}`);
-    if (!s.prompt?.trim()) throw new Error(`Task ${s.id} has no prompt`);
-    for (const e of [s.effort, a.effort]) if (e && !EFFORTS.has(e)) throw new Error(`effort must be one of ${[...EFFORTS].join(", ")}`);
-    ids.add(s.id);
   }
 
   // Base commit for the new tasks.
