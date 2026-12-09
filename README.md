@@ -1,14 +1,66 @@
+<div align="center">
+
+<img src="icon.svg" alt="DeepSeek Harness" width="88" height="88">
+
 # DeepSeek Harness
 
-把大任务拆给多个 **DeepSeek 驱动的编码智能体（工人）** 并行完成，每个工人在自己的 git worktree 里干活；由调度方负责拆分、审核、集成和落地。同一个仓库同时是两种插件：
+**把大任务拆给多个 DeepSeek 工人并行完成 —— 每人一个 git worktree，统一审核、集成、落地。**
 
-- **DeepSeek Harness（DSH）插件**（`dsh-parallel-workers`）：调度方是 DSH 里的智能体；
-- **Claude Code 插件**（`deepseek-harness`）：调度方是桌面 App 里的 Claude，或跑在 DeepSeek 上的 Claude Code CLI。
+<p>
+  <img src="https://img.shields.io/badge/version-v0.3.0-4D6BFE" alt="version">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="license">
+  <img src="https://img.shields.io/badge/Deno-v2-000000?logo=deno&logoColor=white" alt="Deno v2">
+  <img src="https://img.shields.io/badge/调度方-DSH%20·%20Claude%20Code%20·%20Antigravity-4D6BFE" alt="orchestrator hosts">
+  <img src="https://img.shields.io/badge/工人引擎-dsh%20·%20claude%20(DeepSeek)-4D6BFE" alt="worker engines">
+</p>
 
-工人有两种引擎，两种插件都能用：
+Parallel DeepSeek-powered coding workers in isolated git worktrees — for DeepSeek Harness, Claude Code, and Antigravity orchestrators.
 
-- **`dsh`**（装了 DSH 时默认用它）：DSH 自带的 headless 模式（`dsh --profile headless`），不依赖 Claude Code。
-- **`claude`**：后备引擎，是指向 DeepSeek 接口的 Claude Code CLI（`claude -p`）。
+</div>
+
+同一仓库同时是三种插件，三种调度方共用同一份 harness 服务和 `deliver` 技能；工人始终是跑在 DeepSeek 上的：
+
+| 调度方（你在哪里下命令） | 插件形态 | 工人引擎（两种可选） |
+|---|---|---|
+| **DeepSeek Harness（DSH）** | DSH 插件 `dsh-parallel-workers`，含输入栏「并行」开关 | `dsh`（DSH headless，默认）/ `claude`（Claude Code CLI 指向 DeepSeek） |
+| **Claude Code**（桌面 App / CLI） | Claude Code 插件 `deepseek-harness` | 同上 |
+| **Antigravity**（App / IDE / CLI） | Antigravity 插件 `deepseek-harness` | 同上 |
+
+> Antigravity 在这里是**调度方**，不是工人引擎：工人仍是 DeepSeek 的 `dsh` / `claude`，计费走你的 DeepSeek 账户。
+
+## 目录
+
+- [流程长什么样](#流程长什么样)
+- [特性](#特性)
+- [需要什么](#需要什么)
+- [安装](#安装)
+  - [DeepSeek Harness（DSH）](#deepseek-harnessdsh)
+  - [Claude Code](#claude-code)
+  - [Antigravity](#antigravity)
+- [快速开始](#快速开始)
+- [用法](#用法)
+- [工具](#工具)
+- [权限和安全](#权限和安全)
+- [配置（环境变量）](#配置环境变量)
+- [排查问题](#排查问题)
+- [开发与测试](#开发与测试)
+- [项目结构](#项目结构)
+- [更新日志](#更新日志)
+
+## 流程长什么样
+
+```mermaid
+flowchart TD
+    O["调度方智能体<br/>DSH / Claude Code / Antigravity"]
+    O -->|"dispatch：工作区快照基点<br/>每任务一个 worktree + 分支"| W["DeepSeek 工人们并行执行<br/>各自在 worktree 里改代码、自查、跑 verify"]
+    W -->|"wait / result：报告、diff、检查结果"| O
+    O -->|"不合格 → retry 续接同一工人对话"| W
+    O -->|"integrate：集成 worktree 合并 + 整体检查"| I["冲突？改完 continue / abort<br/>干净则继续"]
+    I --> L["land：写进你的工作区<br/>作为未提交改动，不替你 commit"]
+    L --> C["cleanup：删 worktree 与分支<br/>日志保留在 runs 目录备查"]
+```
+
+展开成文字就是：
 
 ```
 调度方
@@ -22,16 +74,32 @@
   └ cleanup：删掉 worktree 和 dsh/* 分支
 ```
 
+## 特性
+
+- **真并行，按墙钟算账**：`wait` 的状态表同时给出墙钟时间和工人总耗时之比（如 `3.2x`），能拆的任务越拆越快。
+- **不碰你的分支**：所有内部提交只落在 `dsh/*` 分支上；`land` 只改工作区文件，提交与否永远由你决定。
+- **基点是工作区快照**：dispatch 默认把未提交的改动一起快照给工人，共享接口、桩代码、测试可以先写好再分发，不用为了分发先提交一次。
+- **冲突有标准流程**：集成冲突停在集成 worktree 里，改完 `continue`；落地时你与dispatch 之后改过的文件自动三方合并，合不了的给冲突标记和 `.harness-incoming` 副本，并逐项报告。
+- **返工 cheap**：`retry` 默认续接同一个工人对话（含它的上下文），失败的检查输出自动附上；实在不行才换 `pro` 模型或自己接手。
+- **沙箱隔离**（`dsh` 引擎）：每个工人独立的 `DSH_HOME` 和 `workspace-write` 沙箱，只能写自己的 worktree；无人值守时需要人工审批的操作自动拒绝。
+- **三宿主一套服务**：Claude Code、DSH、Antigravity 共用 `~/.deepseek-harness`，每个 run 记下驱动它的服务进程，另一个宿主只会提示不会接管。
+
 ## 需要什么
 
-- 已安装 `git` 和 [Deno](https://deno.com)。harness 服务用 Deno 运行，没有任何外部依赖。
-- 工人引擎：要么装 **DeepSeek Harness 桌面版**（`dsh` 引擎），要么装 Claude Code CLI（`claude` 引擎）。两个都装了时默认用 `dsh`。
-- DeepSeek API key，放在环境变量 `DEEPSEEK_API_KEY` 里。Windows 上也会读 `HKCU\Environment`，所以用 `setx` 设置后不用重启 App。
+- `git` 和 [Deno](https://deno.com)。harness 服务用 Deno 运行，没有任何外部依赖。
+- 工人引擎二选一：**DeepSeek Harness 桌面版**（`dsh` 引擎），或 Claude Code CLI（`claude` 引擎）。都装了时默认用 `dsh`。
+- DeepSeek API key，放在环境变量 `DEEPSEEK_API_KEY` 里：
+  - **Windows**：用 `setx` 设置后不用重启 App（服务端也会读用户注册表兜底）；
+  - **macOS**：GUI 应用继承的是 launchd 环境而非 shell —— 在终端 `export` 后从终端启动宿主，或运行 `launchctl setenv DEEPSEEK_API_KEY "sk-..."` 让所有 GUI 应用可见（见[排查问题](#排查问题)）；
+  - **Linux**：写进 shell 配置后重启会话。
 - 目标项目得是一个 git 仓库，并且至少有一次提交。
+-（仅 Antigravity 调度方需要）本机装有 Antigravity（App / IDE / CLI `agy`）并已登录；它不跑工人，只负责下命令。
 
 ## 安装
 
-### DeepSeek Harness（DSH 0.2.x）
+三种调度方装的是同一个仓库的不同入口，装完都得到同一套工具：`dispatch`、`wait`、`status`、`result`、`retry`、`cancel`、`integrate`、`land`、`cleanup`。工具名在不同宿主下可能带前缀（Claude Code / DSH 里是 `mcp__harness__*`，Antigravity 插件里按插件命名），以宿主实际给出的工具列表为准。
+
+### DeepSeek Harness（DSH）
 
 在 DSH 里打开 **插件 → 添加插件**，填 GitHub 仓库 `FelixJiashengFu/deepseek-harness`，或 clone 下来的本地目录路径，点"安装"，再点"立即启用"。插件列表里会出现"DeepSeek 并行工人 (dsh-parallel-workers)"。
 
@@ -42,6 +110,7 @@ dsh plugin --profile desktop add github:FelixJiashengFu/deepseek-harness
 ```
 
 它在 DSH 里是这样接入的：
+
 - `lib/index.js` 是一个很小的 cordis 宿主插件，用 DSH 自带的 `@deepseek-ai/dsh-mcp-client` 启动 harness 服务（`server/main.ts`）。工具名是 `mcp__harness__dispatch`、`mcp__harness__wait` 等。它还负责"并行"开关背后的 `/parallel` 命令、会话状态和系统提示段。
 - `lib/client.js` 是浏览器端，把"并行"按钮放进输入栏右侧的 `conversation.input.right` 座位。
 - 同时用 `@deepseek-ai/dsh-skill-filesystem` 加载 `skills/deliver`。
@@ -60,6 +129,45 @@ claude plugin install deepseek-harness@deepseek-harness
 
 装好后**新开一个会话**才会加载。桌面 App 和 CLI 都能用。想改代码的话，可以先 clone 下来，再用 `claude plugin marketplace add <本地路径>` 从本地目录安装，改动在新会话里生效。
 
+### Antigravity
+
+Antigravity（App / IDE / CLI）把技能和 MCP 服务器打包成插件安装；本仓库的入口是 `.antigravity-plugin/plugin.json`（声明 `deliver` 技能）加根目录的 `mcp_config.json`（声明 harness 服务器，路径用 `${PLUGIN_ROOT}`）。
+
+**用插件安装（推荐）**——先 clone 到本地（插件要带上同仓库里的 `server/` 和 `skills/`）：
+
+```bash
+git clone https://github.com/FelixJiashengFu/deepseek-harness.git
+agy plugin install <clone 下来的本地目录路径>
+```
+
+在 Antigravity App 里也可以走插件页的 **+ Install from local directory...**，选择同一目录。装好后新开一个 Antigravity 会话即可：对智能体说"用 DeepSeek 并行把 X 做了"，或调用 `deliver` 技能（`/deliver`）。联网额度被锁（例如个人版 quota 用完）时调度方会直接报错，那与本插件无关——`agy plugin validate` 和安装本身不需要模型额度。
+
+**只配 MCP（不想装插件时）**——把下面片段合并进**全局** `~/.gemini/config/mcp_config.json`，或某个工作区的 `.agents/mcp_config.json`（路径换成你 clone 的绝对路径；`deno` 不在 GUI 的 PATH 上时，把 `command` 换成 deno 的绝对路径）：
+
+```json
+{
+  "mcpServers": {
+    "harness": {
+      "command": "deno",
+      "args": ["run", "-A", "--no-config", "--quiet", "/绝对路径/deepseek-harness/server/main.ts"],
+      "env": { "DENO_NO_UPDATE_CHECK": "1", "DEEPSEEK_API_KEY": "sk-..." }
+    }
+  }
+}
+```
+
+技能可单独放：工作区 `.agents/skills/deliver/SKILL.md`，或全局 `~/.gemini/config/skills/deliver/SKILL.md`（内容就是本仓库的 `skills/deliver/SKILL.md`）。
+
+> 备注：`agy plugin validate --strict` 会对根目录的 `.mcp.json` 报一条警告（"never loaded: this is Claude Code's file name"）——那是留给 Claude Code 入口的文件，Antigravity 不加载它属预期，普通 `agy plugin validate` 校验通过即可。
+
+## 快速开始
+
+1. 在任一调度方里打开你的 git 项目，说一句：**"用 DeepSeek 并行把 X 做了"**（或在 DSH 点亮输入栏的「并行」开关，见下文）。
+2. 调度方先把共享接口/桩/测试写好（不用提交），按**互不重叠的文件**拆成 3–8 个任务，逐个 `dispatch` 给工人。
+3. 工人跑的时候，调度方自己做没分出去的部分；用 `wait`（`mode: "any"`）边完成边审。
+4. 审不过的用 `retry` 带具体反馈返工；全部合格后 `integrate`（有冲突就地解决并 `continue`）。
+5. `land` 把结果写回工作区（未提交）→ 你在真实工作区跑测试、看 `git diff` → 满意再提交 → `cleanup` 收尾。
+
 ## 用法
 
 ### DSH：输入栏右侧的"并行"开关
@@ -72,7 +180,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 ### 直接说
 
-不开开关也行，直接说："用 DeepSeek 并行把 X 做了"。在 DSH 里也可以用 `deliver` 技能，在 Claude Code 里可以用 `/deepseek-harness:deliver 把 X 做了`。`deliver` 技能会让调度方：
+不开开关也行，直接说："用 DeepSeek 并行把 X 做了"。在 DSH 里也可以用 `deliver` 技能，在 Claude Code 里可以用 `/deepseek-harness:deliver 把 X 做了`，在 Antigravity 里用 `/deliver 把 X 做了`。`deliver` 技能（`skills/deliver/SKILL.md`）会让调度方：
 
 1. 先写好共享的接口、桩代码和测试（不用提交：dispatch 默认给工作区拍快照，未提交的改动也会带上）；
 2. 按**互不重叠的文件**拆成 3 到 8 个任务，每个任务带完整的提示词和 `verify` 命令；
@@ -84,7 +192,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 | 工具 | 作用 |
 |---|---|
-| `dispatch` | 启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（dsh/claude）、`context`、`verify`、`setup`、`link`、`model`（flash/pro）、`effort`、`maxParallel`、`timeoutMin`、`permissionMode` |
+| `dispatch` | 启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（dsh/claude，**每个 run 固定**，第二波传入不同引擎会直接报错）、`context`、`verify`、`setup`、`link`、`model`（flash/pro）、`effort`、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode` |
 | `wait` | 阻塞等待：`all` 等全部完成，`any` 等到有新任务完成就返回，方便边跑边审。返回状态表、墙钟时间、工人总耗时和 token 用量 |
 | `status` | 查看某个 run 的状态；不带参数就列出所有 run |
 | `result` | 工人报告、改动文件、越界文件、检查结果，以及 diff（截断显示，另给完整 patch 路径） |
@@ -97,6 +205,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 ## 权限和安全
 
 **`dsh` 引擎**
+
 - 每个工人在 DSH 的 `workspace-write` 沙箱里运行（Windows 上是受限令牌加 ACL）。文件工具和 shell 命令都只能写自己的 worktree 和一个私有临时目录。
 - 需要人工审批的操作，在无人值守时会自动拒绝。
 - 每个工人有独立的 `DSH_HOME`（`runs/<run>/dsh/<task>`），不会碰你自己的 DSH 会话和设置。工人规则写在那里的 `AGENTS.md` 里，模型和推理强度通过一个 `--patch` 覆盖文件指定。
@@ -104,51 +213,96 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 - `link` 共享进来的依赖目录在沙箱里同样只能读、不能写。
 
 **`claude` 引擎**
+
 - 用 `--permission-mode acceptEdits --permission-prompts none` 运行：只能改自己 worktree 里的文件；shell 只允许白名单里的命令（git 只读命令，以及 deno、npm、python、pytest、cargo、go 等常见构建和测试工具），其他一律自动拒绝。
 - 白名单只是防止误操作，**不是沙箱**：`node`、`python` 这类解释器本身什么都能执行。
 - 工人不加载你的 MCP 服务和用户级设置（`--strict-mcp-config --setting-sources project,local`）。
 
 **两种引擎都适用**
+
 - `permissionMode: "bypassPermissions"` 会去掉所有限制（dsh 下就是 `danger-full-access`），只在你明确同意时使用。
 - 内部提交只出现在 `dsh/*` 分支上，作者是 “DeepSeek Harness”，并且会跳过仓库的 hooks。**你的分支永远不会被提交**：`land` 只修改工作区文件。
-- 代码和提示词会发到 DeepSeek 的服务器，按你的 DeepSeek 账户计费。只在你信任的仓库上用。
+- 代码和提示词会发到 DeepSeek 的服务器，按你的 DeepSeek 账户计费。只在你信任的仓库上用（Antigravity 只负责调度，工人同样是 DeepSeek）。
 - 关闭会话、或在 DSH 里关掉插件时，harness 服务会退出，正在运行的工人会被结束，避免在后台继续扣费；之后可以用 `retry` 接着做。
-- Claude Code 和 DSH 可以同时开着，它们共用 `~/.deepseek-harness`。每个 run 会记下驱动它的服务进程；那个进程还活着时，另一边只会提示"由另一个 harness 服务在跑"，不会接管或改动这个 run。
+- Claude Code、DSH 与 Antigravity 可以同时开着，它们共用 `~/.deepseek-harness`。每个 run 会记下驱动它的服务进程；那个进程还活着时，另一边只会提示"由另一个 harness 服务在跑"，不会接管或改动这个 run。
 
 ## 配置（环境变量）
 
 | 变量 | 默认值 | 作用 |
 |---|---|---|
-| `DS_WORKERS_ENGINE` | 装了 DSH 时为 `dsh`，否则为 `claude` | 默认的工人引擎 |
-| `DS_WORKERS_DSH` | `%LOCALAPPDATA%\Programs\DeepSeek Harness` | DSH 安装目录（非 Windows 系统填 `dsh` 启动器的路径） |
+| `DS_WORKERS_ENGINE` | 装了 DSH 时为 `dsh`，否则为 `claude` | 默认的工人引擎（只有 `dsh` / `claude` 两个值；Antigravity 是调度方，不是引擎） |
+| `DS_WORKERS_DSH` | Windows: `%LOCALAPPDATA%\Programs\DeepSeek Harness`；其余平台: PATH 与常见安装位置（含 macOS 的 `/Applications/DeepSeek Harness.app`） | DSH 的位置（目录、可执行文件或 macOS 的 `.app` 包） |
 | `DS_WORKERS_HOME` | `~/.deepseek-harness` | 存放 worktree、日志和状态 |
-| `DS_WORKERS_MAX_PARALLEL` | `12` | 全局同时运行的工人上限（每个 run 默认 6 个） |
+| `DS_WORKERS_MAX_PARALLEL` | `12` | 全局同时运行的工人上限（每个 run 默认 6 个）；非数字或 ≤0 时回退到 12 |
 | `DS_WORKERS_CLAUDE` | `~/.local/bin/claude(.exe)`，或 PATH 里找到的 | `claude` 引擎用的可执行文件 |
 | `DS_WORKERS_BASE_URL` | `https://api.deepseek.com/anthropic` | `claude` 引擎用的 Anthropic 兼容接口地址 |
-| `DS_WORKERS_VERIFY_TIMEOUT_MIN` | `15` | 单次 setup 或 verify 的时间上限（分钟） |
+| `DS_WORKERS_VERIFY_TIMEOUT_MIN` | `15` | 单次 setup 或 verify 的时间上限（分钟）；非数字或 ≤0 时回退到 15 |
 
 ## 排查问题
 
-- 每个任务的完整事件流在 `runs/<run>/<task>.jsonl`，stderr 在 `<task>.stderr.txt`，检查输出在 `<task>.verify.txt`，patch 在 `<task>.patch`。服务日志是 `~/.deepseek-harness/server.log`。
-- `dsh` 工人的会话、规则（`AGENTS.md`）和模型覆盖文件（`worker.patch.yml`）在 `runs/<run>/dsh/<task>`。
-- `link` 里的目录是指向主仓库的 junction（目录联接）。需要改依赖时改用 `setup`。
+- **每个任务的日志在哪？** 完整事件流在 `runs/<run>/<task>.jsonl`，stderr 在 `<task>.stderr.txt`，检查输出在 `<task>.verify.txt`，patch 在 `<task>.patch`。服务日志是 `~/.deepseek-harness/server.log`。`dsh` 工人的会话、规则（`AGENTS.md`）和模型覆盖文件（`worker.patch.yml`）在 `runs/<run>/dsh/<task>`。
+- **`DEEPSEEK_API_KEY is not set`**：按上面[需要什么](#需要什么)里对应平台的办法设置后重启宿主会话。macOS 上 GUI 应用看不到 `~/.zshrc` 里 export 的变量，请用 `launchctl setenv DEEPSEEK_API_KEY "sk-..."`（对之后启动的 GUI 应用生效），或干脆从终端启动对应宿主。
+- **MCP 服务器启不来 / 找不到 `deno`**：GUI 启动的宿主 PATH 往往没有 Homebrew。DSH 插件可直接在插件配置里把 `deno` 填成绝对路径（如 `/opt/homebrew/bin/deno`）；Claude Code / Antigravity 侧把 `.mcp.json` / `mcp_config.json` 的 `command` 换成绝对路径；`DS_WORKERS_DSH`、`DS_WORKERS_CLAUDE` 同理填绝对位置。
+- **找不到 `dsh`**：先确认桌面版已装。服务端会按 `DS_WORKERS_DSH` → PATH → Homebrew 常见位置 → macOS 应用包 `/Applications/DeepSeek Harness.app` 的顺序探测；都落空时把 `DS_WORKERS_DSH` 设为 `.app` 包路径（macOS）或安装目录（Windows）。
+- **`link` 里的目录是指向主仓库的 junction（目录联接）**。需要改依赖时改用 `setup`。
+- **Antigravity 里报错像"quota reached / RESOURCE_EXHAUSTED"**：那是 Antigravity 账户的模型额度问题，与本插件无关；等额度重置或换账号后再让它调度，工人的 DeepSeek 额度不受影响。
 
-## 测试
+## 开发与测试
+
+```bash
+deno task check   # 类型检查（server + 全部测试）
+deno task lint    # server lint（零警告）
+deno task test    # 离线单元测试：9 项，不消耗 DeepSeek 额度
+```
+
+`deno task test`（`test/unit.ts`）覆盖三块：`util.ts` 纯函数（环境变量整数解析、glob 作用域、行尾字节处理、格式化）、`git.ts` 在临时仓库里的快照/hash/checkpoint，以及 `dispatch` 的输入校验（坏任务 id、重复 id、非法 `effort`/`timeoutMin`/`maxParallel`、第二波换引擎必须直接拒绝——这些都要求在生成任何工人之前抛错）。
+
+两项需要真实 DeepSeek key 的端到端测试（会花少量额度）：
 
 ```bash
 deno run -A --no-config test/e2e.ts <一个空的临时目录> [dsh|claude]
 ```
 
-这个测试会建一个小的 Deno 库，派出 5 个工人（其中两个故意改同一行，用来测试冲突处理），然后把集成、落地（主工作区同时有一处并发修改）和清理整个流程走一遍，最后逐项打印 PASS/FAIL。会花一点 DeepSeek 额度。2026-10-23 实测，10 项检查都全部通过：
-
-- `dsh` 引擎：墙钟 44 秒，工人耗时合计 1 分 54 秒；
-- `claude` 引擎：墙钟 29 秒。
+这个测试会建一个小的 Deno 库，派出 5 个工人（其中两个故意改同一行，用来测试冲突处理），然后把集成、落地（主工作区同时有一处并发修改）和清理整个流程走一遍，最后逐项打印 PASS/FAIL。历史实测记录（2026-10-23，10 项检查全部通过）：`dsh` 引擎墙钟 44 秒、工人耗时合计 1 分 54 秒；`claude` 引擎墙钟 29 秒。结论见仓库提交历史（`f0d6811`）。
 
 ```bash
 deno run -A --no-config test/plugin-smoke.ts <一个空的临时目录>
 ```
 
 这个测试会用 `--plugin-dir` 启动一个真实的 Claude Code 会话（跑在 DeepSeek 上），确认 harness 工具能加载，并确认 150 秒的 `wait` 不会被客户端的 MCP 超时打断。
+
+Antigravity 插件清单本地校验：
+
+```bash
+agy plugin validate <本仓库目录>   # 会提示 .mcp.json 那条预期警告，其余应为 skills 1 · mcpServers 1
+```
+
+## 项目结构
+
+```
+deepseek-harness/
+├── server/                  # harness MCP 服务（Deno，零外部依赖，三宿主共用）
+│   ├── main.ts              #   stdio JSON-RPC 入口 + 9 个工具的 schema
+│   ├── harness.ts           #   run/任务模型、调度器、九个工具的实现
+│   ├── git.ts               #   worktree、快照基点、checkpoint、diff/落地
+│   └── util.ts              #   路径、进程、环境变量、引擎探测（dsh / claude）
+├── lib/                     # DSH 插件宿主端 + 浏览器端
+│   ├── index.js             #   挂 MCP 客户端与技能、并行模式投影与 /parallel 命令
+│   └── client.js            #   输入栏「并行」开关（conversation.input.right）
+├── skills/deliver/SKILL.md  # 调度方工作流（三宿主共用同一份技能）
+├── .claude-plugin/          # Claude Code 插件清单 + marketplace
+├── .antigravity-plugin/     # Antigravity 插件清单（plugin.json）
+├── .mcp.json                # Claude Code 的 MCP 配置
+├── mcp_config.json          # Antigravity 插件的 MCP 配置（deno + ${PLUGIN_ROOT}）
+├── cordis.patch.yml         # DSH bundle 挂载行
+├── locale/                  # DSH 插件中英文元信息
+├── test/                    # unit.ts（离线）/ e2e.ts / plugin-smoke.ts（需真实 key）
+└── icon.svg                 # 插件图标（双叉扇出：一个调度方分出多路工人）
+```
+
+## 更新日志
+
+见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v0.3.0**：新增 Antigravity 调度方插件；修复 macOS 下探不到 DSH 应用包、GUI 环境读不到 API key、`dispatch` 引擎每-run 固定未强制、非法数字参数等一批问题；新增离线单测与 CI。
 
 ## 许可证
 
