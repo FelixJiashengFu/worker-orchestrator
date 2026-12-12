@@ -154,7 +154,7 @@ export function inScope(path: string, globs: string[]): boolean {
 }
 
 export function findOnPath(envName: string, binBase: string): string | null {
-  const env = Deno.env.get(envName);
+  const env = envName ? Deno.env.get(envName) : undefined;
   if (env) return env;
   // On Windows a CLI ships as muse.exe, or as muse.cmd + a versioned muse-bin-<ver>.exe (Muse Code
   // does the latter). Accept every shape, preferring a real .exe over the .cmd shim.

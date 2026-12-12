@@ -825,7 +825,7 @@ function schedule(run: Run, extra: TaskSpecInput[] = []): Plan {
 
 export function plan(a: DispatchInput) {
   if (!Array.isArray(a.tasks) || !a.tasks.length) throw new Error("tasks required");
-  const fallback = a.engine ?? pickDefaultEngine();
+  const fallback = a.engine ?? (a.tasks.every((t) => t.engine) ? a.tasks[0].engine! : pickDefaultEngine());
   const tasks = a.tasks.map(({id,engine = fallback,dependsOn,priority,role,files,model}) => {
     resolveEngineModel(engine, model ?? a.model ?? ambientModel(engine));
     return {id,engine,dependsOn,priority,role,files};
@@ -1725,7 +1725,7 @@ async function doDispatch(a: DispatchInput): Promise<string> {
   // Per-task engines: each task may name its own engine, else the dispatch engine, else the run's
   // recorded default (run.engine, kept for compat), else the machine default. Waves of one run may
   // therefore mix engines; the header and the panel list every distinct engine in the run.
-  const fallbackEngine: Engine = a.engine ?? run.engine ?? pickDefaultEngine();
+  const fallbackEngine: Engine = a.engine ?? run.engine ?? (a.tasks.every((t) => t.engine) ? a.tasks[0].engine! : pickDefaultEngine());
   const taskEngines = a.tasks.map((s) => s.engine ?? fallbackEngine);
   if (a.engine && !getEngine(a.engine)) {
     throw new Error(`Unknown engine "${a.engine}". Known engines: ${knownEngineIds().join(", ")}. Or register a custom engine with DS_WORKERS_CUSTOM_ENGINES.`);

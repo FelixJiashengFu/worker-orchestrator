@@ -794,3 +794,9 @@ Deno.test("engine contracts: approval before Codex exec and complete Gemini stre
   gemini(t,a,JSON.stringify({type:"result",status:"error"}));
   eq(a.isError,true);
 });
+
+Deno.test("PATH-only engine discovery works without a binary override variable", () => {
+  eq(U.findOnPath("", "harness-missing-test-binary-91"), null);
+  const bare = { ...E.getEngine("codex")!, binEnv: undefined, bin: "harness-missing-test-binary-91" };
+  eq(E.findEngineBinary(bare), null);
+});
