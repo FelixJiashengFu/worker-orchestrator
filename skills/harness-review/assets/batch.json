@@ -1,0 +1,30 @@
+{
+  "repo": "/absolute/path/to/disposable-demo-repo",
+  "base": "head",
+  "context": "Use only Python 3 standard library. calibration.py must export undilute(value, factor). Inputs are finite floats. Return value * factor for factor >= 1 and raise ValueError for factor < 1. No file edits outside scope. Do not delegate.",
+  "maxParallel": 2,
+  "engineLimits": { "codex": 1, "dsh": 1 },
+  "sandbox": "on",
+  "strictScope": true,
+  "verify": "python3 -B -m unittest test_calibration",
+  "tasks": [
+    {
+      "id": "library",
+      "role": "implement",
+      "engine": "codex",
+      "model": "",
+      "files": ["calibration.py"],
+      "prompt": "Implement the shared undilute contract with a short docstring. Report the boundary behavior.",
+      "verify": "python3 -B -c 'from calibration import undilute; assert undilute(1.25, 4.) == 5.'"
+    },
+    {
+      "id": "tests",
+      "role": "implement",
+      "engine": "codex",
+      "model": "",
+      "dependsOn": ["library"],
+      "files": ["test_calibration.py"],
+      "prompt": "Write unittest checks from the contract. Cover 1, a fractional factor >1, zero, negative, and 0.99. Do not change implementation or weaken expectations."
+    }
+  ]
+}

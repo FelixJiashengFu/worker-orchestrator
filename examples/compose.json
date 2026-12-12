@@ -1,0 +1,13 @@
+{
+  "pattern": "jury",
+  "goal": "修复 CSV 导入器对带引号逗号的处理。保持现有 API 兼容，补上失败用例和回归测试。",
+  "workers": [
+    { "engine": "codex", "focus": "用最小输入定位解析错误，给出局部修正方案。" },
+    { "engine": "dsh", "model": "flash", "focus": "独立检查转义、换行与空字段语义，找出反例。" }
+  ],
+  "lead": { "engine": "codex" },
+  "reviewers": [{ "engine": "dsh", "model": "pro" }],
+  "files": ["src/csv.rs", "tests/csv.rs"],
+  "verify": "cargo test --locked --offline",
+  "maxTokens": 60000
+}

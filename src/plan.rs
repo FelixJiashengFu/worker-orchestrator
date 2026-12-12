@@ -1,0 +1,548 @@
+//! Pure scheduling over a snapshot. The host must mark all selected workers
+//! preparing before computing another plan for the same run.
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+
+const MAX_TASKS: usize = 1024;
+const JS_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Request {
+    tasks: Vec<Task>,
+    max_parallel: usize,
+    #[serde(default)]
+    engine_limits: HashMap<String, usize>,
+    max_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Task {
+    id: String,
+    role: Option<String>,
+    #[serde(default)]
+    state: State,
+    #[serde(default)]
+    engine: String,
+    #[serde(default)]
+    depends_on: Vec<String>,
+    #[serde(default)]
+    priority: u8,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    tokens: u64,
+}
+
+#[derive(Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum State {
+    #[default]
+    Queued,
+    Preparing,
+    Running,
+    Finishing,
+    Done,
+    Failed,
+    Timeout,
+    Interrupted,
+    Cancelled,
+    Blocked,
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=40).contains(&id.len())
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+impl Request {
+    fn validate(&self) -> Result<u64, String> {
+        if !(1..=MAX_TASKS).contains(&self.tasks.len()) {
+            return Err(format!("tasks must contain 1..={MAX_TASKS} entries"));
+        }
+        if !(1..=MAX_TASKS).contains(&self.max_parallel) {
+            return Err(format!("maxParallel must be 1..={MAX_TASKS}"));
+        }
+        for (engine, limit) in &self.engine_limits {
+            if !valid_id(engine) || !(1..=MAX_TASKS).contains(limit) {
+                return Err(format!(
+                    "engineLimits requires valid engine ids and limits in 1..={MAX_TASKS}"
+                ));
+            }
+        }
+        if self
+            .max_tokens
+            .is_some_and(|n| !(1..=JS_SAFE_INTEGER).contains(&n))
+        {
+            return Err("maxTokens must be a positive safe integer".into());
+        }
+        let mut ids = HashSet::new();
+        let mut used = 0;
+        for task in &self.tasks {
+            if !valid_id(&task.id) {
+                return Err(format!("Bad task id {}", task.id));
+            }
+            if task.id.eq_ignore_ascii_case("integration") {
+                return Err(
+                    "The task id integration is reserved for the integration branch".into(),
+                );
+            }
+            match task.role.as_deref() {
+                Some("review") if task.depends_on.is_empty() => {
+                    return Err(format!(
+                        "Review task {} requires at least one direct dependency in dependsOn",
+                        task.id
+                    ));
+                }
+                None | Some("implement" | "research" | "review" | "synthesize") => {}
+                Some(other) => return Err(format!("Unknown role {other} for {}", task.id)),
+            }
+            if !ids.insert(task.id.to_ascii_lowercase()) {
+                return Err(format!("Duplicate task id {} (case insensitive)", task.id));
+            }
+            if task.priority > 100 {
+                return Err(format!("{} priority must be in 0..=100", task.id));
+            }
+            if task.tokens > JS_SAFE_INTEGER - used {
+                return Err("Total tokens exceeds the safe integer range".into());
+            }
+            used += task.tokens;
+        }
+        Ok(used)
+    }
+}
+
+struct Graph {
+    parents: Vec<Vec<usize>>,
+    waves: Vec<Vec<usize>>,
+    height: Vec<usize>,
+    critical_path: Vec<usize>,
+}
+
+impl Graph {
+    fn build(tasks: &[Task]) -> Result<Self, String> {
+        let n = tasks.len();
+        let by_id: HashMap<_, _> = tasks.iter().enumerate().map(|(i, t)| (&t.id, i)).collect();
+        let mut children = vec![vec![]; n];
+        let mut parents = vec![vec![]; n];
+        for (i, t) in tasks.iter().enumerate() {
+            let mut seen = HashSet::new();
+            for dep in &t.depends_on {
+                if !seen.insert(dep) {
+                    return Err(format!("Duplicate dependency {dep} in {}", t.id));
+                }
+                let &p = by_id
+                    .get(dep)
+                    .ok_or_else(|| format!("{} depends on unknown task {dep}", t.id))?;
+                parents[i].push(p);
+                children[p].push(i);
+            }
+        }
+
+        // Kahn's algorithm in layers. These describe the full dependency
+        // graph; a slow sibling never delays a worker with satisfied inputs.
+        let mut remaining: Vec<_> = parents.iter().map(Vec::len).collect();
+        let mut frontier: Vec<_> = (0..n).filter(|&i| remaining[i] == 0).collect();
+        let mut waves = vec![];
+        while !frontier.is_empty() {
+            let mut next = vec![];
+            for &i in &frontier {
+                for &child in &children[i] {
+                    remaining[child] -= 1;
+                    if remaining[child] == 0 {
+                        next.push(child);
+                    }
+                }
+            }
+            waves.push(frontier);
+            next.sort_unstable();
+            frontier = next;
+        }
+        // Follow unscheduled prerequisites to recover a concrete loop.
+        // The leftover vertices may also contain innocent downstream tasks.
+        if let Some(mut current) = remaining.iter().position(|&r| r != 0) {
+            let mut position = vec![None; n];
+            let mut path = vec![];
+            loop {
+                if let Some(start) = position[current] {
+                    path.push(tasks[current].id.as_str());
+                    return Err(format!("Dependency cycle: {}", path[start..].join(" -> ")));
+                }
+                position[current] = Some(path.len());
+                path.push(tasks[current].id.as_str());
+                current = *parents[current]
+                    .iter()
+                    .find(|&&p| remaining[p] != 0)
+                    .ok_or("Invalid dependency graph")?;
+            }
+        }
+
+        // Longest path with unit task weights, computed once per snapshot.
+        // Children are in input order so strict comparison breaks ties stably.
+        let mut height = vec![1; n];
+        let mut successor = vec![None; n];
+        for &i in waves.iter().flatten().rev() {
+            for &child in &children[i] {
+                if height[child] + 1 > height[i] {
+                    height[i] = height[child] + 1;
+                    successor[i] = Some(child);
+                }
+            }
+        }
+        let first = (0..n).min_by_key(|&i| Reverse(height[i]));
+        let critical_path = std::iter::successors(first, |&i| successor[i]).collect();
+        Ok(Self {
+            parents,
+            waves,
+            height,
+            critical_path,
+        })
+    }
+}
+
+// Use literal prefixes up to the first wildcard, conservatively folding
+// case for worktrees on case-insensitive volumes. Overlap is advisory only.
+fn overlap_warnings(tasks: &[Task]) -> Vec<String> {
+    let mut entries = Vec::new();
+    for (i, t) in tasks.iter().enumerate() {
+        for file in &t.files {
+            let path = file.replace('\\', "/").to_lowercase();
+            let path = path.trim_start_matches("./").trim_end_matches('/');
+            let wildcard = path.find(['*', '?']);
+            let prefix = &path[..wildcard.unwrap_or(path.len())];
+            entries.push((prefix.to_owned(), wildcard.is_some(), i));
+        }
+    }
+    entries.sort_unstable();
+    entries.dedup();
+    let mut seen = HashSet::new();
+    let mut warnings = vec![];
+    for (pos, (prefix, wild, i)) in entries.iter().enumerate() {
+        for (other, _, j) in &entries[pos + 1..] {
+            let Some(rest) = other.strip_prefix(prefix) else {
+                break;
+            };
+            if i == j || (!wild && !rest.is_empty() && !rest.starts_with('/')) {
+                continue;
+            }
+            if seen.insert((i.min(j), i.max(j))) {
+                if warnings.len() >= 32 {
+                    warnings.push("Additional file overlaps omitted.".into());
+                    return warnings;
+                }
+                warnings.push(format!(
+                    "Possible file overlap: {} and {}. Check ownership or order the edits.",
+                    tasks[*i].id, tasks[*j].id
+                ));
+            }
+        }
+    }
+    warnings
+}
+
+pub fn plan(input: Value) -> Result<Value, String> {
+    if !input.is_object()
+        || input["tasks"]
+            .as_array()
+            .is_some_and(|tasks| tasks.iter().any(|t| !t.is_object()))
+    {
+        return Err("A plan must be an object containing task objects".into());
+    }
+    let request: Request =
+        serde_json::from_value(input).map_err(|e| format!("Invalid plan: {e}"))?;
+    let used = request.validate()?;
+    let tasks = &request.tasks;
+    let graph = Graph::build(tasks)?;
+    let exhausted = request.max_tokens.is_some_and(|limit| used >= limit);
+
+    let mut slots = request.max_parallel;
+    let mut busy = HashMap::<&str, usize>::new();
+    let mut failed = vec![false; tasks.len()];
+    let mut blocked = vec![];
+    let mut waiting = vec![];
+    let mut ready = vec![];
+    // Visit prerequisites first, so even a multi-hop dependency failure
+    // reaches all queued descendants without running another worker.
+    for &i in graph.waves.iter().flatten() {
+        let t = &tasks[i];
+        match t.state {
+            State::Preparing | State::Running | State::Finishing => {
+                slots = slots.saturating_sub(1);
+                *busy.entry(&t.engine).or_default() += 1;
+            }
+            State::Done => {}
+            State::Queued => {
+                let deps = &graph.parents[i];
+                let reason = if exhausted {
+                    Some(format!("maxTokens reached ({used} tokens reported)"))
+                } else {
+                    deps.iter()
+                        .find(|&&d| failed[d])
+                        .map(|&d| format!("Dependency {} failed or was blocked", tasks[d].id))
+                };
+                if let Some(reason) = reason {
+                    failed[i] = true;
+                    blocked.push(json!({"id":t.id,"reason":reason}));
+                } else if let Some(&d) = deps.iter().find(|&&d| tasks[d].state != State::Done) {
+                    waiting.push(json!({"id":t.id,"reason":format!("Waiting for {}",tasks[d].id)}));
+                } else {
+                    ready.push(i);
+                }
+            }
+            _ => failed[i] = true,
+        }
+    }
+
+    ready.sort_unstable_by_key(|&i| (Reverse(tasks[i].priority), Reverse(graph.height[i]), i));
+    let mut start = vec![];
+    for i in ready {
+        let t = &tasks[i];
+        let active = busy.entry(&t.engine).or_default();
+        if slots == 0 {
+            waiting.push(json!({"id":t.id,"reason":"maxParallel reached"}));
+        } else if request
+            .engine_limits
+            .get(&t.engine)
+            .is_some_and(|limit| *active >= *limit)
+        {
+            waiting
+                .push(json!({"id":t.id,"reason":format!("Engine limit reached for {}",t.engine)}));
+        } else {
+            slots -= 1;
+            *active += 1;
+            start.push(&t.id);
+        }
+    }
+    let ids = |indices: &[usize]| indices.iter().map(|&i| &tasks[i].id).collect::<Vec<_>>();
+    let waves: Vec<_> = graph.waves.iter().map(|wave| ids(wave)).collect();
+    Ok(json!({
+        "waves":waves, "criticalPath":ids(&graph.critical_path),
+        "start":start, "blocked":blocked, "waiting":waiting,
+        "warnings":overlap_warnings(tasks), "usedTokens":used
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schedule(tasks: Value) -> Result<Value, String> {
+        plan(json!({"tasks": tasks, "maxParallel": 2}))
+    }
+
+    #[test]
+    fn schedules_fanout_fanin_without_a_wave_barrier() {
+        let output = schedule(json!([
+            {"id":"summary","dependsOn":["code","review"]},
+            {"id":"independent","state":"running"},
+            {"id":"code","dependsOn":["spec"],"state":"done"},
+            {"id":"review","dependsOn":["spec"]},
+            {"id":"spec","state":"done"}
+        ]))
+        .unwrap();
+        assert_eq!(
+            output["waves"],
+            json!([["independent", "spec"], ["code", "review"], ["summary"]])
+        );
+        assert_eq!(output["criticalPath"], json!(["spec", "code", "summary"]));
+        assert_eq!(output["start"], json!(["review"]));
+        assert_eq!(output["waiting"][0]["id"], "summary");
+    }
+
+    #[test]
+    fn explicit_priority_then_longest_chain_then_input_order() {
+        let output = plan(json!({"maxParallel":4,"tasks":[
+            {"id":"z"},{"id":"a"},{"id":"root"},{"id":"leaf","dependsOn":["root"]},
+            {"id":"urgent","priority":100}
+        ]}))
+        .unwrap();
+        assert_eq!(output["start"], json!(["urgent", "root", "z", "a"]));
+    }
+
+    #[test]
+    fn accounts_for_busy_workers_and_new_starts_on_each_engine() {
+        let output = plan(
+            json!({"maxParallel":5,"engineLimits":{"muse":1,"dsh":2},"tasks":[
+                {"id":"one","state":"preparing","engine":"muse"},
+                {"id":"two","state":"finishing","engine":"dsh"},
+                {"id":"three","state":"running","engine":"claude"},
+                {"id":"four","engine":"muse"},
+                {"id":"five","engine":"dsh"},
+                {"id":"six","engine":"dsh"},
+                {"id":"seven","engine":"codex"},
+                {"id":"eight","engine":"custom"}
+            ]}),
+        )
+        .unwrap();
+        assert_eq!(output["start"], json!(["five", "seven"]));
+        assert_eq!(output["waiting"].as_array().unwrap().len(), 3);
+        assert_eq!(output["blocked"], json!([]));
+    }
+
+    #[test]
+    fn failure_propagates_through_fanin_even_with_other_active_parents() {
+        for state in ["failed", "timeout", "cancelled", "interrupted", "blocked"] {
+            let output = schedule(json!([
+                {"id":"last","dependsOn":["mid"]},{"id":"free"},
+                {"id":"mid","dependsOn":["pending","first"]},
+                {"id":"pending","state":"running"},{"id":"first","state":state}
+            ]))
+            .unwrap();
+            assert_eq!(output["start"], json!(["free"]));
+            assert_eq!(output["blocked"][0]["id"], "mid");
+            assert_eq!(output["blocked"][1]["id"], "last");
+            assert_eq!(output["waiting"], json!([]));
+        }
+    }
+
+    #[test]
+    fn token_limit_includes_prior_attempts_and_active_workers() {
+        for (limit, expected) in [(10, json!(["ready"])), (9, json!([])), (8, json!([]))] {
+            let output = plan(json!({"maxParallel":2,"maxTokens":limit,"tasks":[
+                {"id":"done","state":"done","tokens":4},
+                {"id":"active","state":"running","tokens":3},
+                {"id":"ready","tokens":2}
+            ]}))
+            .unwrap();
+            assert_eq!(output["usedTokens"], 9);
+            assert_eq!(output["start"], expected);
+            if limit <= 9 {
+                assert_eq!(output["blocked"][0]["id"], "ready");
+                assert!(
+                    output["blocked"][0]["reason"]
+                        .as_str()
+                        .unwrap()
+                        .contains("maxTokens")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_tasks_and_graphs() {
+        for (tasks, reason) in [
+            (json!([]), "tasks"),
+            (json!([{}]), "id"),
+            (json!([{"id":"../x"}]), "id"),
+            (json!([{"id":"x"},{"id":"X"}]), "Duplicate"),
+            (json!([{"id":"x"},{"id":"x"}]), "Duplicate"),
+            (json!([{"id":"x","dependsOn":["unknown"]}]), "unknown"),
+            (json!([{"id":"x","dependsOn":["x"]}]), "cycle"),
+            (
+                json!([{"id":"x"},{"id":"y","dependsOn":["x","x"]}]),
+                "Duplicate",
+            ),
+            (
+                json!([{"id":"a","dependsOn":["b"]},{"id":"b","dependsOn":["c"]},{"id":"c","dependsOn":["a"]}]),
+                "cycle",
+            ),
+            (json!([{"id":"x","state":"typo"}]), "typo"),
+            (json!([{"id":"x","priority":101}]), "priority"),
+            (
+                json!([{"id":"x","tokens":9007199254740991u64},{"id":"y","tokens":1}]),
+                "tokens",
+            ),
+        ] {
+            let message = schedule(tasks).unwrap_err();
+            assert!(message.contains(reason), "{message}");
+        }
+    }
+
+    #[test]
+    fn cycle_diagnostic_names_only_the_loop() {
+        let error = schedule(json!([
+            {"id":"tail","dependsOn":["first"]},
+            {"id":"first","dependsOn":["second"]},
+            {"id":"second","dependsOn":["first"]}
+        ]))
+        .unwrap_err();
+        assert!(error.contains("first -> second -> first"));
+        assert!(!error.contains("tail"));
+    }
+
+    #[test]
+    fn long_reverse_chain_uses_iterative_traversal() {
+        let chain: Vec<_> = (0..MAX_TASKS)
+            .rev()
+            .map(|i| {
+                let deps: Vec<_> = i
+                    .checked_sub(1)
+                    .map(|p| p.to_string())
+                    .into_iter()
+                    .collect();
+                json!({"id":i.to_string(),"dependsOn":deps})
+            })
+            .collect();
+        let output = schedule(Value::Array(chain)).unwrap();
+        assert_eq!(output["criticalPath"].as_array().unwrap().len(), MAX_TASKS);
+        assert_eq!(output["start"], json!(["0"]));
+    }
+
+    #[test]
+    fn reserves_integration_and_validates_review_dependencies() {
+        for (task, reason) in [
+            (json!({"id":"Integration"}), "reserved"),
+            (json!({"id":"ok","role":"typo"}), "role"),
+            (json!({"id":"r","role":"review"}), "dependsOn"),
+        ] {
+            let message = schedule(json!([task])).unwrap_err();
+            assert!(message.contains(reason), "{message}");
+        }
+        let plan = schedule(json!([
+            {"id":"study","role":"research"},
+            {"id":"code","role":"implement","dependsOn":["study"]},
+            {"id":"review","role":"review","dependsOn":["code"]},
+            {"id":"combine","role":"synthesize","dependsOn":["review"]}
+        ]))
+        .unwrap();
+        assert_eq!(plan["start"], json!(["study"]));
+    }
+
+    #[test]
+    fn malformed_json_values_return_errors() {
+        for input in [
+            Value::Null,
+            json!([]),
+            json!(true),
+            json!({}),
+            json!({"tasks":[null],"maxParallel":1}),
+            json!({"tasks":[{"id":""}],"maxParallel":1}),
+        ] {
+            assert!(plan(input).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_unbounded_and_non_integral_limits() {
+        for mut input in [
+            json!({"maxParallel":0}),
+            json!({"maxParallel":1025}),
+            json!({"maxParallel":1.25}),
+            json!({"maxParallel":1,"maxTokens":0}),
+            json!({"maxParallel":1,"maxTokens":-5}),
+            json!({"maxParallel":1,"engineLimits":{"muse":0}}),
+            json!({"maxParallel":1,"engineLimits":{"muse":1025}}),
+        ] {
+            input["tasks"] = json!([{"id":"a"}]);
+            assert!(plan(input).is_err());
+        }
+    }
+
+    #[test]
+    fn overlap_is_advisory_and_respects_folder_boundaries() {
+        let output = schedule(json!([
+            {"id":"api","files":["./src/API/**","lib"]},
+            {"id":"tests","files":["src\\api\\tests.ts"]},
+            {"id":"lib2","files":["lib2/a.js","src/api2/**"]}
+        ]))
+        .unwrap();
+        assert_eq!(output["warnings"].as_array().unwrap().len(), 1);
+        assert_eq!(output["start"], json!(["api", "tests"]));
+    }
+}

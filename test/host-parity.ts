@@ -1,4 +1,4 @@
-// Verify the four host commands start the same packaged MCP and serve the same board assets.
+// Verify the five host commands start the same packaged MCP and serve the same board assets.
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensurePanel, shutdownPanel } from "../server/panel.ts";
@@ -15,12 +15,17 @@ function manifest(path: string): { command: string; args: string[]; cwd?: string
   return JSON.parse(Deno.readTextFileSync(resolve(root, path))).mcpServers.harness;
 }
 
-Deno.test("all four host command templates start the shared MCP", async () => {
+Deno.test("all five host command templates start the shared MCP", async () => {
   const codex = manifest(".codex-plugin/mcp.json");
   const dsh = Deno.readTextFileSync(resolve(root, "lib/index.js"));
-  assert(dsh.includes('args: ["run", "-A", "--no-config", "--quiet", join(root, "server", "main.ts")]'), "DSH entry changed");
+  assert(
+    dsh.includes('args: ["run", "-A", "--no-config", "--quiet", join(root, "server", "main.ts")]'),
+    "DSH entry changed",
+  );
+  const openCode = JSON.parse(Deno.readTextFileSync(resolve(root, "opencode.json"))).mcp.harness.command;
   const hosts = [
-    ["Claude Code", manifest(".mcp.json"), "\${CLAUDE_PLUGIN_ROOT}"],
+    ["OpenCode", { command: openCode[0], args: openCode.slice(1) as string[], cwd: "." }, ""],
+    ["Claude Code", manifest(".claude-plugin/mcp.json"), "\${CLAUDE_PLUGIN_ROOT}"],
     ["Antigravity", manifest("mcp_config.json"), "\${PLUGIN_ROOT}"],
     ["Codex", codex, ""],
     ["DSH", { command: "deno", args: ["run", "-A", "--no-config", "--quiet", sharedEntry], cwd: undefined }, ""],
@@ -44,9 +49,34 @@ Deno.test("all four host command templates start the shared MCP", async () => {
       const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
       try {
         const requests = [
-          { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "host-parity", version: "1" } } },
+          {
+            id: 1,
+            method: "initialize",
+            params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "host-parity", version: "1" } },
+          },
           { id: 2, method: "tools/list", params: {} },
           { id: 3, method: "tools/call", params: { name: "status", arguments: {} } },
+          {
+            id: 4,
+            method: "tools/call",
+            params: {
+              name: "plan",
+              arguments: { tasks: [{ id: "a", engine: "codex" }, { id: "b", engine: "muse", dependsOn: ["a"] }] },
+            },
+          },
+          {
+            id: 5,
+            method: "tools/call",
+            params: { name: "compare", arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/paired.json"))) },
+          },
+          {
+            id: 6,
+            method: "tools/call",
+            params: {
+              name: "compose",
+              arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/compose.json"))),
+            },
+          },
         ];
         for (const request of requests) {
           await writer.write(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", ...request }) + "\n"));
@@ -64,8 +94,16 @@ Deno.test("all four host command templates start the shared MCP", async () => {
             replies.set(reply.id, reply.result);
           }
         }
+        const read = (id: number) => JSON.parse((replies.get(id) as { content: { text: string }[] }).content[0].text);
+        assert(read(4).start.join() === "a" && read(4).waves[1][0] === "b", name + " planner failed");
+        assert(read(5).wins === 2 && read(5).losses === 1, name + " compare failed");
+        assert(read(6).tasks[2].dependsOn.length === 2, name + " compose failed");
         const tools = (replies.get(2) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
-        assert(tools.join() === "cancel,cleanup,dispatch,engines,integrate,land,result,retry,status,wait", name + " exposes different tools");
+        assert(
+          tools.join() ===
+            "cancel,cleanup,compare,compose,dispatch,engines,insights,integrate,land,plan,result,retry,status,wait",
+          name + " exposes different tools",
+        );
       } finally {
         await writer.close().catch(() => {});
         await reader.cancel().catch(() => {});

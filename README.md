@@ -6,11 +6,12 @@
 
 <div>DeepSeek Harness · Dispatch &amp; Workers</div>
 
-**把大任务拆给多个多引擎工人（DeepSeek、Muse、Codex、Gemini、OpenCode、ZCode、Kimi、MiniMax 与自定义引擎）并行完成 —— 每人一个 git worktree，统一审核、集成、落地。**
+**让不同模型独立求解、交接真实代码、复核彼此的结论。用可执行的检查决定哪些改动能够写回。**
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.7.0-4D6BFE" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.8.0-4D6BFE" alt="version">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="license">
+  <img src="https://img.shields.io/badge/Rust-Wasm%20%2B%20CLI-B7410E" alt="Rust core">
   <img src="https://img.shields.io/badge/Deno-v2-000000?logo=deno&logoColor=white" alt="Deno v2">
   <img src="https://img.shields.io/badge/调度方-DSH%20·%20Claude%20Code%20·%20Antigravity%20·%20Codex%20·%20OpenCode-4D6BFE" alt="orchestrator hosts">
   <img src="https://img.shields.io/badge/工人引擎-dsh%20·%20claude%20·%20muse%20·%20codex%20·%20gemini%20·%20opencode%20·%20zcode%20·%20kimi%20·%20minimax-4D6BFE" alt="worker engines">
@@ -25,6 +26,19 @@ Parallel coding workers in isolated git worktrees, multi-engine by task — Deep
 </p>
 <p align="center"><a href="#安装">安装到五个宿主</a> · <a href="#快速开始">快速试用</a> · <a href="#工人面板">工人面板</a></p>
 
+## 先试一轮协作
+
+> 用 harness-design 给这个仓库做离线计划。让 Codex 和 Muse 分别找反例和检查接口，再由 Codex 实现、Muse 独立复核。只用 compose 和 plan，告诉我每一步的输入、检查方法、写入范围和调用次数，先不派工。
+
+| 你想做的事 | 从哪里开始 |
+|---|---|
+| 让两个模型分别算一遍，再由脚本验算 | [Codex × Muse 实测](docs/live-calibration.md) · [可复跑脚本](test/live-calibration.ts) |
+| 给现有项目派活，处理依赖、拒绝与返工 | [多模型协作实战](docs/collaboration.md) · [三种组队模板](docs/recipes.md) |
+| 直接在宿主中使用 | [五个技能与提示词](docs/skills.md) · [14 个 MCP 工具](#工具) |
+| 判断增加一名工人究竟值不值 | [配对实验与成本](docs/experiments.md) · [大厂与开源设计对照](docs/references.md) |
+
+新版用 **Rust** 处理任务图、交接、审核规则与统计。插件内置 Wasm，继续用 Deno 启动，另提供 Rust 原生离线 CLI。调度方查看 `plan` 后再发起 `dispatch`。复核者拿到真实提交和检查信息，交接时省略作者自评。开启 `requireReview` 后，已改动任务的全部直接复核者必须对当前版本给出通过结论。
+
 同一仓库同时是五种插件，五种调度方共用同一份 harness 服务和 `deliver` 技能；工人引擎有九种内置加自定义，引擎、模型与推理档位都可按任务自由选、混合派发：
 
 | 调度方（你在哪里下命令） | 插件形态 | 工人引擎（九种内置，可按任务混合，另可注册自定义引擎） |
@@ -38,6 +52,8 @@ Parallel coding workers in isolated git worktrees, multi-engine by task — Deep
 > Antigravity 只是**调度方**，没有同名工人引擎；Codex 和 OpenCode 既是调度方、也有同名工人引擎（`codex` / `opencode`）。各引擎的认证各走各的：`dsh` / `claude` 计费走 DeepSeek（需要 `DEEPSEEK_API_KEY`），`muse` 走本机 Muse 登录态（不需要 DeepSeek key），`minimax` 需要 `MINIMAX_API_KEY`，其余引擎用各自 CLI 的登录态与配置。
 
 ## 目录
+
+- [先试一轮协作](#先试一轮协作)
 
 - [流程长什么样](#流程长什么样)
 - [特性](#特性)
@@ -91,7 +107,7 @@ flowchart TD
 
 ## 特性
 
-- **真并行，按墙钟算账**：`wait` 的状态表同时给出墙钟时间和工人总耗时之比（如 `3.2x`），能拆的任务越拆越快。
+- **真并行，按墙钟算账**：`wait` 的状态表同时给出墙钟时间和工人总耗时之比（如 `3.2x`）。这个比值代表观测到的平均并发度。实际加速比要与同题单工人测量比较。
 - **不碰你的分支**：所有内部提交只落在 `dsh/*` 分支上；`land` 只改工作区文件，提交与否永远由你决定。
 - **基点是工作区快照**：dispatch 默认把未提交的改动一起快照给工人，共享接口、桩代码、测试可以先写好再分发，不用为了分发先提交一次。
 - **冲突有标准流程**：集成冲突停在集成 worktree 里，改完 `continue`；落地时你与dispatch 之后改过的文件自动三方合并，合不了的给冲突标记和 `.harness-incoming` 副本，并逐项报告。
@@ -103,7 +119,7 @@ flowchart TD
 
 ## 需要什么
 
-- `git` 和 [Deno](https://deno.com)。harness 服务用 Deno 运行，没有任何外部依赖。
+- Git 和 [Deno 2](https://deno.com)。合并多个上游快照需要 Git 2.38+。随包的 Rust/Wasm 不需要本机安装编译器。
 - 工人引擎九选一（或自定义，见[自定义引擎](#自定义引擎)）：**DeepSeek Harness 桌面版**（`dsh` 引擎）、Claude Code CLI（`claude` 引擎）、**Muse Code CLI**（`muse` 引擎，需已登录 Muse 账户）、Codex CLI（`codex`）、Gemini CLI（`gemini`）、OpenCode（`opencode`）、ZCode（`zcode`）、Kimi Code CLI（`kimi`）、MiniMax（`minimax`，借 Claude Code 二进制）。都不指定时按 `dsh` → `claude` → `muse` → `codex` → `gemini` → `opencode` → `zcode` → `kimi` 顺序自动探测；派发前可用 `engines` 工具查看本机实际装了哪些、路径在哪。
 - DeepSeek API key（仅 `dsh` / `claude` 引擎需要；`muse` 引擎走 Muse 登录态、不用此 key，`minimax` 引擎需要 `MINIMAX_API_KEY`，其余引擎用各自 CLI 的登录态与配置），DeepSeek key 放在环境变量 `DEEPSEEK_API_KEY` 里：
   - **Windows**：用 `setx` 设置后不用重启 App（服务端也会读用户注册表兜底）；
@@ -116,7 +132,7 @@ flowchart TD
 
 五种调度方装的是同一个仓库的不同入口，装完都得到同一套工具：`dispatch`、`wait`、`status`、`result`、`retry`、`cancel`、`integrate`、`land`、`cleanup`、`engines`。工具名在不同宿主下可能带前缀（Claude Code / DSH 里是 `mcp__harness__*`，Antigravity / Codex 插件里按插件命名，如 Codex 里是 `harness/status`），以宿主实际给出的工具列表为准。
 
-**更新到最新版**：用本地目录（软链/link 方式）安装的，`git pull` 到最新提交后**新开一个会话**即可（已在跑的 harness 服务进程不会热加载旧代码）；用 GitHub 仓库地址安装的，在宿主的插件页重新安装（或先卸载再装）同一仓库后新开会话。判断是否已更新：启动日志里会打印版本号（如 `deepseek-harness 0.7.0 started`），或调用 `engines` 工具看到新引擎行即为新版。
+**更新到最新版**：用本地目录（软链/link 方式）安装的，`git pull` 到最新提交后**新开一个会话**即可（已在跑的 harness 服务进程不会热加载旧代码）；用 GitHub 仓库地址安装的，在宿主的插件页重新安装（或先卸载再装）同一仓库后新开会话。判断是否已更新：启动日志里会打印版本号（如 `deepseek-harness 0.8.0 started`），或调用 `engines` 工具看到新引擎行即为新版。
 
 ### DeepSeek Harness（DSH）
 
@@ -177,11 +193,11 @@ agy plugin install <clone 下来的本地目录路径>
 
 技能可单独放：工作区 `.agents/skills/deliver/SKILL.md`，或全局 `~/.gemini/config/skills/deliver/SKILL.md`（内容就是本仓库的 `skills/deliver/SKILL.md`）。
 
-> 备注：`agy plugin validate --strict` 会对根目录的 `.mcp.json` 报一条警告（"never loaded: this is Claude Code's file name"）——那是留给 Claude Code 入口的文件，Antigravity 不加载它属预期，普通 `agy plugin validate` 校验通过即可。
+> Claude Code 的入口已在 `.claude-plugin/plugin.json` 中显式指向 `.claude-plugin/mcp.json`。Antigravity 单独使用 `mcp_config.json`。
 
 ### Codex
 
-Codex（CLI / App / IDE 扩展）同样以插件形式接入：`.codex-plugin/plugin.json` 声明 `deliver` 技能，`.codex-plugin/mcp.json` 声明 harness 服务器（Codex 方言：相对路径 + `cwd` + `env_vars` 转发 + 62 分钟工具超时；与 Claude Code 的根目录 `.mcp.json` 是两份独立文件、互不干扰），插件市场清单在 `.agents/plugins/marketplace.json`。
+Codex（CLI / App / IDE 扩展）同样以插件形式接入：`.codex-plugin/plugin.json` 声明 `deliver` 技能，`.codex-plugin/mcp.json` 声明 harness 服务器（Codex 方言：相对路径 + `cwd` + `env_vars` 转发 + 62 分钟工具超时；与 Claude Code 的`.claude-plugin/mcp.json` 是两份独立文件、互不干扰），插件市场清单在 `.agents/plugins/marketplace.json`。
 
 ```bash
 codex plugin marketplace add FelixJiashengFu/worker-orchestrator
@@ -319,6 +335,8 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 ## 模型与档位选择
 
+当 `DS_WORKERS_ENGINE=muse` 时，`DS_WORKERS_MODEL` 只给 Muse 任务使用。指定另一引擎时推荐显式传相应模型或 `model: ""` 使用该引擎的默认值。若未设置环境引擎，保留旧版环境模型回退。切换服务商必须先确认目标服务商可以接收这些文件与上游报告。
+
 工人用哪个引擎、什么模型、花多少推理档位，由你（经调度方）自由指定，优先级从高到低：
 
 1. **每任务参数**：`dispatch` 的任务里写 `engine` / `model` / `effort`（`retry` 也可临时换模型与档位）；
@@ -371,7 +389,7 @@ codex 经 -c model_reasoning_effort=<值> 生效，Codex 本身只认 minimal �
 
 **muse（Muse Code）**：装 Muse Code CLI 并登录本机 Muse 账户（`DS_WORKERS_MUSE` 自定义，`DS_WORKERS_MUSE_PROVIDER=echo` 是离线冒烟）。不需要 DeepSeek key。模型给 `spark`/`ember`/`wonder` 或 `muse-*` 全名（`muse exec --list-models` 查目录），`maxTurns` 对应 `--max-model-steps`。Windows 沙箱启动失败时给该任务加 `sandbox: "off"`。
 
-**codex（OpenAI Codex CLI）**：装 Codex CLI 并登录（`codex login`；`DS_WORKERS_CODEX` 自定义）。模型透传给 `-m`（如 `gpt-5-codex`），留空用你 `~/.codex/config.toml` 的默认。事件走 `codex exec --json`，进度（步数/命令/用量）解析真实。续接用 `codex exec resume <会话id>`。嵌套调度时 harness 会给它准备一份临时 `CODEX_HOME`（拷贝你的 config 与 auth 后追加 harness MCP 服务器），失败则静默降级为无嵌套工具。
+**codex（OpenAI Codex CLI）**：装 Codex CLI 并登录（`codex login`；`DS_WORKERS_CODEX` 自定义）。模型透传给 `-m`（如 `gpt-5-codex`），留空用你 `~/.codex/config.toml` 的默认。事件走 `codex exec --json`，进度（步数/命令/用量）解析真实。续接用 `codex exec resume <会话id>`。嵌套派工使用当前进程的 `-c` 覆盖项。报告型角色开启只读沙箱，不注入嵌套工具。
 **gemini（Google Gemini CLI）**：装 Gemini CLI 并登录（`DS_WORKERS_GEMINI` 自定义）。无头走 `-p <提示词> --output-format stream-json`，恒带 `--skip-trust`，沙箱开/关分别对应 `--approval-mode auto_edit`/`yolo`，续接走 `--resume <会话id或latest>`。模型透传给 `-m`，留空用 CLI 默认。没有推理档位 flag，`effort` 被忽略。
 
 **opencode（OpenCode）**：装 OpenCode 并完成至少一家 provider 的鉴权（`opencode auth`；`DS_WORKERS_OPENCODE` 自定义）。模型**必须**写成 `provider/model`（如 `anthropic/claude-sonnet-4-5`、`moonshot/kimi-k2`、`minimax/minimax-m2`），裸名没有默认可落、会被所选 provider 拒绝。事件格式在版本间变化，harness 按纯文本容错解析（进度靠最后输出行，终局以退出码为准）。
@@ -444,8 +462,8 @@ id 规则：`^[a-z][a-z0-9_-]{0,39}$`——小写字母开头，只能含小写�
 
 注入细节（按引擎）：
 
-- **claude / claude-api（含 minimax）**：harness 为该工人写一份 MCP 配置文件，并以 --strict-mcp-config 叠加其上——只放 harness 这一个服务器（指向仓库的 server/main.ts），其余 MCP 配置不加载；同时把 harness 工具名加入该工人的允许工具列表。DS_WORKERS_DEPTH 在工人环境里是父进程深度 +1。
-- **codex**：给工人准备一份临时 CODEX_HOME（目录在 runs/<run>/codex-home-<task>），拷贝你真实 ~/.codex/config.toml 与 auth.json 后在末尾追加 [mcp_servers.harness] 段；任一步失败就放弃注入、正常启动且不带嵌套工具（系统提示词同步写明有没有工具）。
+- **claude / claude-api（含 minimax）**：harness 为该工人写一份 MCP 配置文件，并以 --strict-mcp-config 叠加其上——只放 harness 这一个服务器（指向插件自带的 server/main.ts），其余 MCP 配置不加载；同时把 harness 工具名加入该工人的允许工具列表。DS_WORKERS_DEPTH 在工人环境里是父进程深度 +1。
+- **codex** 通过进程级 `-c mcp_servers.harness=…` 指向插件内的入口，不再将用户配置或登录文件拷贝进运行目录。
 - **其余引擎**（dsh / muse / gemini / opencode / zcode / kimi 与 generic 自定义）：本版不注入嵌套工具——它们要么没有可配置的 MCP 通道，要么委派被关；但 DS_WORKERS_DEPTH 仍会透传，子层级派发会被深度守卫拦下。
 - **深度守卫**：调度方在 DS_WORKERS_DEPTH >= DS_WORKERS_MAX_DEPTH 时调用 dispatch 会直接报错（说明已到最大深度、请直接工作，不会生成任何工人）；默认上限 3。嵌套服务与父服务共用同一个 ~/.deepseek-harness 状态目录，所以子 run 与父 run 在同一面板可见、同一套日志里可查。
 - **责任链不变**：子工人的结果先回到工人那里，由工人汇总进自己的报告；最上层调度方审核的仍是每个一级工人的最终 diff 与检查结果。嵌套适合「一个工人内部的活本身又能拆成 3 份以上」，不适合用来把单个小任务再切碎。
@@ -454,12 +472,16 @@ id 规则：`^[a-z][a-z0-9_-]{0,39}$`——小写字母开头，只能含小写�
 
 | 工具 | 作用 |
 |---|---|
-| `dispatch` | 启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（run 级默认引擎，九种内置或自定义 id，如 `codex`；**只是默认**，可用任务内的 `engine` 逐任务覆盖、混合派发，第二波也可加入别的引擎）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](#模型与档位选择)，指向别家引擎的限定拒绝）、每个任务可单独带 `engine` / `model` / `effort`、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
+| `compose` | 离线生成 `jury`、`replicate`、`specialists` 三类可编辑的派工参数 |
+| `plan` | 检查完整任务图、输入依赖与文件重叠。给出最先可启动的任务与关键路径 |
+| `insights` | 查看一个 run 的通过与未测结果、框架记录的重试、报告用量及审核缺口 |
+| `compare` | 对照两组外部验收结果，报告配对通过率差、区间、精确检验与成本覆盖 |
+| `dispatch` | 额外支持 `dependsOn`、`role`、`priority`、`engineLimits`、`maxTokens`、`requireReview` 与 `strictScope`。[参数和示例](docs/collaboration.md)。启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（run 级默认引擎，九种内置或自定义 id，如 `codex`；**只是默认**，可用任务内的 `engine` 逐任务覆盖、混合派发，第二波也可加入别的引擎）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](#模型与档位选择)，指向别家引擎的限定拒绝）、每个任务可单独带 `engine` / `model` / `effort`、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
 | `engines` | 列出本机引擎清单：每个引擎的规格要点（id、binary/env、模型与档位形态）以及二进制是否找到、实际路径。派发前先查这个，别派给不存在的引擎 |
 | `wait` | 阻塞等待：`all` 等全部完成，`any` 等到有新任务完成就返回，方便边跑边审。返回状态表、墙钟时间、工人总耗时和 token 用量 |
 | `status` | 查看某个 run 的状态；不带参数就列出所有 run |
 | `result` | 工人报告、改动文件、越界文件、检查结果，以及 diff（截断显示，另给完整 patch 路径） |
-| `retry` | 带反馈让工人返工。默认续接同一个对话（dsh 用 `--session-id`，claude 用 `--resume`），失败的检查输出会自动附上 |
+| `retry` | 带反馈让工人返工。换引擎会开启新会话。用 `refreshInputs: true` 让未合并的任务从变更后的依赖重做。默认续接同一个对话（dsh 用 `--session-id`，claude 用 `--resume`），失败的检查输出会自动附上 |
 | `cancel` | 停止任务，已做的部分保留在分支上 |
 | `integrate` | 在集成 worktree 里合并各分支并跑整体检查。遇到冲突就停下，列出冲突文件，解决后用 `continue: true` 继续 |
 | `land` | 把集成结果（或单个任务）写进你的工作区，作为未提交的改动。你在 dispatch 之后改过的文件会做三方合并 |
@@ -491,7 +513,7 @@ id 规则：`^[a-z][a-z0-9_-]{0,39}$`——小写字母开头，只能含小写�
 
 **`codex` / `gemini` / `opencode` / `zcode` / `kimi` 引擎**
 
-- 按 `server/engines.ts` 里的规格无头启动（提示词投递方式各异：位置参数、`-p`、stdin 或文件）：Codex 是 `codex exec --json`，沙箱开时 `-s workspace-write -a never`、关时 `-s danger-full-access -a never`；Gemini 是 `-p … --output-format stream-json`（恒带 `--skip-trust`），审批档位开时 `--approval-mode auto_edit`、关时 `yolo`；OpenCode 是 `opencode run`（模型必须 `provider/model`，输出按纯文本容错解析）；ZCode 是一次性 `-p <提示词> --cwd <worktree> --mode edit`，不传模型、走它配置的 GLM；Kimi 是 `-p`，flag 随版本变化、属于 best-effort（与你本机版本不符时用自定义引擎规格覆盖）。
+- 按 `server/engines.ts` 里的规格无头启动（提示词投递方式各异：位置参数、`-p`、stdin 或文件）：Codex 是 `codex -a never exec --json`，沙箱开时 `-s workspace-write`、关时 `-s danger-full-access`；Gemini 是 `-p … --output-format stream-json`（恒带 `--skip-trust`），审批档位开时 `--approval-mode auto_edit`、关时 `yolo`；OpenCode 是 `opencode run`（模型必须 `provider/model`，输出按纯文本容错解析）；ZCode 是一次性 `-p <提示词> --cwd <worktree> --mode edit`，不传模型、走它配置的 GLM；Kimi 是 `-p`，flag 随版本变化、属于 best-effort（与你本机版本不符时用自定义引擎规格覆盖）。
 - 规格里没写明的限制不要假设它们存在：每个结果都要看 `Outside the task's scope`（越界文件）一节再下结论，审核标准对所有引擎一样（见[用法](#用法)的流程）。
 
 **`minimax` 引擎**
@@ -540,12 +562,12 @@ id 规则：`^[a-z][a-z0-9_-]{0,39}$`——小写字母开头，只能含小写�
 
 - **每个任务的日志在哪？** 完整事件流在 `runs/<run>/<task>.jsonl`，stderr 在 `<task>.stderr.txt`，检查输出在 `<task>.verify.txt`，patch 在 `<task>.patch`。服务日志是 `~/.deepseek-harness/server.log`。`dsh` 工人的会话、规则（`AGENTS.md`）和模型覆盖文件（`worker.patch.yml`）在 `runs/<run>/dsh/<task>`。
 - **`DEEPSEEK_API_KEY is not set`**：按上面[需要什么](#需要什么)里对应平台的办法设置后重启宿主会话。macOS 上 GUI 应用看不到 `~/.zshrc` 里 export 的变量，请用 `launchctl setenv DEEPSEEK_API_KEY "sk-..."`（对之后启动的 GUI 应用生效），或干脆从终端启动对应宿主。
-- **MCP 服务器启不来 / 找不到 `deno`**：GUI 启动的宿主 PATH 往往没有 Homebrew。DSH 插件可直接在插件配置里把 `deno` 填成绝对路径（如 `/opt/homebrew/bin/deno`）；Claude Code / Antigravity 侧把 `.mcp.json` / `mcp_config.json` 的 `command` 换成绝对路径；`DS_WORKERS_DSH`、`DS_WORKERS_CLAUDE` 同理填绝对位置。
+- **MCP 服务器启不来 / 找不到 `deno`**：GUI 启动的宿主 PATH 往往没有 Homebrew。DSH 插件可直接在插件配置里把 `deno` 填成绝对路径（如 `/opt/homebrew/bin/deno`）；Claude Code / Antigravity 侧把 `.claude-plugin/mcp.json` / `mcp_config.json` 的 `command` 换成绝对路径；`DS_WORKERS_DSH`、`DS_WORKERS_CLAUDE` 同理填绝对位置。
 - **找不到 `dsh`**：先确认桌面版已装。服务端会按 `DS_WORKERS_DSH` → PATH → Homebrew 常见位置 → macOS 应用包 `/Applications/DeepSeek Harness.app` 的顺序探测；都落空时把 `DS_WORKERS_DSH` 设为 `.app` 包路径（macOS）或安装目录（Windows）。
 - **`link` 里的目录是指向主仓库的 junction（目录联接）**。需要改依赖时改用 `setup`。
 - **Antigravity 里报错像"quota reached / RESOURCE_EXHAUSTED"**：那是 Antigravity 账户的模型额度问题，与本插件无关；等额度重置或换账号后再让它调度，工人的 DeepSeek 额度不受影响。
-- **Codex 里 harness 工具不可用**：先 `codex mcp get harness` 看解析出的命令/参数/`cwd` 是否指向插件安装目录、默认工具超时是否 3720 秒。若工具调用被审批策略拦住（无头 `codex exec` 下的 `approval policy is never`），插件默认已声明 `default_tools_approval_mode: "approve"`；仍被拦时多半是本机 config.toml 里对该服务器另有策略覆盖。不要改用根目录 `.mcp.json` 的写法给 Codex——它用 `${CLAUDE_PLUGIN_ROOT}`，Codex 不展开，会导致握手失败（Codex 的镜像行为若把 Claude marketplace 的同名插件也注册进来，以 Codex marketplace 安装的那份为准）。
-- **`muse` 工人起不来或立刻失败**：先在终端跑 `muse --version` 和 `muse exec --provider echo --json "reply ok"` 确认已登录可用；二进制不在常见路径时设 `DS_WORKERS_MUSE` 为绝对路径。任务的 stderr 在 `<task>.stderr.txt`，事件流在 `<task>.jsonl`。
+- **Codex 里 harness 工具不可用**：先 `codex mcp get harness` 看解析出的命令/参数/`cwd` 是否指向插件安装目录、默认工具超时是否 3720 秒。若工具调用被审批策略拦住（无头 `codex exec` 下的 `approval policy is never`），插件默认已声明 `default_tools_approval_mode: "approve"`；仍被拦时多半是本机 config.toml 里对该服务器另有策略覆盖。不要改用`.claude-plugin/mcp.json` 的写法给 Codex——它用 `${CLAUDE_PLUGIN_ROOT}`，Codex 不展开，会导致握手失败（Codex 的镜像行为若把 Claude marketplace 的同名插件也注册进来，以 Codex marketplace 安装的那份为准）。
+- **`muse` 工人起不来或立刻失败**：先在终端跑 `muse --version` 和 `muse exec --provider echo --json "reply ok"` 检查本地 CLI。echo 不会验证真实模型访问权限或账户额度；二进制不在常见路径时设 `DS_WORKERS_MUSE` 为绝对路径。任务的 stderr 在 `<task>.stderr.txt`，事件流在 `<task>.jsonl`。
 - **某个引擎的工人报「CLI not found」**：先调用 `engines` 工具看这台机器上每个引擎的二进制到底找到没有、路径是什么；找不到时装对应 CLI、把 `DS_WORKERS_CODEX` / `DS_WORKERS_GEMINI` / `DS_WORKERS_OPENCODE` / `DS_WORKERS_ZCODE` / `DS_WORKERS_KIMI`（或 `DS_WORKERS_MINIMAX_BIN`）设为绝对路径，或给这个任务换一个本机有的引擎。`minimax` 还要确认 `MINIMAX_API_KEY` 已设置（不要用 `mmx`，它不是编程智能体）。
 - **`opencode` 任务的模型被拒或答非所问**：`opencode` 引擎要求模型写成 `provider/model`（如 `anthropic/claude-sonnet-4-5`），裸模型名没有默认可落。
 - **工人写完代码却说跑不了检查命令**（Windows 上 Muse 沙箱启动失败、shell 全被拒）：dispatch 或 `retry` 带 `sandbox: "off"`，或在工人面板设置里把该工人的「沙箱」选关闭（下次启动/重试生效），或全局设 `DS_WORKERS_SANDBOX=off` 重启宿主。
@@ -553,11 +575,13 @@ id 规则：`^[a-z][a-z0-9_-]{0,39}$`——小写字母开头，只能含小写�
 - **工人面板没弹出来**：面板服务可能已经在跑（dispatch 回复里会写 (already open)），这时不会重复弹窗——直接打开 http://127.0.0.1:37421/ 即可（端口被 DS_WORKERS_PANEL_PORT 改过时用对应端口）。想让自己那次 dispatch 必弹浏览器，关掉已有的面板服务进程再派发；或设 DS_WORKERS_PANEL_OPEN=0 后永远不自动弹、只手动开地址。注意已打开的面板页面连的是启动它的那个服务进程：换了新版插件要新开会话才会看到新面板样式。
 - **Unknown engine / 模型指向别家引擎被拒**：任务里的 engine 写了不存在的 id（拼错、或本机没装且没注册自定义）会在派发前报错并列出全部已知 id；模型带了别的引擎前缀（给 codex 传 deepseek:、给 muse 传 flash）同理被拒。先调 engines 工具确认 id 与本机可用性，再逐任务改对（opencode 记得写 provider/model）。
 - **dispatch 提示已到最大嵌套深度**：说明当前进程的 DS_WORKERS_DEPTH 已达 DS_WORKERS_MAX_DEPTH（默认 3）——这是防无限递归的守卫，该层工人应直接把活做完。确需更深时在启动最上层宿主的环境里调大 DS_WORKERS_MAX_DEPTH 后重启，成本和延迟按层乘上去，不建议超过 3。
-- **codex 工人里看不到 harness 工具**：嵌套注入是尽力而为，任一步失败（无可读 config、目录不可写）都会静默降级为普通 codex 工人并在系统提示词里写明无工具。看该任务 stderr 与 runs/<run>/codex-home-<task>/config.toml 是否生成来判断；生成了却没有工具，多半是 codex 版本的 MCP 配置键名不同——用 DS_WORKERS_CODEX 指向的版本对照其 config 文档，或给该任务换 claude 系引擎。
+- **Codex 工人看不到嵌套工具**。核对深度、`DS_WORKERS_NESTED`、角色及 CLI 是否支持 `-c`。检查该任务的 stderr。调研与复核角色不注入嵌套工具。
 - **zcode / kimi 工人行为不对（模型没变、参数报错）**：zcode 规格不传模型是设计如此（用它自己的 GLM 配置），任务里写 model 只会得到「被忽略」警告。kimi 的 -p 参数随版本变化；两者都不要指望 harness 猜对——按你的二进制版本用自定义引擎规格覆盖 prefixArgs/promptFlag/modelFlag 后再派发。
 - **minimax 报缺少 key**：设好 MINIMAX_API_KEY（或 DS_WORKERS_MINIMAX_KEY）并重启宿主会话；不要用 mmx（多模态工具、不是编程智能体）。先用 engines 工具确认 minimax 行为 available（借的 claude 二进制找到没有），再单独验证 key 能调通该端点。
 
 ## 开发与测试
+
+Rust 贡献者可按[构建说明](docs/collaboration.md#rust-和宿主各负责什么)运行 `cargo test --locked` 和 `deno task wasm`。修改内核后记得同步提交生成的 Wasm。CI 分别对随包版本和源码重建版执行离线测试。科学验算另有 `deno task calibration`，只使用合成数据。
 
 `deno task test` 会按 DSH、Claude Code、Antigravity、Codex、OpenCode 的启动配置启动实际 MCP 子进程，检查工具列表（含 `engines`），并验证同一面板服务能提供内置静态资源和模型设置入口。运行插件只需要 Deno。修改前端时使用 `npm --prefix panel-ui ci` 和 `npm --prefix panel-ui run build` 重建随插件发布的资源。
 
@@ -586,7 +610,7 @@ deno run -A --no-config test/plugin-smoke.ts <一个空的临时目录>
 Antigravity 插件清单本地校验：
 
 ```bash
-agy plugin validate <本仓库目录>   # 会提示 .mcp.json 那条预期警告，其余应为 skills 1 · mcpServers 1
+agy plugin validate <本仓库目录> --strict   # skills 5 · mcpServers 1
 ```
 
 Codex 插件清单本地校验（会把市场与插件装进本机 Codex 配置，可用 `codex plugin remove` / `codex plugin marketplace remove` 还原）：
@@ -600,8 +624,13 @@ codex mcp get harness   # 确认解析出 deno 启动命令、3720 秒工具超�
 ## 项目结构
 
 ```
-deepseek-harness/
+worker-orchestrator/
+├── Cargo.toml               # 原生 CLI 和 Wasm 共用的 Rust 库
+├── src/                     # compose、plan、evidence、eval 和两个入口
+├── scripts/build-core.ts    # 离线构建和模块导出检查
+├── examples/                # 协作参数、配对样本、精确验算程序
 ├── server/                  # harness MCP 服务（Deno，零外部依赖，五宿主共用）
+│   ├── core.ts              # 调用随包的 worker_orchestrator.wasm
 │   ├── main.ts              #   stdio JSON-RPC 入口 + 工具的 schema（含 engines 清单工具）
 │   ├── panel.ts             #   工人状态面板（本地网页，dispatch 成功后自动打开）
 │   ├── harness.ts           #   run/任务模型、调度器、工具的实现
@@ -611,13 +640,13 @@ deepseek-harness/
 ├── lib/                     # DSH 插件宿主端 + 浏览器端
 │   ├── index.js             #   挂 MCP 客户端与技能、并行模式投影与 /parallel 命令
 │   └── client.js            #   输入栏「并行」开关（conversation.input.right）
-├── skills/deliver/SKILL.md  # 调度方工作流（五宿主共用同一份技能）
+├── skills/                  # deliver 与规划、复核、复算、评测技能
 ├── opencode.json            # OpenCode 调度方注册（同一 MCP 服务器，相对项目根）
 ├── .claude-plugin/          # Claude Code 插件清单 + marketplace
 ├── .antigravity-plugin/     # Antigravity 插件清单（plugin.json）
 ├── .codex-plugin/           # Codex 插件清单（plugin.json）+ Codex 方言 MCP 配置（mcp.json）
 ├── .agents/plugins/         # Codex marketplace 清单（marketplace.json，插件源为仓库根 "./"）
-├── .mcp.json                # Claude Code 方言的 MCP 配置（${CLAUDE_PLUGIN_ROOT}，Codex 不读）
+├── .claude-plugin/mcp.json  # Claude Code 方言的 MCP 配置（${CLAUDE_PLUGIN_ROOT}，Codex 不读）
 ├── mcp_config.json          # Antigravity 插件的 MCP 配置（deno + ${PLUGIN_ROOT}）
 ├── cordis.patch.yml         # DSH bundle 挂载行
 ├── locale/                  # DSH 插件中英文元信息
@@ -627,7 +656,7 @@ deepseek-harness/
 
 ## 更新日志
 
-见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v0.7.0** 在五端共用同一服务的基础上加入多引擎：九种内置引擎可按任务混合派发，可注册自定义引擎，工人可嵌套调度，OpenCode 成为第五个调度方宿主。
+见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v0.8.0** 采用 Rust 协作内核，保留九种内置引擎、五个宿主入口与现有面板。
 
 ## 许可证
 

@@ -12,11 +12,23 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+      - name: Test native decision engine
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - name: Type-check the server and tests
         run: deno task check
       - name: Lint the server
         run: deno task lint
-      - name: Offline unit tests (no DeepSeek credit needed)
+      - name: Offline integration tests on the shipped Wasm
         run: deno task test
+      - name: Check calculations and rebuild from Rust sources
+        run: |
+          deno task calibration
+          rustup target add wasm32-unknown-unknown
+          deno task wasm
+          deno task test
+          deno task calibration
       - name: Syntax-check the DSH host and client bundles
         run: node --check lib/index.js && node --check lib/client.js

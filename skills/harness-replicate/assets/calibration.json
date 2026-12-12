@@ -1,0 +1,32 @@
+{
+  "repo": "/absolute/path/to/disposable-demo-repo",
+  "base": "head",
+  "maxParallel": 2,
+  "engineLimits": { "codex": 1, "dsh": 1 },
+  "sandbox": "on",
+  "context": "Synthetic calibration. Concentration in mg/L x=[0,1,2,3]. Unitless absorbance y=[0.02,0.21,0.43,0.60]. Fit y=a+b*x by ordinary least squares with free intercept, all rows equally weighted. Diluted unknown absorbance 0.32. Dilution factor (original/diluted) 5. Estimate the ORIGINAL concentration. Agreement tolerance 1e-6 mg/L absolute, zero relative. No network, edits or delegation. Keep reports under 800 characters, lead with numeric result and units, then coefficients, method, reproducible calculation and one limitation.",
+  "tasks": [
+    {
+      "id": "centered",
+      "engine": "codex",
+      "model": "",
+      "role": "research",
+      "prompt": "Use centered covariance and variance sums. Verify that residuals sum to zero within rounding."
+    },
+    {
+      "id": "normal",
+      "engine": "dsh",
+      "model": "flash",
+      "role": "research",
+      "prompt": "Solve the two normal equations using exact rational arithmetic. Include their determinant and verify both equations."
+    },
+    {
+      "id": "check",
+      "dependsOn": ["centered", "normal"],
+      "engine": "dsh",
+      "model": "pro",
+      "role": "research",
+      "prompt": "Evaluate each report against the tolerance. Substitute each original estimate back through dilution and the fitted line. Explain what assumptions are shared, whether a through-origin fit would be justified, and what remains uncertain. Report missing evidence honestly."
+    }
+  ]
+}

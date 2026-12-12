@@ -154,3 +154,24 @@ export async function catFiltered(root: string, rev: string, path: string): Prom
 export async function listBranches(root: string, prefix: string): Promise<string[]> {
   return (await git(root, ["for-each-ref", "--format=%(refname:short)", `refs/heads/${prefix}`])).stdout.split("\n").map((s) => s.trim()).filter(Boolean);
 }
+
+// Build a downstream snapshot without touching an index, branch or checkout.
+// https://git-scm.com/docs/git-merge-tree#Documentation/git-merge-tree.txt---write-tree
+export async function combine(root: string, base: string, heads: string[]): Promise<string> {
+  let sha = base;
+  for (const head of new Set(heads)) {
+    if (sha === head) continue;
+    const common = (await git(root, ["merge-base", sha, head])).stdout.trim();
+    if (common === head) continue;
+    if (common === sha) {
+      sha = head;
+      continue;
+    }
+    const merged = await git(root, ["merge-tree", "--write-tree", sha, head], { check: false });
+    if (merged.code === 1) throw new Error("Dependency conflict: resolve upstream before retry. " + merged.stdout.slice(0, 800));
+    if (merged.code !== 0) throw new Error("Cannot merge dependencies (Git >= 2.38 required): " + merged.stderr.slice(0, 800));
+    const tree = merged.stdout.split("\n")[0].trim();
+    sha = (await git(root, ["commit-tree", tree, "-p", sha, "-p", head, "-m", "harness: dependency handoff"], {env: IDENTITY})).stdout.trim();
+  }
+  return sha;
+}

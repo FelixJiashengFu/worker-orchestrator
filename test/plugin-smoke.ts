@@ -1,8 +1,8 @@
 // Smoke test inside a real Claude Code session on DeepSeek: the plugin's skill loads (--plugin-dir), the
-// harness server runs under Claude Code's MCP client (--mcp-config with the same command as .mcp.json;
+// harness server runs under Claude Code's MCP client (--mcp-config with the same command as .claude-plugin/mcp.json;
 // --strict-mcp-config keeps the user's own servers out and also skips plugin servers), and a long
 // `wait` (150 s) is not cut off by the client's MCP tool timeout. The task's setup command sleeps, so
-// no worker tokens are spent on it. The plugin's .mcp.json itself is checked with `claude mcp list`.
+// no worker tokens are spent on it. The plugin's .claude-plugin/mcp.json itself is checked with `claude mcp list`.
 // Usage: deno run -A --no-config test/plugin-smoke.ts <empty scratch dir>
 
 import { findClaude, IS_WIN } from "../server/util.ts";

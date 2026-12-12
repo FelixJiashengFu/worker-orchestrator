@@ -5,6 +5,8 @@
 // (engine "muse"), declarative generic CLIs (codex, gemini, ...), or claude-api engines that reuse
 // the Claude Code binary against another provider. Tasks in one run may mix engines.
 
+import { fileURLToPath } from "node:url";
+import { type Assignment, core, type Pin, type Plan, type Policy } from "./core.ts";
 import { dirname } from "node:path";
 import {
   claudeApiEnv,
@@ -43,7 +45,6 @@ import {
   findMuse,
   fmtMs,
   fmtTokens,
-  HOME,
   inScope,
   isBinary,
   IS_WIN,
@@ -63,8 +64,12 @@ import {
   workerEnv,
 } from "./util.ts";
 
-export type TaskState = "queued" | "preparing" | "running" | "finishing" | "done" | "failed" | "cancelled" | "timeout" | "interrupted";
-const TERMINAL = new Set<TaskState>(["done", "failed", "cancelled", "timeout", "interrupted"]);
+const MCP_ENTRY = fileURLToPath(new URL("./main.ts", import.meta.url));
+const mutations = new Mutex(); // serialize public mutations across await boundaries, never wait/status or worker execution
+let stopping = false;
+
+export type TaskState = "queued" | "preparing" | "running" | "finishing" | "done" | "failed" | "cancelled" | "timeout" | "interrupted" | "blocked";
+const TERMINAL = new Set<TaskState>(["done", "failed", "cancelled", "timeout", "interrupted", "blocked"]);
 const ACTIVE = new Set<TaskState>(["preparing", "running", "finishing"]);
 
 interface Usage {
@@ -74,6 +79,8 @@ interface Usage {
 }
 
 interface Attempt {
+  engine?: string;
+  requestedModel?: string;
   n: number;
   startedAt: number;
   endedAt?: number;
@@ -107,7 +114,13 @@ interface PanelSettings extends WorkerSettings {
   revision: string;
 }
 
-export interface Task {
+export interface Task extends Assignment {
+  originalBase?: string;
+  pins?: Pin[];
+  verdict?: string;
+  waitingFor?: string;
+  prepared?: boolean;
+  refreshInputs?: boolean;
   id: string;
   title: string;
   prompt: string;
@@ -153,11 +166,12 @@ interface Integration {
   worktree: string;
   merged: string[];
   headSha?: string;
+  checkedSha?: string;
   conflict?: { taskId: string; files: string[] };
   verifyResult?: CheckResult;
 }
 
-export interface Run {
+export interface Run extends Policy {
   id: string;
   repo: string;
   createdAt: number;
@@ -205,7 +219,10 @@ function save(run: Run, now = false) {
   const write = () => {
     saveTimers.delete(run.id);
     try {
-      Deno.writeTextFileSync(join(runDir(run.id), "run.json"), JSON.stringify(run, null, 1));
+      const path = join(runDir(run.id), "run.json");
+      const tmp = path + "." + Deno.pid + ".tmp";
+      Deno.writeTextFileSync(tmp, JSON.stringify(run, null, 1), { mode: 0o600 });
+      Deno.renameSync(tmp, path);
     } catch (e) {
       log("save failed", run.id, String(e));
     }
@@ -263,26 +280,30 @@ export async function loadRuns() {
 }
 
 export async function shutdown() {
+  stopping = true;
   for (const run of runs.values()) {
     for (const t of run.tasks) {
-      if (t.pid) {
+      if (run.owner === Deno.pid && !TERMINAL.has(t.state) && t.pid) {
         t.cancelRequested = true;
         await killTree(t.pid);
       }
     }
-    save(run, true);
+    if (run.owner === Deno.pid && (saveTimers.has(run.id) || run.tasks.some((t) => !TERMINAL.has(t.state)))) save(run, true);
   }
 }
 
 async function getRun(id: string): Promise<Run> {
+  if (!/^[a-z0-9_-]{1,80}$/i.test(id)) throw new Error("Invalid run id");
   const r = runs.get(id);
-  if (r) return r;
+  // Finished runs may have been retried by a different host since our last read.
+  if (r && (saveTimers.has(id) || r.tasks.some((t) => !TERMINAL.has(t.state)))) return r;
   let disk: Run;
   try {
     disk = JSON.parse(Deno.readTextFileSync(join(runDir(id), "run.json")));
   } catch {
     throw new Error(`Unknown run ${id}. Call status without runId to list runs.`);
   }
+  if (r && JSON.stringify(r) === JSON.stringify(disk)) return r;
   if (!(await adopt(disk))) {
     throw new Error(`Run ${id} is being driven by another harness server (pid ${disk.owner}), for example in another app. Use it there, or wait until its tasks finish.`);
   }
@@ -409,6 +430,7 @@ function systemPrompt(run: Run, t: Task): string {
     `You are worker "${t.id}" on a parallel team coordinated by DeepSeek Harness. Other workers are changing other parts of the same project at the same time, each in its own git worktree. An orchestrator reviews and merges everyone's work afterwards.`,
     `Rules:`,
     `- Your working directory ${t.worktree} is your own git worktree (branch ${t.branch}). Read and edit files only inside it.`,
+    ...(reportOnly(t) ? ["- Report-only assignment. Do not edit files or delegate work."] : []),
     `- Your scope: ${scope}. Change files outside it only when the task cannot be done otherwise, keep such changes minimal, and list them in your report.`,
     `- Do not commit, push, merge, rebase, switch branches, reset or stash. The harness commits your work when you finish.`,
     `- Nobody can answer questions while you work. When something is unclear, pick the most reasonable option, note the assumption, and keep going.`,
@@ -663,21 +685,27 @@ export function onGeminiEvent(t: Task, a: Attempt, line: string) {
     else if (typeof e.sessionId === "string") t.sessionId = a.sessionId = e.sessionId;
     if (typeof e.model === "string") a.model = e.model;
   } else if (e.type === "message" || e.type === "assistant") {
-    walkContent(e.message?.content ?? e.content);
+    if (e.role === "user" || e.message?.role === "user") return;
+    const content = e.message?.content ?? e.content ?? e.text;
+    if (typeof content === "string") {
+      a.resultText = ((e.delta ? (a.resultText ?? "") : "") + content).slice(-20_000);
+    }
+    walkContent(content);
     noteText(e.text);
   } else if (e.type === "tool_use") {
     t.progress.tools++;
     t.progress.last = describeTool(t, typeof e.name === "string" ? e.name : "tool", e.input ?? e.args ?? {});
   } else if (e.type === "result") {
-    const r = e.result ?? e.message ?? "";
-    a.resultText = typeof r === "string" ? r : JSON.stringify(r);
-    a.isError = !!e.error;
+    const r = e.result ?? e.message ?? e.response ?? e.text;
+    if (r) a.resultText = typeof r === "string" ? r : JSON.stringify(r);
+    a.isError = !!e.error || e.status === "error";
     if (typeof e.subtype === "string") a.subtype = e.subtype;
-    if (e.usage && typeof e.usage === "object") {
+    const u = e.usage ?? e.stats;
+    if (u && typeof u === "object") {
       a.usage = {
-        input: e.usage.input_tokens ?? e.usage.inputTokens ?? e.usage.promptTokenCount ?? 0,
-        output: e.usage.output_tokens ?? e.usage.outputTokens ?? e.usage.candidatesTokenCount ?? 0,
-        cacheRead: e.usage.cache_read_input_tokens ?? e.usage.cacheReadTokens ?? e.usage.cached_input_tokens ?? e.usage.cachedContentTokenCount ?? 0,
+        input: u.input_tokens ?? u.inputTokens ?? u.promptTokenCount ?? 0,
+        output: u.output_tokens ?? u.outputTokens ?? u.candidatesTokenCount ?? 0,
+        cacheRead: u.cache_read_input_tokens ?? u.cacheReadTokens ?? u.cached_input_tokens ?? u.cachedContentTokenCount ?? u.cached ?? 0,
       };
     }
     if (typeof e.session_id === "string") t.sessionId = a.sessionId = e.session_id;
@@ -748,37 +776,163 @@ async function runCheck(command: string, cwd: string, file: string, onPid?: (pid
 
 // ---------- scheduler ----------
 
-function activeCount(run?: Run): number {
-  let n = 0;
-  for (const r of run ? [run] : runs.values()) for (const t of r.tasks) if (ACTIVE.has(t.state)) n++;
-  return n;
+function reportOnly(t: Task) {
+  return t.role === "research" || t.role === "review";
+}
+
+function handoff(run: Run, task: Task) {
+  const parents = (task.dependsOn ?? []).map((id) => {
+    const p = getTask(run, id);
+    return {
+      id, baseSha: p.baseSha, headSha: p.headSha, check: p.verifyResult?.ok ?? null,
+      files: p.changed?.slice(0, 20).map((x) => x.slice(0, 180)),
+      report: task.role === "review" ? undefined : p.attempts.at(-1)?.resultText?.slice(0, 4000),
+    };
+  });
+  return core<string>("handoff", { role: task.role, parents });
+}
+
+function gate(run: Run, targets: string[], checkReviews = true): string[] {
+  const tasks = run.tasks.map((t) => ({
+    id: t.id, state: t.state, role: t.role, headSha: t.headSha, attempt: t.attempts.length,
+    dependsOn: t.dependsOn, pins: t.pins, verdict: t.verdict, changed: t.changed?.length,
+    outOfScope: t.outOfScope?.length, checkFailed: t.verifyResult?.ok === false,
+  }));
+  return core<{ order: string[] }>("gate", {
+    tasks, targets, strictScope: run.strictScope, requireReview: checkReviews && run.requireReview,
+  }).order;
+}
+
+function limits(policy: Policy) {
+  for (const flag of [policy.requireReview, policy.strictScope]) {
+    if (flag !== undefined && typeof flag !== "boolean") throw new Error("requireReview and strictScope must be booleans");
+  }
+  for (const engine of Object.keys(policy.engineLimits ?? {})) {
+    if (!getEngine(engine)) throw new Error("Unknown engine in engineLimits: " + engine);
+  }
+  return { engineLimits: policy.engineLimits, maxTokens: policy.maxTokens };
+}
+
+function schedule(run: Run, extra: TaskSpecInput[] = []): Plan {
+  const tasks = run.tasks.map((t) => {
+    const usage = usageOf(t);
+    return { id: t.id, engine: t.engine, state: t.state, dependsOn: t.dependsOn, priority: t.priority,
+      role: t.role, files: t.files, tokens: usage.input + usage.output };
+  });
+  return core<Plan>("plan", { maxParallel: run.maxParallel, engineLimits: run.engineLimits, maxTokens: run.maxTokens,
+    tasks: [...tasks, ...extra.map(({id,engine,dependsOn,priority,role,files}) => ({id,engine,dependsOn,priority,role,files}))] });
+}
+
+export function plan(a: DispatchInput) {
+  if (!Array.isArray(a.tasks) || !a.tasks.length) throw new Error("tasks required");
+  const fallback = a.engine ?? pickDefaultEngine();
+  const tasks = a.tasks.map(({id,engine = fallback,dependsOn,priority,role,files,model}) => {
+    resolveEngineModel(engine, model ?? a.model ?? ambientModel(engine));
+    return {id,engine,dependsOn,priority,role,files};
+  });
+  const result = core<Plan>("plan", { ...limits(a), tasks, maxParallel: Math.min(GLOBAL_MAX, a.maxParallel ?? 6) });
+  if (a.requireReview) for (const t of tasks) {
+    if (t.role === "research" || t.role === "review") continue;
+    if (!tasks.some((r) => r.role === "review" && r.dependsOn?.includes(t.id))) {
+      result.warnings.push("Add a direct review for " + t.id + " before integrating changes.");
+    }
+  }
+  return result;
+}
+
+export async function insights(a: { runId: string }) {
+  const run = await getRun(a.runId);
+  // Project metadata only. Omit prompts, shell output, raw logs, provider settings and paths.
+  const tasks = run.tasks.map((t) => ({
+    id: t.id, state: t.state, role: t.role, engine: t.engine, model: t.model, dependsOn: t.dependsOn,
+    verifyResult: t.verifyResult && {ok: t.verifyResult.ok}, outOfScope: (t.outOfScope ?? []).map(() => "redacted"),
+    attempts: t.attempts.map(({engine,requestedModel,model,startedAt,endedAt,usage}) =>
+      ({engine,requestedModel,model,startedAt,endedAt,usage})),
+  }));
+  const i = run.integration;
+  const metrics = core<object>("metrics", { id: run.id, tasks, integration: i && {
+    verifyResult: i.verifyResult && {ok: i.verifyResult.ok}, conflict: i.conflict && true,
+  }});
+  let gateError: string | undefined;
+  try { gate(run, run.tasks.filter((t) => !reportOnly(t) && t.changed?.length).map((t) => t.id)); }
+  catch (e) { gateError = (e as Error).message; }
+  return JSON.stringify({ ...metrics, schedule: schedule(run), gateError }, null, 2);
 }
 
 function pump() {
+  if (stopping) return;
+  let slots = GLOBAL_MAX;
+  for (const r of runs.values()) for (const t of r.tasks) if (ACTIVE.has(t.state)) slots--;
   for (const run of runs.values()) {
-    for (const t of run.tasks) {
-      if (t.state !== "queued") continue;
-      if (activeCount() >= GLOBAL_MAX) return;
-      if (activeCount(run) >= run.maxParallel) break;
+    if (run.cleaned || !run.tasks.some((t) => t.state === "queued")) continue;
+    const plan = schedule(run);
+    for (const {id, reason} of plan.waiting) getTask(run, id).waitingFor = reason;
+    for (const {id, reason} of plan.blocked) {
+      Object.assign(getTask(run, id), { state: "blocked", error: reason, seen: false });
+    }
+    if (plan.blocked.length) { save(run, true); notify(); }
+    for (const id of plan.start) {
+      if (slots <= 0) break;
+      const t = getTask(run, id);
       t.state = "preparing";
-      startTask(run, t);
+      t.waitingFor = undefined;
+      slots--;
+      void startTask(run, t);
     }
   }
+}
+
+// Rebuild on a new branch for changed inputs. Preserve previous commits until cleanup.
+async function prepareInputs(run: Run, t: Task) {
+  if (!t.dependsOn?.length) return;
+  gate(run, t.dependsOn, false);
+  const pins = t.dependsOn.map((id) => {
+    const parent = getTask(run, id);
+    return {id, headSha: parent.headSha!, attempt: parent.attempts.length};
+  });
+  const rebuild = t.refreshInputs || (reportOnly(t) && t.changed?.length);
+  if (!rebuild && JSON.stringify(t.pins) === JSON.stringify(pins)) return;
+  t.originalBase ??= t.baseSha;
+  const sha = await G.combine(run.repo, t.originalBase, pins.map((p) => p.headSha));
+  if (exists(t.worktree)) {
+    if (!reportOnly(t) && !t.refreshInputs) {
+      throw new Error("Stale dependency. Retry with refreshInputs: true to rebuild from new inputs on a fresh branch.");
+    }
+    if (t.merged || t.landed || await G.isDirty(t.worktree) || await G.headSha(t.worktree) !== (t.headSha ?? t.baseSha)) {
+      throw new Error("Already integrated or non-clean worktree. Preserve this task and start a new run on current dependencies.");
+    }
+    // Keep the old branch in case its snapshot is still needed.
+    const branch = "dsh/" + run.id + "/_refresh-" + t.id + "-" + crypto.randomUUID().slice(0, 8);
+    await G.git(t.worktree, ["switch", "-c", branch, sha]);
+    t.branch = branch;
+    t.prepared = false;
+    t.changed = t.outOfScope = undefined;
+    t.headSha = t.patchFile = t.diffStat = undefined;
+    t.refreshInputs = false;
+  }
+  t.pins = pins;
+  t.baseSha = sha;
 }
 
 async function startTask(run: Run, t: Task) {
   notify();
   try {
+    await prepareInputs(run, t);
+    if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
     if (!exists(t.worktree)) {
       await repoLock(run.repo).run(() => G.worktreeAdd(run.repo, t.worktree, t.branch, t.baseSha));
       for (const l of run.link) await makeLink(join(run.repo, l), join(t.worktree, l));
+      t.prepared = false;
+    }
+    if (t.prepared === false) {
       if (run.setup) {
         const r = await runCheck(run.setup, t.worktree, join(runDir(run.id), `${t.id}.setup.txt`), (pid) => (t.pid = pid));
         t.pid = undefined;
         if (!r.ok && !t.cancelRequested) throw new Error(`setup command failed (exit ${r.code}):\n${r.tail}`);
       }
+      t.prepared = true;
     }
-    if (t.cancelRequested) t.state = "cancelled";
+    if (t.cancelRequested || stopping) t.state = "cancelled";
     else await runWorker(run, t);
   } catch (e) {
     t.state = t.cancelRequested ? "cancelled" : "failed";
@@ -809,6 +963,7 @@ const NESTED_MCP_TOOLS = [
   "mcp__harness__dispatch", "mcp__harness__wait", "mcp__harness__status", "mcp__harness__result",
   "mcp__harness__retry", "mcp__harness__cancel", "mcp__harness__integrate", "mcp__harness__land",
   "mcp__harness__cleanup", "mcp__harness__engines",
+  "mcp__harness__compose", "mcp__harness__plan", "mcp__harness__insights", "mcp__harness__compare",
 ];
 
 function claudeLaunch(
@@ -824,14 +979,14 @@ function claudeLaunch(
   // Nested dispatch: when allowed, this worker gets the harness MCP server (see engines.ts) and
   // may dispatch sub-workers. The flag is set before systemPrompt() runs so its prompt says so.
   let mcpFile: string | null = null;
-  if (nestedAllowed()) {
+  if (nestedAllowed() && !reportOnly(t)) {
     mcpFile = join(runDir(run.id), `${t.id}.mcp.json`);
     ensureDir(runDir(run.id));
     Deno.writeTextFileSync(mcpFile, JSON.stringify({
       mcpServers: {
         harness: {
           command: "deno",
-          args: ["run", "-A", "--no-config", "--quiet", join(run.repo, "server/main.ts")],
+          args: ["run", "-A", "--no-config", "--quiet", MCP_ENTRY],
           env: {
             DENO_NO_UPDATE_CHECK: "1",
             DS_WORKERS_DEPTH: String(workerDepth() + 1),
@@ -895,49 +1050,21 @@ function parserFor(format: EngineSpec["eventFormat"], t: Task, a: Attempt): (lin
   }
 }
 
-// Best-effort nested dispatch for codex workers: codex reads MCP servers from its config.toml, so
-// give this worker a private CODEX_HOME that copies the user's config (and auth) and appends the
-// harness server. Any failure launches without MCP instead of failing the task.
-function prepareCodexNested(run: Run, t: Task): string | null {
-  if (t.engine !== "codex" || !nestedAllowed()) return null;
-  try {
-    const home = join(runDir(run.id), `codex-home-${t.id}`);
-    ensureDir(home);
-    const realHome = Deno.env.get("CODEX_HOME")?.trim() || join(HOME, ".codex");
-    let cfg = "";
-    try {
-      cfg = Deno.readTextFileSync(join(realHome, "config.toml"));
-    } catch { /* no readable config: start from empty */ }
-    const mcpArgs = ["run", "-A", "--no-config", "--quiet", join(run.repo, "server/main.ts")];
-    const section = [
-      "[mcp_servers.harness]",
-      `command = ${JSON.stringify("deno")}`,
-      `args = [${mcpArgs.map((x) => JSON.stringify(x)).join(", ")}]`,
-      "",
-      "[mcp_servers.harness.env]",
-      `DENO_NO_UPDATE_CHECK = ${JSON.stringify("1")}`,
-      `DS_WORKERS_DEPTH = ${JSON.stringify(String(workerDepth() + 1))}`,
-      `DS_WORKERS_HOME = ${JSON.stringify(STATE_HOME)}`,
-      "",
-    ].join("\n");
-    const body = (cfg && !cfg.endsWith("\n") ? cfg + "\n" : cfg) + (cfg ? "\n" : "") + section;
-    Deno.writeTextFileSync(join(home, "config.toml"), body);
-    const authSrc = join(realHome, "auth.json");
-    if (exists(authSrc)) Deno.writeFileSync(join(home, "auth.json"), Deno.readFileSync(authSrc));
-    t.nestedHarness = true;
-    return home;
-  } catch {
-    t.nestedHarness = false;
-    return null;
-  }
+// Configure just this child through Codex's per-process TOML override. Never
+// duplicate its auth.json or user configuration inside retained harness logs.
+function codexServerOverride() {
+  const args = ["run", "-A", "--no-config", "--quiet", MCP_ENTRY].map((v) => JSON.stringify(v)).join(",");
+  const env = `DENO_NO_UPDATE_CHECK="1",DS_WORKERS_DEPTH="${workerDepth() + 1}",DS_WORKERS_HOME=${JSON.stringify(STATE_HOME)}`;
+  return `mcp_servers.harness={command="deno",args=[${args}],env={${env}},tool_timeout_sec=3720}`;
 }
 
 // Generic engines have no system-prompt channel: runWorker prepends the worker rules to
 // promptText (systemPrompt + task input) and each spec says how that text reaches the CLI.
-function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: string, codexHome?: string | null): Launch {
+function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: string): Launch {
   const spec = getEngine(t.engine)!;
   const cmd = requireEngineBinary(spec);
   let args: string[] = [...(spec.prefixArgs ?? [])];
+  if (t.nestedHarness) args.push("-c", codexServerOverride());
   const effortValue = engineEffortValue(spec, t.effort);
   if (effortValue !== null) {
     if (spec.effortConfigKey) args.push("-c", spec.effortConfigKey + "=" + effortValue);
@@ -946,7 +1073,9 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
   if (t.model && spec.modelFlag) args.push(spec.modelFlag, t.model);
   if (spec.jsonFlag) args.push(spec.jsonFlag, ...(spec.jsonFlagValue !== undefined ? [spec.jsonFlagValue] : []));
   if (spec.alwaysArgs?.length) args.push(...spec.alwaysArgs);
-  const sandboxArgs = sandboxOn(run.permissionMode, t.sandbox) ? spec.sandboxOnArgs : spec.sandboxOffArgs;
+  const sandboxArgs = reportOnly(t) && spec.id === "codex"
+    ? ["-s", "read-only", "--skip-git-repo-check"]
+    : sandboxOn(run.permissionMode, t.sandbox) ? spec.sandboxOnArgs : spec.sandboxOffArgs;
   if (sandboxArgs?.length) args.push(...sandboxArgs);
   if (spec.cwdFlag) args.push(spec.cwdFlag, t.worktree);
   if (resume && t.sessionId) {
@@ -979,7 +1108,6 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
   }
   const env: Record<string, string> = { ...cleanEnv() };
   if (nestedAllowed()) env.DS_WORKERS_DEPTH = String(workerDepth() + 1);
-  if (codexHome) env.CODEX_HOME = codexHome;
   return {
     cmd,
     args,
@@ -1076,14 +1204,15 @@ async function runWorker(run: Run, t: Task) {
   if (wasResuming && settingsChanged && t.pendingInput) {
     input = `${taskPrompt(t)}\n\nThe previous attempt's changes are already in this worktree. Continue from them.\n\n${t.pendingInput}`;
   }
-  const a: Attempt = { n: t.attempts.length + 1, startedAt: Date.now() };
+  if (t.role || t.dependsOn?.length) input += "\n\n## Collaboration contract\n" + handoff(run, t);
+  const a: Attempt = { engine: t.engine, requestedModel: t.model, n: t.attempts.length + 1, startedAt: Date.now() };
   t.attempts.push(a);
   t.pendingInput = undefined;
   t.resume = false;
   t.timedOut = false;
   t.progress = { turns: 0, tools: 0, at: Date.now() };
   // Codex nesting is prepared before the prompt is built so a successful setup is announced in it.
-  const codexHome = kind === "generic" ? prepareCodexNested(run, t) : null;
+  if (kind === "generic") t.nestedHarness = t.engine === "codex" && nestedAllowed() && !reportOnly(t);
   // Muse and generic CLIs have no system-prompt channel, so the worker rules ride at the top of
   // the prompt text for every delivery mode (file for muse, spec delivery for generic).
   const museInput = kind === "muse" ? `${systemPrompt(run, t)}\n\n---\n\n${input}` : input;
@@ -1095,7 +1224,7 @@ async function runWorker(run: Run, t: Task) {
     : kind === "claude-api"
     ? claudeApiLaunch(run, t, a, resume)
     : kind === "generic"
-    ? genericLaunch(run, t, a, resume, genericInput, codexHome)
+    ? genericLaunch(run, t, a, resume, genericInput)
     : claudeLaunch(run, t, a, key, resume);
   const child = new Deno.Command(launch.cmd, {
     args: launch.args,
@@ -1162,7 +1291,7 @@ async function finish(run: Run, t: Task, a: Attempt) {
   let recordError = "";
   try {
     const sha = await G.checkpoint(t.worktree, `${t.id}: ${t.title} (attempt ${a.n})`, run.link);
-    if (sha) t.merged = false;
+    if (sha) { t.merged = false; t.landed = false; }
     t.headSha = (await G.git(t.worktree, ["rev-parse", "HEAD"])).stdout.trim();
     const changes = await G.rawDiff(run.repo, t.baseSha, t.headSha);
     t.changed = changes.map((c) => c.path);
@@ -1177,9 +1306,20 @@ async function finish(run: Run, t: Task, a: Attempt) {
   }
   if (t.state !== "finishing") return;
   const workerOk = a.exitCode === 0 && a.isError !== true;
-  if (t.verify && t.changed?.length && !recordError) {
-    t.verifyResult = await runCheck(t.verify, t.worktree, join(runDir(run.id), `${t.id}.verify.txt`));
+  if (t.verify && !recordError && !t.cancelRequested) {
+    t.verifyResult = await runCheck(t.verify, t.worktree, join(runDir(run.id), `${t.id}.verify.txt`), (pid) => (t.pid = pid));
+    t.pid = undefined;
+    if (t.verifyResult.ok && !t.cancelRequested) {
+      try {
+        await checkSnapshot(t, run.link);
+      } catch (e) {
+        t.verifyResult.ok = false;
+        t.verifyResult.tail += "\n" + String(e);
+        recordError = String(e);
+      }
+    }
   }
+  if (t.cancelRequested) { t.state = "cancelled"; return; }
   if (recordError) {
     t.state = "failed";
     t.error = recordError;
@@ -1188,10 +1328,27 @@ async function finish(run: Run, t: Task, a: Attempt) {
     t.error = a.isError
       ? `Worker stopped with ${a.subtype ?? "an error"}: ${clip(a.resultText ?? "", 400)}`
       : `Worker exited with code ${a.exitCode} and no result. See ${join(runDir(run.id), `${t.id}.stderr.txt`)}`;
+  } else if (t.role === "research" && !a.resultText?.trim()) {
+    t.state = "failed";
+    t.error = "Research worker returned no report.";
+  } else if (reportOnly(t) && t.changed?.length) {
+    t.state = "failed";
+    t.error = "A report-only task changed files; inspect the patch and use a new task.";
+  } else if (run.strictScope && t.outOfScope?.length) {
+    t.state = "failed";
+    t.error = "Files outside scope: " + t.outOfScope.join(", ");
   } else if (t.verifyResult && !t.verifyResult.ok) {
     t.state = "failed";
     t.error = `Check \`${t.verify}\` failed (exit ${t.verifyResult.code}).`;
   } else {
+    if (t.role === "review") {
+      t.verdict = core<string>("verdict", {report: a.resultText});
+      if (t.verdict !== "PASS") {
+        t.state = "failed";
+        t.error = "Review requests changes. Read the findings and retry upstream before re-review.";
+        return;
+      }
+    }
     t.state = "done";
     t.error = undefined;
   }
@@ -1217,7 +1374,7 @@ function nowText(t: Task): string {
   if (t.state === "running") return t.progress.last ?? "starting";
   if (t.state === "preparing") return "creating worktree";
   if (t.state === "finishing") return t.verify ? `checking: ${t.verify}` : "recording changes";
-  if (t.state === "queued") return t.attempts.length ? "queued for retry" : "waiting for a free slot";
+  if (t.state === "queued") return t.waitingFor ?? (t.attempts.length ? "queued for retry" : "waiting for a free slot");
   const n = t.changed?.length ?? 0;
   const v = t.verifyResult ? (t.verifyResult.ok ? "check passed" : "check FAILED") : t.verify ? "check skipped" : "";
   const s = [`${n} file${n === 1 ? "" : "s"}`, v, t.outOfScope?.length ? `${t.outOfScope.length} outside scope` : ""].filter(Boolean).join(" · ");
@@ -1244,12 +1401,14 @@ export function statusText(run: Run, note = ""): string {
   const rows = run.tasks.map((t) => [
     t.id,
     t.state,
+    t.role ?? "implement",
+    t.dependsOn?.join(",") || "-",
     String(t.attempts.length || "-"),
     fmtMs(t.attempts.length ? taskTime(t) : undefined),
     String(t.state === "running" ? t.progress.turns : t.attempts.at(-1)?.turns ?? t.progress.turns ?? "-"),
     nowText(t),
   ]);
-  const head = ["TASK", "STATE", "TRY", "TIME", "TURNS", "NOW / RESULT"];
+  const head = ["TASK", "STATE", "ROLE", "DEPENDS ON", "TRY", "TIME", "TURNS", "NOW / RESULT"];
   const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
   const fmt = (r: string[]) => r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(w[i]))).join("  ");
   const count = (s: TaskState) => run.tasks.filter((t) => t.state === s).length;
@@ -1262,7 +1421,7 @@ export function statusText(run: Run, note = ""): string {
     `Run ${run.id} · ${run.repo} · base ${run.baseSha.slice(0, 8)} (${run.baseLabel}) · ${runEngineLabel(run)} workers${run.cleaned ? " · cleaned up" : ""}`,
     fmt(head),
     ...rows.map(fmt),
-    `done ${count("done")} · running ${count("running") + count("preparing") + count("finishing")} · queued ${count("queued")} · failed ${count("failed") + count("timeout")} · cancelled ${count("cancelled")}` +
+    `done ${count("done")} · running ${count("running") + count("preparing") + count("finishing")} · queued ${count("queued")} · blocked ${count("blocked")} · failed ${count("failed") + count("timeout")} · cancelled ${count("cancelled")}` +
     (wall ? ` · wall ${fmtMs(wall)}, worker time ${fmtMs(work)} (${(work / wall).toFixed(1)}x)` : ""),
     `tokens: in ${fmtTokens(u.input)} (cache hits ${fmtTokens(u.cacheRead)}) · out ${fmtTokens(u.output)}`,
   ];
@@ -1350,6 +1509,8 @@ function panelPhase(t: Task): { phase: PanelPhase; label: string } {
       return { phase: "resting", label: t.attempts.length ? "休息待命（等返工）" : "休息待命" };
     case "done":
       return { phase: "done", label: "已完工" };
+    case "blocked":
+      return { phase: "failed", label: "已阻塞" };
     case "failed":
       return { phase: "failed", label: "失败" };
     case "timeout":
@@ -1399,7 +1560,7 @@ export function panelSnapshot(): PanelSnapshot {
           turns: t.state === "running" ? t.progress.turns : t.attempts.at(-1)?.turns ?? t.progress.turns ?? 0,
           tools: t.progress.tools,
           elapsedMs: t.attempts.length ? taskTime(t) : 0,
-          now: nowText(t),
+          now: [t.role, t.dependsOn?.length ? "← " + t.dependsOn.join(", ") : "", t.verdict, nowText(t)].filter(Boolean).join(" · "),
           ...(t.progress.lastText ? { lastText: t.progress.lastText } : {}),
           changed: t.changed?.length ?? 0,
           verify: t.verifyResult ? (t.verifyResult.ok ? "passed" : "failed") : t.verify && TERMINAL.has(t.state) ? "skipped" : null,
@@ -1439,7 +1600,7 @@ export function panelSnapshot(): PanelSnapshot {
 
 // ---------- tool implementations ----------
 
-export interface TaskSpecInput {
+export interface TaskSpecInput extends Assignment {
   id: string;
   title?: string;
   prompt: string;
@@ -1452,7 +1613,7 @@ export interface TaskSpecInput {
   maxTurns?: number;
 }
 
-export interface DispatchInput {
+export interface DispatchInput extends Policy {
   repo: string;
   tasks: TaskSpecInput[];
   runId?: string;
@@ -1474,7 +1635,28 @@ export interface DispatchInput {
 
 const EFFORTS = new Set<string>(EFFORT_TIERS);
 
+function ambientModel(engine: string) {
+  const selected = Deno.env.get("DS_WORKERS_ENGINE")?.trim();
+  return selected && selected !== engine ? undefined : envDefaultModel();
+}
+
+async function probeEngine(eng: string) {
+  const spec = getEngine(eng);
+  if (!spec) throw new Error("Unknown engine " + eng);
+  if (spec.kind === "dsh") {
+    if (!findDsh()) throw new Error("DeepSeek Harness (DSH) is not installed. Set DS_WORKERS_DSH or use another engine.");
+  } else if (spec.kind === "claude") findClaude();
+  else if (spec.kind === "muse") findMuse();
+  else requireEngineBinary(spec);
+  if (spec.kind === "dsh" || spec.kind === "claude") await deepseekKey();
+  if (spec.kind === "claude-api") claudeApiKey(spec);
+}
+
 export async function dispatch(a: DispatchInput): Promise<string> {
+  return await mutations.run(() => doDispatch(a));
+}
+
+async function doDispatch(a: DispatchInput): Promise<string> {
   if (!a.tasks?.length) throw new Error("tasks must list at least one task");
   if (a.timeoutMin !== undefined && (!Number.isFinite(a.timeoutMin) || a.timeoutMin <= 0)) {
     throw new Error("timeoutMin must be a positive number of minutes");
@@ -1484,14 +1666,15 @@ export async function dispatch(a: DispatchInput): Promise<string> {
   }
   const repo = await G.repoRoot(a.repo);
   let run: Run;
+  let original: Run | undefined;
   const warnings: string[] = [];
   if (a.runId) {
-    run = await getRun(a.runId);
+    original = await getRun(a.runId);
+    run = { ...original, tasks: [...original.tasks] };
     if (run.cleaned) throw new Error(`Run ${run.id} was cleaned up; start a new run.`);
     if (run.repo.toLowerCase() !== repo.toLowerCase()) throw new Error(`Run ${run.id} belongs to ${run.repo}, not ${repo}`);
   } else {
     const id = newRunId();
-    ensureDir(runDir(id));
     run = {
       id, repo, createdAt: Date.now(), baseSha: "", baseLabel: "", link: [], allowedTools: [],
       permissionMode: "acceptEdits", maxParallel: 6, tasks: [],
@@ -1514,6 +1697,14 @@ export async function dispatch(a: DispatchInput): Promise<string> {
     throw new Error(`This worker is already at the maximum nesting depth (DS_WORKERS_DEPTH=${workerDepth()}, DS_WORKERS_MAX_DEPTH=${maxWorkerDepth()}); workers at max depth must work directly instead of dispatching sub-workers.`);
   }
 
+  limits(a);
+  if ((run.requireReview && a.requireReview === false) || (run.strictScope && a.strictScope === false)) {
+    throw new Error("A later wave cannot disable an existing review or scope gate");
+  }
+  run.maxTokens = a.maxTokens ?? run.maxTokens;
+  run.engineLimits = a.engineLimits ?? run.engineLimits;
+  run.requireReview = a.requireReview ?? run.requireReview;
+  run.strictScope = a.strictScope ?? run.strictScope;
   if (a.permissionMode) {
     if (!["acceptEdits", "bypassPermissions"].includes(a.permissionMode)) throw new Error("permissionMode must be acceptEdits or bypassPermissions");
     run.permissionMode = a.permissionMode;
@@ -1547,8 +1738,7 @@ export async function dispatch(a: DispatchInput): Promise<string> {
   // Resolve every task's model against its own engine before touching any worker binary or API
   // key, so a mismatched model (e.g. a run-level model meant for another engine) fails the same
   // way everywhere, with that engine's guidance.
-  const envModel = envDefaultModel();
-  const taskModels = a.tasks.map((s, i) => resolveEngineModel(taskEngines[i], s.model ?? a.model ?? envModel));
+  const taskModels = a.tasks.map((s, i) => resolveEngineModel(taskEngines[i], s.model ?? a.model ?? ambientModel(taskEngines[i])));
   const envEffort = envDefaultEffort();
   const defaultEffort = envEffort && EFFORTS.has(envEffort) ? envEffort : "max";
   if (envEffort && !EFFORTS.has(envEffort)) {
@@ -1557,27 +1747,11 @@ export async function dispatch(a: DispatchInput): Promise<string> {
   // Binary and key probes are per distinct engine in this wave: a wave that never uses dsh must
   // not fail (or fetch a DeepSeek key) because dsh is missing, and vice versa.
   const waveEngines = [...new Set(taskEngines)];
-  for (const eng of waveEngines) {
-    const spec = getEngine(eng)!;
-    if (spec.kind === "dsh") {
-      if (!findDsh()) throw new Error("DeepSeek Harness (DSH) is not installed here. Install it, set DS_WORKERS_DSH to its folder, or dispatch with another engine (the engines tool lists what this machine has).");
-    } else if (spec.kind === "claude") {
-      findClaude();
-    } else if (spec.kind === "muse") {
-      findMuse();
-    } else {
-      requireEngineBinary(spec);
-    }
-  }
+  const preview = schedule(run, a.tasks.map((s,i) => ({ ...s, engine: taskEngines[i] })));
+  warnings.push(...preview.warnings);
+  for (const eng of waveEngines) await probeEngine(eng);
   run.engine ??= taskEngines[0];
-  if (waveEngines.some((e) => {
-    const k = getEngine(e)!.kind;
-    return k === "dsh" || k === "claude";
-  })) await deepseekKey();
-  for (const eng of waveEngines) {
-    const spec = getEngine(eng)!;
-    if (spec.kind === "claude-api") claudeApiKey(spec);
-  }
+  ensureDir(runDir(run.id));
   if ((a.maxTurns || a.tasks.some((s) => s.maxTurns)) && taskEngines.some((e) => {
     const k = getEngine(e)!.kind;
     return k !== "claude" && k !== "muse" && k !== "claude-api";
@@ -1646,6 +1820,7 @@ export async function dispatch(a: DispatchInput): Promise<string> {
       id: s.id,
       title: s.title?.trim() || s.id,
       prompt: s.prompt,
+      role: s.role, dependsOn: s.dependsOn, priority: s.priority,
       files: s.files ?? [],
       verify: s.verify ?? run.verify,
       context: run.context,
@@ -1667,6 +1842,7 @@ export async function dispatch(a: DispatchInput): Promise<string> {
     warnings.push("sandbox off for this dispatch: workers run without their engine's sandbox (each engine maps this to its own flags; the engines tool lists them). They are still expected to stay inside their worktree.");
   }
   run.owner = Deno.pid;
+  if (original) run = Object.assign(original, run);
   runs.set(run.id, run);
   save(run, true);
   pump();
@@ -1676,6 +1852,7 @@ export async function dispatch(a: DispatchInput): Promise<string> {
   const lines = [
     `${a.runId ? "Added" : "Started"} ${a.tasks.length} task(s) in run ${run.id}; up to ${run.maxParallel} run at once.`,
     `Base: ${baseSha.slice(0, 8)} (${baseLabel}). Workers: ${workersText}${run.sandbox ? ` · sandbox ${run.sandbox}` : ""}. Worktrees: ${wtDir(run.id)}`,
+    "Waves (dependency layers): " + preview.waves.map((ids) => ids.join("+")).join(" → "),
     ...warnings.map((w) => `Warning: ${w}`),
     "",
     statusText(run),
@@ -1737,6 +1914,7 @@ export async function result(a: { runId: string; taskIds?: string[]; includeDiff
       `Title: ${t.title}`,
       `Branch ${t.branch} · worktree ${t.worktree}${t.sessionId ? ` · session ${t.sessionId}` : ""}${t.engine === "dsh" ? ` · DSH_HOME ${join(runDir(run.id), "dsh", t.id)}` : ""}`,
     );
+    if (t.role || t.pins) out.push(`Role: ${t.role ?? "implement"} · inputs: ${t.pins?.map((p) => p.id + "@" + p.headSha.slice(0,8) + "#" + p.attempt).join(", ") || "none"}${t.verdict ? " · " + t.verdict : ""}`);
     if (t.error) out.push(`Problem: ${t.error}`);
     if (!TERMINAL.has(t.state)) {
       out.push(`Still ${t.state}: ${nowText(t)}`, "");
@@ -1764,7 +1942,11 @@ export async function result(a: { runId: string; taskIds?: string[]; includeDiff
   return out.join("\n");
 }
 
-export async function retry(a: { runId: string; taskId: string; feedback: string; fresh?: boolean; model?: string; effort?: string; sandbox?: string; timeoutMin?: number }): Promise<string> {
+export async function retry(a: { runId: string; taskId: string; feedback: string; engine?: string; fresh?: boolean; refreshInputs?: boolean; model?: string; effort?: string; sandbox?: string; timeoutMin?: number }): Promise<string> {
+  return await mutations.run(() => doRetry(a));
+}
+
+async function doRetry(a: { runId: string; taskId: string; feedback: string; engine?: string; fresh?: boolean; refreshInputs?: boolean; model?: string; effort?: string; sandbox?: string; timeoutMin?: number }): Promise<string> {
   const run = await getRun(a.runId);
   const t = getTask(run, a.taskId);
   if (run.cleaned) throw new Error("This run was cleaned up.");
@@ -1778,16 +1960,35 @@ export async function retry(a: { runId: string; taskId: string; feedback: string
   const verifyNote = t.verifyResult && !t.verifyResult.ok
     ? `\n\nThe check \`${t.verifyResult.command}\` failed (exit ${t.verifyResult.code}). Last output:\n\`\`\`\n${t.verifyResult.tail}\n\`\`\``
     : "";
-  const model = a.model ? resolveEngineModel(t.engine, a.model) : undefined;
+  if (a.refreshInputs && (!t.dependsOn?.length || t.landed || t.merged)) {
+    throw new Error("refreshInputs requires dependencies and an unmerged, unlanded task.");
+  }
+  const nextEngine = a.engine ?? t.engine;
+  const switched = nextEngine !== t.engine;
+  const model = switched || a.model !== undefined ? resolveEngineModel(nextEngine, a.model) : undefined;
+  if (switched) await probeEngine(nextEngine);
+  if (run.tasks.some((x) => x.dependsOn?.includes(t.id) && ACTIVE.has(x.state))) {
+    throw new Error("Wait for active downstream tasks before retrying " + t.id);
+  }
+  if (run.maxTokens && schedule(run).usedTokens >= run.maxTokens) {
+    throw new Error("maxTokens reached. Increase the run budget in a new dispatch wave before retry.");
+  }
   // Explicit retry parameters override an earlier panel selection for the same fields.
   const panelChanged = applyPanelSettings(run, t);
   const sandboxChanged = a.sandbox !== undefined && (a.sandbox as SandboxSetting) !== t.sandbox;
-  const fresh = a.fresh || !t.sessionId || panelChanged || sandboxChanged;
-  t.pendingInput = fresh
+  t.refreshInputs = !!a.refreshInputs;
+  const fresh = a.fresh || t.refreshInputs || switched || reportOnly(t) || !t.sessionId || panelChanged || sandboxChanged;
+  if (fresh) t.sessionId = undefined;
+  t.engine = nextEngine;
+  t.verdict = undefined;
+  t.nestedHarness = false;
+  t.pendingInput = t.refreshInputs
+    ? `${taskPrompt(t)}\n\n## Rebuild from current dependencies\nPrevious branch ${t.branch} is retained for review. Reapply only relevant changes.\n${a.feedback.trim()}`
+    : fresh
     ? `${taskPrompt(t)}\n\n## Feedback on the previous attempt\nThe previous attempt's changes are already in this worktree; continue from them.\n\n${a.feedback.trim()}${verifyNote}`
     : `Feedback from the orchestrator on your work:\n\n${a.feedback.trim()}${verifyNote}\n\nFix this in the same worktree, check again, and end with an updated report.`;
   t.resume = !fresh;
-  if (model) t.model = model;
+  if (model !== undefined) t.model = model;
   if (a.effort) t.effort = a.effort;
   if (a.sandbox !== undefined) t.sandbox = a.sandbox as SandboxSetting;
   if (a.timeoutMin) t.timeoutMin = a.timeoutMin;
@@ -1818,6 +2019,7 @@ export async function cancel(a: { runId: string; taskIds?: string[] }): Promise<
   }
   save(run, true);
   notify();
+  pump();
   return `Cancelling: ${hit.join(", ") || "nothing was queued or running"}. Partial work is kept on each task's branch.`;
 }
 
@@ -1835,14 +2037,30 @@ async function ensureIntegration(run: Run): Promise<Integration> {
   return I;
 }
 
+async function checkSnapshot(i: Pick<Integration, "worktree" | "headSha">, links: string[]) {
+  const exclusions = links.map((p) => ":(exclude,literal)" + p);
+  const dirty = await G.git(i.worktree, ["status", "--porcelain", "--", ".", ...exclusions]);
+  if (dirty.stdout || (i.headSha && await G.headSha(i.worktree) !== i.headSha)) {
+    throw new Error("Verification checkout changed or has uncommitted changes. Preserve edits and restore the recorded snapshot. Retry the source task before rechecking.");
+  }
+}
+
 export async function integrate(a: { runId: string; taskIds?: string[]; verify?: string; continue?: boolean; abort?: boolean }): Promise<string> {
+  return await mutations.run(() => doIntegrate(a));
+}
+
+async function doIntegrate(a: { runId: string; taskIds?: string[]; verify?: string; continue?: boolean; abort?: boolean }): Promise<string> {
   const run = await getRun(a.runId);
   if (run.cleaned) throw new Error("This run was cleaned up.");
+  const targets = a.taskIds ?? run.tasks.filter((t) => t.state === "done" && !t.merged && !reportOnly(t)).map((t) => t.id);
+  const pending = run.integration?.conflict?.taskId;
+  const ids = a.abort ? [] : gate(run, [...(run.integration?.merged ?? []), ...(pending ? [pending] : []), ...targets]);
   const I = await ensureIntegration(run);
   const notes: string[] = [];
+  if (!I.conflict) await checkSnapshot(I, run.link);
   if (I.conflict) {
     if (a.abort) {
-      await G.git(I.worktree, ["merge", "--abort"], { check: false });
+      await G.git(I.worktree, ["merge", "--abort"]);
       notes.push(`Aborted the merge of ${I.conflict.taskId}. Retry that task with base "integration" or merge it later.`);
       I.conflict = undefined;
       save(run, true);
@@ -1863,24 +2081,20 @@ export async function integrate(a: { runId: string; taskIds?: string[]; verify?:
     await G.git(I.worktree, ["commit", "--no-edit", "--no-verify"], { env: G.IDENTITY });
     const t = getTask(run, I.conflict.taskId);
     t.merged = true;
-    I.merged.push(t.id);
+    if (!I.merged.includes(t.id)) I.merged.push(t.id);
     notes.push(`Finished the merge of ${t.id}${left.length ? ` (resolved ${left.length} file(s))` : ""}.`);
     I.conflict = undefined;
   }
-  const ids = a.taskIds?.length ? a.taskIds : run.tasks.filter((t) => t.state === "done" && !t.merged).map((t) => t.id);
+  if (a.abort) throw new Error("No unresolved merge to abort");
   for (const id of ids) {
     const t = getTask(run, id);
-    if (!TERMINAL.has(t.state)) {
-      notes.push(`Skipped ${id}: still ${t.state}.`);
-      continue;
-    }
+    if (t.merged) continue;
     if (!t.headSha || !t.changed?.length) {
       t.merged = true;
       notes.push(`Skipped ${id}: no changes.`);
       continue;
     }
-    if (t.merged) continue;
-    const r = await G.git(I.worktree, ["merge", "--no-ff", "--no-verify", "-m", `harness: ${t.id} - ${t.title}`, t.branch], { env: G.IDENTITY, check: false });
+    const r = await G.git(I.worktree, ["merge", "--no-ff", "--no-verify", "-m", `harness: ${t.id} - ${t.title}`, t.headSha], { env: G.IDENTITY, check: false });
     if (r.code !== 0) {
       const files = await G.unmergedFiles(I.worktree);
       if (!files.length) throw new Error(`Merging ${id} failed: ${(r.stderr || r.stdout).trim()}`);
@@ -1894,25 +2108,39 @@ export async function integrate(a: { runId: string; taskIds?: string[]; verify?:
       ].join("\n");
     }
     t.merged = true;
-    I.merged.push(id);
+    if (!I.merged.includes(id)) I.merged.push(id);
+    I.headSha = (await G.git(I.worktree, ["rev-parse", "HEAD"])).stdout.trim();
     notes.push(`Merged ${id}.`);
   }
   I.headSha = (await G.git(I.worktree, ["rev-parse", "HEAD"])).stdout.trim();
   const from = run.landedSha ?? run.baseSha;
   const stat = await G.diffStat(run.repo, from, I.headSha);
-  const check = a.verify ?? run.verify;
-  if (check) I.verifyResult = await runCheck(check, I.worktree, join(runDir(run.id), "_integration.verify.txt"));
+  const check = a.verify?.trim() || run.verify?.trim() || I.verifyResult?.command;
+  if (check) {
+    I.checkedSha = undefined;
+    const file = join(runDir(run.id), "_integration.verify.txt");
+    I.verifyResult = { ok:false, code:-1, command:check, ms:0, tail:"Verification incomplete", file };
+    save(run, true);
+    const result = await runCheck(check, I.worktree, file);
+    await checkSnapshot(I, run.link);
+    I.verifyResult = result;
+    I.checkedSha = I.headSha;
+  }
   save(run, true);
   const out = [...notes, "", `Integration branch ${I.branch} (${I.worktree}), changes not yet landed:`, stat || "(none)"];
   if (I.verifyResult && check) {
     out.push("", `Check \`${check}\` on the combined result: ${I.verifyResult.ok ? "passed" : `FAILED (exit ${I.verifyResult.code})`} in ${fmtMs(I.verifyResult.ms)}`);
-    if (!I.verifyResult.ok) out.push("```", I.verifyResult.tail, "```", `Fix it in ${I.worktree} and integrate again (with taskIds: [] to only re-run the check), or retry the task at fault.`);
+    if (!I.verifyResult.ok) out.push("```", I.verifyResult.tail, "```", "Retry the source task and refresh reviews before integrating again. taskIds: [] rechecks the clean committed snapshot.");
   }
-  out.push("", `Next: land to apply these changes to ${run.repo} as uncommitted edits.`);
+  if (I.verifyResult?.ok !== false) out.push("", `Next: land to apply these changes to ${run.repo} as uncommitted edits.`);
   return out.join("\n");
 }
 
 export async function land(a: { runId: string; source?: string; dryRun?: boolean }): Promise<string> {
+  return await mutations.run(() => doLand(a));
+}
+
+async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): Promise<string> {
   const run = await getRun(a.runId);
   const root = run.repo;
   let from: string, to: string, label: string;
@@ -1921,11 +2149,21 @@ export async function land(a: { runId: string; source?: string; dryRun?: boolean
     const I = run.integration;
     if (!I?.headSha) throw new Error("Nothing integrated yet; call integrate first (or land a single task with source: <taskId>).");
     if (I.conflict) throw new Error(`The integration merge of ${I.conflict.taskId} is unresolved.`);
+    await checkSnapshot(I, run.link);
+    gate(run, I.merged);
+    if (I.verifyResult?.ok === false || (I.checkedSha && I.checkedSha !== I.headSha)) {
+      throw new Error("Integration check failed or is stale. Re-run integrate with taskIds: [] and verify.");
+    }
+    if (I.merged.some((id) => !getTask(run, id).merged)) throw new Error("Task updated since integration; integrate again.");
     from = run.landedSha ?? run.baseSha;
     to = I.headSha;
     label = "the integration branch";
   } else {
     task = getTask(run, a.source);
+    if (reportOnly(task)) throw new Error("Cannot land report-only task " + task.id);
+    if (task.dependsOn?.length) throw new Error("Use integrate to include all dependencies before landing");
+    gate(run, [task.id]);
+    if (run.integration?.verifyResult?.ok === false) throw new Error("Integration check failed; recheck before landing");
     if (!task.headSha) throw new Error(`Task ${task.id} has no recorded changes.`);
     from = task.baseSha;
     to = task.headSha;
@@ -2010,11 +2248,15 @@ export async function land(a: { runId: string; source?: string; dryRun?: boolean
 }
 
 export async function cleanup(a: { runId: string; force?: boolean; deleteLogs?: boolean }): Promise<string> {
+  return await mutations.run(() => doCleanup(a));
+}
+
+async function doCleanup(a: { runId: string; force?: boolean; deleteLogs?: boolean }): Promise<string> {
   const run = await getRun(a.runId);
   const busy = run.tasks.filter((t) => !TERMINAL.has(t.state));
   if (busy.length && !a.force) throw new Error(`Tasks still active: ${busy.map((t) => t.id).join(", ")}. Cancel them or pass force: true.`);
   const integrationLanded = !!run.landedSha && run.landedSha === run.integration?.headSha;
-  const unlanded = run.tasks.filter((t) => t.changed?.length && !t.landed && !(integrationLanded && run.integration!.merged.includes(t.id)));
+  const unlanded = run.tasks.filter((t) => t.changed?.length && !t.landed && !(integrationLanded && t.merged && run.integration!.merged.includes(t.id)));
   if (unlanded.length && !a.force) {
     throw new Error(`Work not landed yet: ${unlanded.map((t) => t.id).join(", ")}. Land it first, or pass force: true to delete those branches anyway.`);
   }
@@ -2022,6 +2264,7 @@ export async function cleanup(a: { runId: string; force?: boolean; deleteLogs?: 
     await cancel({ runId: run.id });
     for (let i = 0; i < 40 && run.tasks.some((t) => ACTIVE.has(t.state)); i++) await new Promise((r) => setTimeout(r, 250));
   }
+  if (run.tasks.some((t) => ACTIVE.has(t.state))) throw new Error("Workers still shutting down; retry cleanup after they stop.");
   const notes: string[] = [];
   const trees = [...run.tasks.map((t) => t.worktree), ...(run.integration ? [run.integration.worktree] : [])];
   await repoLock(run.repo).run(async () => {

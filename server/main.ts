@@ -1,13 +1,14 @@
 // DeepSeek Harness MCP server (stdio, newline-delimited JSON-RPC, no dependencies).
 
+import { core } from "./core.ts";
 import { knownEngineIds, presentEngines } from "./engines.ts";
 import * as H from "./harness.ts";
 import { ensurePanel, shutdownPanel } from "./panel.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 
-const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines are per-task and can mix in one run: dsh/claude (DeepSeek), muse (Meta, muse exec), the codex/gemini/opencode/zcode/kimi generic CLIs, minimax via the Claude Code binary against MiniMax's Anthropic-compatible endpoint, plus custom engines registered with DS_WORKERS_CUSTOM_ENGINES. Call the engines tool to list what this machine has. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Flow: dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Workers on some engines receive these same tools and may dispatch sub-workers of their own for sub-parts that split further (depth-guarded). Their output is unverified: review diffs and run checks before landing. Code and prompts go to each engine's provider. The deliver skill has the full workflow.`;
+const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines are per-task and can mix in one run: dsh/claude (DeepSeek), muse (Meta, muse exec), the codex/gemini/opencode/zcode/kimi generic CLIs, minimax via the Claude Code binary against MiniMax's Anthropic-compatible endpoint, plus custom engines registered with DS_WORKERS_CUSTOM_ENGINES. Call the engines tool to list what this machine has. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Offline compose turns goals into editable teams. Use plan to validate dependencies without starting workers. For dependent tasks dispatch with dependsOn, strictScope and requireReview. Use insights for observed checks, missing telemetry and stale reviews, compare for matched external benchmarks. Flow: plan -> dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Workers on some engines receive these same tools and may dispatch sub-workers of their own for sub-parts that split further (depth-guarded). Their output is unverified: review diffs and run checks before landing. Code and prompts go to each engine's provider. The deliver skill has the full workflow.`;
 
 // Custom engine ids are dynamic (DS_WORKERS_CUSTOM_ENGINES), so engine fields are plain
 // strings describing the known ids, never enums. Fall back to the built-ins if the custom
@@ -24,22 +25,75 @@ const ENGINE_IDS = engineIdList();
 const str = (description: string) => ({ type: "string", description });
 const strArr = (description: string) => ({ type: "array", items: { type: "string" }, description });
 
+const graphFields = {
+  role: { type: "string", enum: ["implement", "research", "synthesize", "review"], description: "Research and review are report-only. Reviews require direct dependencies, evidence and one final VERDICT: PASS or VERDICT: REVISE line." },
+  dependsOn: strArr("Wait for these task ids. Receive their committed snapshots and bounded reports; reviewers see metadata without author prose."),
+  priority: {type:"integer", minimum:0, maximum:100, description:"Higher starts first among ready tasks."},
+};
+const policyFields = {
+  engineLimits: {type:"object", additionalProperties:{type:"integer",minimum:1,maximum:1024}, description:"Per-engine concurrent worker limits within this run."},
+  maxTokens: {type:"integer",minimum:1,description:"Soft stop for new launches using reported input + output tokens. Active and nested calls may exceed it; missing usage is uncounted."},
+  requireReview: {type:"boolean",description:"Require at least one direct reviewer per changed task. All direct reviews must PASS against current snapshots."},
+  strictScope: {type:"boolean",description:"Fail tasks whose recorded changes fall outside their declared nonempty files scope."},
+};
+const member = {
+  type:"object",properties:{engine:str("Explicit engine id."),model:str("Optional model for this engine."),focus:str("Distinct specialty or review angle.")},
+  required:["engine"],additionalProperties:false,
+};
+const sample = {
+  type:"array",items:{type:"object",properties:{
+    caseId:str("Same unique case id in both arms."),passed:{type:"boolean",description:"Independent acceptance result."},
+    wallMs:{type:"integer",minimum:0},tokens:{type:"integer",minimum:0},retries:{type:"integer",minimum:0},
+  },required:["caseId","passed"]},
+};
+const offline = { readOnlyHint:true, destructiveHint:false, openWorldHint:false };
 const TOOLS = [
+  {
+    name: "compose", annotations: offline,
+    description: "Compile a goal and explicit team into editable dispatch arguments. Offline. No model calls. Add repo and review before dispatch. Jury compares independent proposals then requires review. Replicate is report-only. Specialists investigates separate angles before synthesis.",
+    inputSchema: {type:"object",properties:{
+      goal:str("Goal and acceptance criteria."), pattern:{type:"string",enum:["jury","replicate","specialists"]},
+      workers:{type:"array",items:member,minItems:2,maxItems:8},lead:member,reviewers:{type:"array",items:member,maxItems:4},
+      files:strArr("Write scope for lead, omit for replicate."),verify:str("Trusted verification command, omit for replicate."),maxTokens:policyFields.maxTokens,
+    },required:["goal","pattern","workers","lead"],additionalProperties:false},
+  },
+  {
+    name:"plan",annotations:offline,
+    description:"Offline preview of a complete graph. Returns dependency layers, critical path by task count, initial launches, file overlap warnings and review gaps. No worker, Git write, login or credit check.",
+    inputSchema:{type:"object",properties:{
+      ...policyFields, maxParallel:{type:"integer",minimum:1},engine:str("Default engine"),model:str("Default model"),
+      tasks:{type:"array",minItems:1,maxItems:1024,items:{type:"object",properties:{
+        id:str("Unique task id"), ...graphFields, engine:str("Task engine"),model:str("Task model"),files:strArr("Owned files/globs"),prompt:str("Optional; not sent to a model"),
+      },required:["id"]}},
+    },required:["tasks"]},
+  },
+  {
+    name:"insights",annotations:offline,
+    description:"Summarize run evidence, current scheduling, stale approvals, verification, attempts, overlap and missing usage without log or prompt text.",
+    inputSchema:{type:"object",properties:{runId:str("Run id.")},required:["runId"]},
+  },
+  {
+    name:"compare",annotations:offline,
+    description:"Compare matched independent test outcomes for baseline vs collaboration, cost coverage, pass rate delta, interval and exact McNemar test. Offline; never invent scores.",
+    inputSchema:{type:"object",properties:{baseline:sample,collaboration:sample},required:["baseline","collaboration"]},
+  },
   {
     name: "dispatch",
     description:
-      "Start workers on independent tasks in a git repo. Engines are per-task and tasks in one run may use different engines (call the engines tool to list what this machine has). Each task gets its own worktree and branch from one base commit and runs in the background (up to maxParallel at once). Returns at once with a run id; then use wait. By default the base is a snapshot of the current working tree, uncommitted edits included, so shared scaffolding you just wrote is visible to every worker without committing. Pass runId to add a second wave of tasks to an existing run.",
+      "Start workers on a graph of independent or dependent tasks in a git repo. Engines are per-task and tasks in one run may use different engines (call the engines tool to list what this machine has). Each task gets its own worktree and branch from one base commit and runs in the background (up to maxParallel at once). Returns at once with a run id; then use wait. By default the base is a snapshot of the current working tree, uncommitted edits included, so shared scaffolding you just wrote is visible to every worker without committing. Pass runId to add a second wave of tasks to an existing run.",
     inputSchema: {
       type: "object",
       properties: {
+        ...policyFields,
         repo: str("Absolute path inside the git repository to work on."),
         tasks: {
           type: "array",
           minItems: 1,
-          description: "Independent tasks. Give each one disjoint files so merges stay clean.",
+          description: "Tasks may depend on other task ids in this wave or run. Give each one disjoint files so merges stay clean.",
           items: {
             type: "object",
             properties: {
+              ...graphFields,
               id: str("Short id: letters, digits, - or _ (used in branch and folder names)."),
               title: str("One-line title."),
               prompt: str("Complete, self-contained instructions: goal, where in the code, interfaces to honour, acceptance criteria. The worker cannot ask questions."),
@@ -124,6 +178,8 @@ const TOOLS = [
         runId: str("Run id."),
         taskId: str("Task id."),
         feedback: str("What is wrong and what to change. Be specific."),
+        refreshInputs: {type:"boolean",description:"Rebuild an unmerged dependent on a new branch using current input snapshots. Preserve previous branch until cleanup. Fresh session."},
+        engine: str("Explicitly switch provider on retry. Starts a fresh session using the same checkout. Only use an authorized provider."),
         fresh: { type: "boolean", description: "Start a new worker conversation instead of resuming." },
         model: str("Switch model for this retry (same per-engine specs as dispatch; must match the task engine (engines may differ per task)), e.g. \"pro\" or \"wonder\" for a task the default tier could not do, or a pass-through model id for a generic/claude-api task engine."),
         effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Reasoning effort tier for this retry." },
@@ -141,7 +197,7 @@ const TOOLS = [
   {
     name: "integrate",
     description:
-      "Merge finished tasks' branches into the run's integration branch (its own worktree), then run the check on the combined result. Merges done tasks not yet merged by default. On a conflict it stops and names the files: edit them in the integration worktree and call again with continue: true, or abort: true. Pass taskIds: [] to only re-run the check after fixing something there.",
+      "Merge finished tasks' branches into the run's integration branch (its own worktree), then run the check on the combined result. Merges done tasks not yet merged by default. On a conflict it stops and names the files: edit them in the integration worktree and call again with continue: true, or abort: true. Use a clean committed integration checkout. Pass taskIds: [] to re-run its check without selecting additional tasks.",
     inputSchema: {
       type: "object",
       properties: {
@@ -204,6 +260,13 @@ async function callTool(name: string, args: any, progressToken: unknown): Promis
       send({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: done, total, message } })
     : undefined;
   switch (name) {
+    case "compose":
+    case "compare":
+      return JSON.stringify(core(name, args), null, 2);
+    case "plan":
+      return JSON.stringify(H.plan(args), null, 2);
+    case "insights":
+      return await H.insights(args);
     case "dispatch": {
       const text = await H.dispatch(args);
       try {

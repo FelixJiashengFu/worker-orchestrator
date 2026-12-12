@@ -1,6 +1,6 @@
 {
   "name": "dsh-parallel-workers",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "DeepSeek Harness plugin: run multi-engine coding agents (DeepSeek, Muse, Codex, Gemini, OpenCode, ZCode, Kimi, MiniMax and custom engines) in parallel git worktrees to deliver large, splittable tasks faster, then review, integrate and land their work.",
   "type": "module",
   "main": "lib/index.js",
@@ -14,6 +14,8 @@
   "files": [
     "lib/",
     "server/",
+    "docs/*.md",
+    "examples/",
     "skills/",
     "locale/*.json",
     "cordis.patch.yml",

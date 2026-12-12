@@ -2,6 +2,22 @@
 
 本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
 
+## [0.8.0] - 2026-12-12
+
+### Added
+
+- [Rust 协作内核](docs/collaboration.md)，原生 CLI 与五个宿主内置的 Wasm 共用。支持依赖图、关键路径、优先级、引擎并发上限和按已上报 token 暂停新任务。
+- `compose`、`plan`、`insights`、`compare` 四个工具。[五项技能](docs/skills.md)覆盖计划、执行、独立复核、复算与配对实验。
+- 依赖任务自动组合上游提交。复核隐藏作者自评，按提交和尝试次数校验结论。新增 `requireReview` 和 `strictScope`，默认关闭。支持显式换引擎与 `refreshInputs` 返工。
+- [Codex 与 Muse 的合成校准算例](docs/live-calibration.md)，附本地 Python 分数验算器。默认测试不调用模型。
+
+### Changed
+
+- `taskIds: []` 只重跑集成检查。失败任务不能强行集成。集成检查失败或工作树与已验证提交不符时禁止落地。验证命令也会用于无文件变动的任务。
+- Claude Code MCP 配置移到 `.claude-plugin/mcp.json`，由清单显式加载。自定义脚本如直接引用旧根目录 `.mcp.json`，请更新路径。
+- Codex 审批参数位置与续接参数修正。嵌套入口指向插件，使用进程级配置，避免在运行目录复制登录文件。Gemini 识别流式文本和末尾统计。混合引擎按实际任务选择环境模型。
+- 修改前请等旧版运行结束。不同版本的宿主不应同时驱动同一次运行。
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

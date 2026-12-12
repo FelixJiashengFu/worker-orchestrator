@@ -1,0 +1,18 @@
+{
+  "baseline": [
+    {"caseId":"demo-1","passed":true,  "wallMs":10000,"tokens":800, "retries":0},
+    {"caseId":"demo-2","passed":false, "wallMs":14000,"tokens":1200,"retries":1},
+    {"caseId":"demo-3","passed":true,  "wallMs":12000,"tokens":1000,"retries":0},
+    {"caseId":"demo-4","passed":false, "wallMs":18000,"tokens":1400,"retries":2},
+    {"caseId":"demo-5","passed":true,  "wallMs":15000,"tokens":1000,"retries":1},
+    {"caseId":"demo-6","passed":false, "wallMs":21000,"tokens":600, "retries":1}
+  ],
+  "collaboration": [
+    {"caseId":"demo-1","passed":true,  "wallMs":8000, "tokens":1600,"retries":0},
+    {"caseId":"demo-2","passed":true,  "wallMs":12000,"tokens":2000,"retries":1},
+    {"caseId":"demo-3","passed":false, "wallMs":14000,"tokens":1200,"retries":1},
+    {"caseId":"demo-4","passed":true,  "wallMs":13000,"tokens":1800,"retries":0},
+    {"caseId":"demo-5","passed":true,  "wallMs":11000,"tokens":1900,"retries":0},
+    {"caseId":"demo-6","passed":false, "wallMs":14000,"tokens":1500,"retries":2}
+  ]
+}

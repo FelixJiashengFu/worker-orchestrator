@@ -776,3 +776,21 @@ Deno.test("cleanup scratch home", async () => {
   await sh(["worktree", "prune"], repo).catch(() => {});
   await Deno.remove(scratch, { recursive: true });
 });
+
+Deno.test("engine contracts: approval before Codex exec and complete Gemini streaming report", () => {
+  const codex = E.getEngine("codex")!;
+  eq(codex.prefixArgs, ["-a", "never", "exec"]);
+  const t = fakeTask("judge");
+  const a = fakeAttempt();
+  const gemini = parser("onGeminiEvent");
+  for (const line of [
+    { type:"message",role:"user",content:"PRIVATE" },
+    { type:"message",role:"assistant",content:"evidence\n",delta:true },
+    { type:"message",role:"assistant",content:"VERDICT: PASS",delta:true },
+    { type:"result",status:"success",stats:{input_tokens:100,output_tokens:22,cached:10} },
+  ]) gemini(t,a,JSON.stringify(line));
+  eq(a.resultText,"evidence\nVERDICT: PASS");
+  eq(a.usage,{input:100,output:22,cacheRead:10});
+  gemini(t,a,JSON.stringify({type:"result",status:"error"}));
+  eq(a.isError,true);
+});
