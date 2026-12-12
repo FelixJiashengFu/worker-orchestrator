@@ -1,0 +1,162 @@
+[首页](../README.md) · [模型与引擎](engines.md) · [协作实战](collaboration.md) · [工具手册](reference.md) · [技能](skills.md)
+
+# 安装与升级
+
+宿主负责调度，工人引擎负责执行。同一台机器可以同时使用多个宿主，先安装你日常使用的那一个。
+
+## 需要什么
+
+- Git、[Deno 2](https://deno.com/) 和目标仓库的访问权限。合并多个上游快照需要 Git 2.38+。插件已经包含 Rust/Wasm。
+- 在有初始提交的 Git 项目中试用。选择一个能启动 MCP 的宿主和至少一个可用的工人引擎。规划时无需启动工人。
+- 每家提供方分别认证。下表列出实际派工的要求。使用前确认哪些引擎有权接收代码及上游报告。
+
+| 工人引擎 | 所需认证 |
+|---|---|
+| `dsh`、`claude` | 两者都走 DeepSeek，需 `DEEPSEEK_API_KEY` |
+| `muse` | 本机 Muse 账户 |
+| `codex`、`gemini`、`opencode`、`zcode`、`kimi` | 对应 CLI 的登录或服务商配置 |
+| `minimax` | Claude Code 可执行文件与 `MINIMAX_API_KEY` |
+
+未指定引擎时，调度器依次尝试 `dsh`、`claude`、`muse`、`codex`、`gemini`、`opencode`、`zcode`、`kimi`。用 `engines` 检查程序路径，再用[引擎指南](engines.md)选择任务模型。找到程序不代表额度可用。
+
+通过宿主的受信配置传递所需环境变量，避免把密钥写进项目、命令历史或提示词。Windows 可用用户环境变量，服务也会查询用户注册表。macOS 图形应用可能读不到终端的 `export`，可从已配置的终端启动宿主。Linux 可使用启动进程的环境。
+
+## 安装
+
+| 选择入口 | 如何接入 |
+|---|---|
+| [Codex](#codex) | 插件市场，支持 CLI、App 和 IDE |
+| [Claude Code](#claude-code) | 插件市场，桌面与 CLI 共用 |
+| [DeepSeek Harness](#deepseek-harnessdsh) | DSH 插件并提供会话级并行开关 |
+| [Antigravity](#antigravity) | 安装本地插件目录或单独配置 MCP |
+| [OpenCode](#opencode) | 项目级 `opencode.json` 或全局配置 |
+
+每个宿主连接同一套 [14 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。Antigravity 可以调度工人，Codex 和 OpenCode 还可以充当工人。
+
+### Codex
+
+Codex（CLI / App / IDE 扩展）同样以插件形式接入：`.codex-plugin/plugin.json` 指向包含五个技能的 `skills/` 目录，`.codex-plugin/mcp.json` 声明 harness 服务器（Codex 方言：相对路径 + `cwd` + `env_vars` 转发 + 62 分钟工具超时；与 Claude Code 的 `.claude-plugin/mcp.json` 是两份独立文件、互不干扰），插件市场清单在 `.agents/plugins/marketplace.json`。
+
+```bash
+codex plugin marketplace add FelixJiashengFu/worker-orchestrator
+codex plugin add deepseek-harness@deepseek-harness
+codex mcp get harness
+```
+
+本地 clone 后也可以从本地目录加市场：`codex plugin marketplace add <本地目录路径>`。装好后新开一个 Codex 会话即可，对智能体说"用 harness-design 规划一次协作，只预览，不派工"，或点名 `deliver` 技能。
+
+两个与 Codex 相关的注意点：
+
+- **工具审批**：插件的 `mcp.json` 已声明 `default_tools_approval_mode: "approve"`，harness 工具调用不再逐个弹窗（长阻塞的 `wait` 才能顺畅跑完）；想逐个确认时把该字段改成 `"prompt"` 后重装插件即可。完全只读的无头冒烟可用 `codex exec --sandbox read-only`（真实会话里照常让它先小步确认）。
+- **环境转发**：`DEEPSEEK_API_KEY`、`MINIMAX_API_KEY` 与 `DS_WORKERS_*`（含各引擎的二进制覆盖与自定义引擎、嵌套深度变量）通过 `env_vars` 从启动 Codex 的环境转发（`muse` 引擎不需要 DeepSeek key）。GUI 启动的 Codex 若读不到变量，按[排查问题](reference.md#排查问题)里的办法处理。
+
+**只配 MCP（不想装插件时）**：
+
+```bash
+codex mcp add harness --env DS_WORKERS_ENGINE=muse -- \
+  deno run -A --no-config --quiet /绝对路径/worker-orchestrator/server/main.ts
+```
+
+并在 `~/.codex/config.toml` 里给该服务器补上超时与审批默认：
+
+```toml
+[mcp_servers.harness]
+tool_timeout_sec = 3720
+default_tools_approval_mode = "approve"
+```
+
+技能可单独放：项目 `.agents/skills/deliver/SKILL.md`，或全局 `~/.codex/skills/deliver/SKILL.md`（内容就是本仓库的 `skills/deliver/SKILL.md`）。
+
+### Claude Code
+
+```bash
+claude plugin marketplace add FelixJiashengFu/worker-orchestrator
+claude plugin install deepseek-harness@deepseek-harness
+```
+
+装好后**新开一个会话**才会加载。桌面 App 和 CLI 都能用。想改代码的话，可以先 clone 下来，再用 `claude plugin marketplace add <本地路径>` 从本地目录安装，改动在新会话里生效。
+
+### DeepSeek Harness（DSH）
+
+在 DSH 里打开 **插件 → 添加插件**，填 GitHub 仓库 `FelixJiashengFu/worker-orchestrator`，或 clone 下来的本地目录路径，点"安装"，再点"立即启用"。插件包名是 `dsh-parallel-workers`。
+
+也可以用命令行安装，请先完全退出 DSH 桌面版：
+
+```bash
+dsh plugin --profile desktop add github:FelixJiashengFu/worker-orchestrator
+```
+
+它在 DSH 里是这样接入的：
+
+- `lib/index.js` 是一个很小的 cordis 宿主插件，用 DSH 自带的 `@deepseek-ai/dsh-mcp-client` 启动 harness 服务（`server/main.ts`）。工具名是 `mcp__harness__dispatch`、`mcp__harness__wait` 等。它还负责"并行"开关背后的 `/parallel` 命令、会话状态和系统提示段。
+- `lib/client.js` 是浏览器端，把"并行"按钮放进输入栏右侧的 `conversation.input.right` 座位。
+- 同时用 `@deepseek-ai/dsh-skill-filesystem` 从 `skills/` 发现全部五个技能。
+- DSH 的 MCP 工具默认 60 秒超时，插件把它调到 62 分钟，所以 `wait` 可以长时间阻塞。
+- 插件配置里有 `deno`（deno 不在 PATH 上时填完整路径）、`toolCallTimeoutMinutes`，以及工人默认项 `defaultEngine` / `defaultModel` / `defaultEffort`（留空即引擎默认；逐任务参数仍可覆盖，见[模型与档位选择](engines.md)）。
+
+### Antigravity
+
+Antigravity（App / IDE / CLI）把技能和 MCP 服务器打包成插件安装；本仓库的入口是 `.antigravity-plugin/plugin.json`（指向 `skills/`）加根目录的 `mcp_config.json`（声明 harness 服务器，路径用 `${PLUGIN_ROOT}`）。
+
+**用插件安装（推荐）**——先 clone 到本地（插件要带上同仓库里的 `server/` 和 `skills/`）：
+
+```bash
+git clone https://github.com/FelixJiashengFu/worker-orchestrator.git
+agy plugin install ./worker-orchestrator
+```
+
+在 Antigravity App 里也可以走插件页的 **+ Install from local directory...**，选择同一目录。装好后新开一个 Antigravity 会话即可：对智能体说"用 DeepSeek 并行把 X 做了"，或调用 `deliver` 技能（`/deliver`）。联网额度被锁（例如个人版 quota 用完）时调度方会直接报错，那与本插件无关——`agy plugin validate` 和安装本身不需要模型额度。
+
+**只配 MCP（不想装插件时）**——把下面片段合并进**全局** `~/.gemini/config/mcp_config.json`，或某个工作区的 `.agents/mcp_config.json`（路径换成你 clone 的绝对路径；`deno` 不在 GUI 的 PATH 上时，把 `command` 换成 deno 的绝对路径）：
+
+```json
+{
+  "mcpServers": {
+    "harness": {
+      "command": "deno",
+      "args": ["run", "-A", "--no-config", "--quiet", "/绝对路径/worker-orchestrator/server/main.ts"],
+      "env": { "DENO_NO_UPDATE_CHECK": "1" }
+    }
+  }
+}
+```
+
+技能可单独放：工作区 `.agents/skills/deliver/SKILL.md`，或全局 `~/.gemini/config/skills/deliver/SKILL.md`（内容就是本仓库的 `skills/deliver/SKILL.md`）。
+
+> Claude Code 的入口已在 `.claude-plugin/plugin.json` 中显式指向 `.claude-plugin/mcp.json`。Antigravity 单独使用 `mcp_config.json`。
+
+### OpenCode
+
+OpenCode 作为调度方不需要插件市场：仓库根目录的 `opencode.json` 已经把同一份 harness 服务器注册为 OpenCode 的本地 MCP 服务器（`deno run -A --no-config --quiet ./server/main.ts`，相对项目根目录）。把仓库 clone 下来，在该目录里启动 `opencode` 即可在会话里用上 harness 工具；也可以把这份 `opencode.json` 的 `mcp.harness` 片段合并进你自己的全局 OpenCode 配置（路径换成 clone 的绝对路径）。
+
+```bash
+git clone https://github.com/FelixJiashengFu/worker-orchestrator.git
+cd worker-orchestrator
+opencode
+```
+
+装好后新开一个 OpenCode 会话，让调度方按仓库里的 `skills/deliver/SKILL.md`（`deliver` 技能）流程干活即可。注意：OpenCode 既是调度方、也是同名工人引擎（`opencode run`，模型必须写 `provider/model`，见[模型怎么填](engines.md#模型怎么填)）；引擎的二进制覆盖与各家 key 通过启动 OpenCode 的环境里的 `DS_WORKERS_*` / `MINIMAX_API_KEY` 等变量传入。本机有哪些引擎可用，派发前用 `engines` 工具确认。
+
+如需让 OpenCode 自动发现技能，参见[技能安装说明](skills.md#宿主怎样发现技能)。只配置 MCP 时可以直接调用工具。
+
+## 更新与验收
+
+先让旧版正在执行的任务完成。使用本地链接安装时，在插件仓库中执行 `git pull --ff-only`。通过 Git 市场安装的 Codex 插件可用以下命令单独更新。
+
+```sh
+codex plugin marketplace upgrade deepseek-harness
+codex plugin add deepseek-harness@deepseek-harness
+codex mcp get harness
+```
+
+其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.8.0 started`。工具列表应包括 `compose`、`plan`、`insights`、`compare`。若只出现旧版十个工具，先更新服务，再使用依赖任务。
+
+以下提示仅做预演，预期先显示两个并行任务，再由一名负责人汇总。
+
+> 只使用 compose 和 plan。用 replicate 模式生成两个独立复算任务，分别交给 Codex 和 Muse，再让 Codex 核对结果。展示 waves、依赖和预计调用次数，不派工。
+
+还可以直接在插件仓库内运行 `deno task calibration`，用 Python 3 做[八组离线验算](live-calibration.md#如何复现)。
+
+---
+
+[首页](../README.md) · [模型与引擎](engines.md) · [协作实战](collaboration.md) · [工具手册](reference.md) · [技能](skills.md)

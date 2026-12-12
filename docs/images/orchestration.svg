@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="title description">
+  <title id="title">调度与工人 · Worker Orchestrator</title>
+  <desc id="description">A single assignment branches into independent coding, analysis and experimental tasks. The paths rejoin for verification.</desc>
+  <style>
+    :root { color-scheme: light dark; --base:#f1f6ff; --title:#132951; --sub:#375180; --label:#334db3;
+      --dot:#a4b1d9; --edge:#cfdbf5; --ink:#304681; --tile:#fff; --edge2:#c2d0eb;
+      --a:#4552e9; --b:#008985; --c:#913ada; --haze:.26; --lines:.56; --grid:.64 }
+    @media (prefers-color-scheme:dark) {
+      :root { --base:#0c142b; --title:#f5f8ff; --sub:#b9c9ee; --label:#a8c2ff;
+        --dot:#4f5c91; --edge:#304273; --ink:#b4cdff; --tile:#111e3b; --edge2:#2c4474;
+        --a:#92aeff; --b:#53ebd3; --c:#d5a1ff; --haze:.33; --lines:.7; --grid:.73 }
+    }
+    text {font-family:'Avenir Next','Segoe UI','Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif}
+    .title {font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; font-weight:750}
+    .wire {stroke:currentColor;stroke-width:1.4;fill:none;opacity:var(--lines)}
+    .tile {fill:var(--tile);stroke:currentColor;stroke-width:2.1}
+    .symbol {stroke:currentColor;fill:none;stroke-width:3.8;stroke-linecap:round;stroke-linejoin:round}
+    .ring {stroke:currentColor;fill:none;stroke-width:1.3}
+  </style>
+  <defs>
+    <clipPath id="frame"><rect width="1200" height="320" rx="26"/></clipPath>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.25" fill="var(--dot)"/>
+    </pattern>
+    <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".56" stop-color="white"/></linearGradient>
+    <mask id="right"><rect x="250" width="950" height="320" fill="url(#fade)"/></mask>
+    <radialGradient id="blue"><stop stop-color="#5b8bff"/><stop offset="1" stop-color="#5b8bff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="mint"><stop stop-color="#41d6c9"/><stop offset="1" stop-color="#41d6c9" stop-opacity="0"/></radialGradient>
+    <radialGradient id="lilac"><stop stop-color="#b887ff"/><stop offset="1" stop-color="#b887ff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="indigo" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#6a8aff"/><stop offset="1" stop-color="#344ce3"/>
+    </linearGradient>
+    <g id="ribbon" class="wire">
+      <path d="M0 0C102 0 84-102 243-102S390 0 500 0"/>
+      <path d="M0 0C119 0 84-94 243-102S389 0 500 0"/>
+      <path d="M0 0C93 0 99-111 243-102S361 0 500 0"/>
+      <path d="M0 0C83 0 95-123 243-102S385 0 500 0"/>
+      <path d="M0 0C132 0 100-82 243-102S376 0 500 0"/>
+      <path d="M0 0C145 0 94-73 243-102S370 0 500 0"/>
+      <path d="M0 0C75 0 103-132 243-102S399 0 500 0"/>
+      <path d="M0 0C67 0 105-145 243-102S418 0 500 0"/>
+      <path d="M0 0C153 0 100-62 243-102S356 0 500 0"/>
+    </g>
+    <g id="wave" class="wire">
+      <path d="M0 0C120-57 128 52 243 0S400 57 500 0"/>
+      <path d="M0 0C114-44 137 40 243 0S401 46 500 0"/>
+      <path d="M0 0C119-32 142 31 243 0S402 32 500 0"/>
+      <path d="M0 0C121-15 129 14 243 0S397 14 500 0"/>
+    </g>
+    <g id="socket">
+      <circle r="40" fill="currentColor" opacity=".12"/>
+      <circle r="33" class="tile"/>
+    </g>
+    <g id="star" stroke="var(--ink)" stroke-width="1.8" opacity=".65">
+      <path d="M0-5V5M-5 0H5"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="320" fill="var(--base)"/>
+    <g opacity="var(--haze)">
+      <ellipse cx="633" cy="36" rx="320" ry="262" fill="url(#blue)"/>
+      <ellipse cx="939" cy="356" rx="390" ry="245" fill="url(#lilac)"/>
+      <ellipse cx="1092" cy="105" rx="263" ry="218" fill="url(#mint)"/>
+      <ellipse cx="36" cy="340" rx="490" ry="157" fill="url(#blue)" opacity=".46"/>
+    </g>
+    <rect width="1200" height="320" fill="url(#dots)" mask="url(#right)" opacity="var(--grid)"/>
+    <g transform="translate(60 45)">
+      <rect width="42" height="42" rx="11" fill="url(#indigo)"/>
+      <g stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round">
+        <path d="M11 21H31M16 21C21 21 19 12 27 12H31M16 21C21 21 19 30 27 30H31"/>
+      </g>
+      <g fill="#fff"><circle cx="11" cy="21" r="3.4"/><circle cx="31" cy="12" r="2.8"/><circle cx="31" cy="21" r="2.8"/><circle cx="31" cy="30" r="2.8"/></g>
+      <text fill="var(--label)" x="59" y="29" font-size="21" letter-spacing="3.7" font-weight="700">DEEPSEEK HARNESS</text>
+    </g>
+    <text class="title" x="54" y="190" font-size="80" letter-spacing="1.5" fill="var(--title)">调度与工人</text>
+    <text x="59" y="255" font-size="39" letter-spacing="-.9" font-weight="600" fill="var(--sub)">Worker Orchestrator</text>
+    <g transform="translate(575 160)">
+      <g color="var(--ink)" stroke-dasharray="1 7" opacity=".55">
+        <circle class="ring" cx="243" r="152"/>
+        <circle class="ring" cx="243" r="223"/>
+      </g>
+      <use href="#star" x="12" y="-98"/><use href="#star" x="94" y="108"/>
+      <use href="#star" x="417" y="-115"/><use href="#star" x="538" y="88"/>
+      <g color="var(--a)">
+        <use href="#ribbon"/>
+        <circle fill="currentColor" cx="114" cy="-67" r="5"/>
+        <circle fill="currentColor" cx="379" cy="-60" r="4"/>
+        <g transform="translate(243 -102)">
+          <use href="#socket"/>
+          <path class="symbol" d="M-10-9L-20 0l10 9M10-9L20 0 10 9M4-15L-4 15"/>
+        </g>
+      </g>
+      <g color="var(--c)">
+        <use href="#ribbon" transform="scale(1 -1)"/>
+        <circle fill="currentColor" cx="156" cy="90" r="4.5"/>
+        <circle fill="currentColor" cx="419" cy="35" r="5"/>
+        <g transform="translate(243 102)">
+          <use href="#socket"/>
+          <path class="symbol" d="M-8-17H8M-5-17V-6L-16 12Q-18 17-12 17H12Q18 17 16 12L5-6V-17M-10 5Q-4 2 0 5T10 5"/>
+        </g>
+      </g>
+      <g color="var(--b)">
+        <use href="#wave"/><use href="#wave" transform="scale(1 -1)"/>
+        <path class="wire" d="M0 0H500"/><circle fill="currentColor" cx="87" r="4.5"/><circle fill="currentColor" cx="354" cy="6" r="4"/>
+        <g transform="translate(243)">
+          <use href="#socket"/>
+          <path class="symbol" d="M-19 1H-11L-4-14 4 14 11 1H19"/>
+        </g>
+      </g>
+      <g color="var(--a)">
+        <circle r="53" class="ring" opacity=".42"/><circle r="44" fill="url(#indigo)"/>
+        <path d="M0-21L22-9 0 3-22-9ZM-22 1L0 13 22 1M-22 11 0 23 22 11" fill="none" stroke="#fff" stroke-width="3.7" stroke-linejoin="round" stroke-linecap="round"/>
+      </g>
+      <g transform="translate(500)" color="var(--b)">
+        <circle r="58" class="ring" opacity=".35"/>
+        <circle r="49" class="ring" opacity=".68"/>
+        <circle r="42" class="tile"/>
+        <path d="M-17 0L-4 13 19-13" class="symbol" style="stroke-width:6"/>
+      </g>
+    </g>
+  </g>
+  <rect x="1" y="1" width="1198" height="318" rx="25" fill="none" stroke="var(--edge)" stroke-width="2"/>
+</svg>
