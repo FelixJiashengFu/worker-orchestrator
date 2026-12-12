@@ -303,7 +303,12 @@ async function getRun(id: string): Promise<Run> {
   } catch {
     throw new Error(`Unknown run ${id}. Call status without runId to list runs.`);
   }
-  if (r && JSON.stringify(r) === JSON.stringify(disk)) return r;
+  // Acknowledging a finished task is local to this session. Disk reloads must
+  // still pick up retries by other hosts, without replaying unchanged batches.
+  if (r) {
+    const record = (v: Run) => JSON.stringify(v, (key, value) => key === "seen" ? undefined : value);
+    if (record(r) === record(disk)) return r;
+  }
   if (!(await adopt(disk))) {
     throw new Error(`Run ${id} is being driven by another harness server (pid ${disk.owner}), for example in another app. Use it there, or wait until its tasks finish.`);
   }
@@ -1293,12 +1298,20 @@ async function finish(run: Run, t: Task, a: Attempt) {
     const sha = await G.checkpoint(t.worktree, `${t.id}: ${t.title} (attempt ${a.n})`, run.link);
     if (sha) { t.merged = false; t.landed = false; }
     t.headSha = (await G.git(t.worktree, ["rev-parse", "HEAD"])).stdout.trim();
-    const changes = await G.rawDiff(run.repo, t.baseSha, t.headSha);
-    t.changed = changes.map((c) => c.path);
-    t.outOfScope = t.files.length ? t.changed.filter((p) => !inScope(p, t.files)) : [];
-    t.diffStat = await G.diffStat(run.repo, t.baseSha, t.headSha);
-    t.patchFile = join(runDir(run.id), `${t.id}.patch`);
-    Deno.writeTextFileSync(t.patchFile, await G.patch(run.repo, t.baseSha, t.headSha));
+    if (t.headSha === t.baseSha) {
+      // No diff to compute. Still run verify and the post-check snapshot guard.
+      t.changed = [];
+      t.outOfScope = [];
+      t.diffStat = "";
+      t.patchFile = undefined;
+    } else {
+      const changes = await G.rawDiff(run.repo, t.baseSha, t.headSha);
+      t.changed = changes.map((c) => c.path);
+      t.outOfScope = t.files.length ? t.changed.filter((p) => !inScope(p, t.files)) : [];
+      t.diffStat = await G.diffStat(run.repo, t.baseSha, t.headSha);
+      t.patchFile = join(runDir(run.id), `${t.id}.patch`);
+      Deno.writeTextFileSync(t.patchFile, await G.patch(run.repo, t.baseSha, t.headSha));
+    }
   } catch (e) {
     recordError = `Could not record the worker's changes: ${(e as Error).message}`;
     log("record failed", run.id, t.id, recordError);
@@ -1857,17 +1870,22 @@ async function doDispatch(a: DispatchInput): Promise<string> {
     "",
     statusText(run),
     "",
-    `Next: wait (mode "any" to review tasks as they finish), then result.`,
+    `Next: wait with mode "any", format "review" for new reports and patches. Use result for details.`,
   ];
   return lines.join("\n");
 }
 
 export async function wait(
-  a: { runId: string; taskIds?: string[]; mode?: string; timeoutSec?: number },
+  a: { runId: string; taskIds?: string[]; mode?: string; timeoutSec?: number; format?: "table" | "review"; batchSize?: number; maxDiffChars?: number },
   progress?: (done: number, total: number, msg: string) => void,
 ): Promise<string> {
   const run = await getRun(a.runId);
-  const tasks = a.taskIds?.length ? a.taskIds.map((id) => getTask(run, id)) : run.tasks;
+  const tasks = a.taskIds?.length ? [...new Set(a.taskIds)].map((id) => getTask(run, id)) : run.tasks;
+  const batch = a.batchSize ?? 3;
+  const limit = a.maxDiffChars ?? 3000;
+  if (a.format !== undefined && a.format !== "table" && a.format !== "review") throw new Error("Unknown wait format");
+  if (!Number.isInteger(batch) || batch < 1 || batch > 10) throw new Error("batchSize must be 1..10");
+  if (!Number.isInteger(limit) || limit < 0 || limit > 12000) throw new Error("maxDiffChars must be 0..12000");
   const mode = a.mode === "any" ? "any" : "all";
   const deadline = Date.now() + Math.max(1, Math.min(3600, a.timeoutSec ?? 240)) * 1000;
   const allDone = () => tasks.every((t) => TERMINAL.has(t.state));
@@ -1886,6 +1904,18 @@ export async function wait(
     progress?.(done, tasks.length, `${done}/${tasks.length} tasks finished`);
   }
   const fresh = tasks.filter((t) => TERMINAL.has(t.state) && !t.seen);
+  if (a.format === "review") {
+    const done = tasks.filter((t) => TERMINAL.has(t.state)).length;
+    const selected = fresh.slice(0, batch);
+    const remaining = fresh.length - selected.length;
+    const heading = `Run ${run.id} · ${done}/${tasks.length} finished · ${remaining} more ready`;
+    const next = remaining ? "Call wait again for the next batch." :
+      done < tasks.length ? "Call wait again for pending tasks." : "All selected tasks finished.";
+    // Render synchronously before acknowledging. A concurrent retry must not
+    // replace the attempt between selecting the batch and reading its patch.
+    const body = selected.length ? renderResults(run, selected, limit > 0, limit) : "No new results.";
+    return [heading, body, next].join("\n");
+  }
   const note = cond()
     ? (allDone()
       ? `All ${tasks.length} task(s) have finished.`
@@ -1904,7 +1934,29 @@ export async function result(a: { runId: string; taskIds?: string[]; includeDiff
   const run = await getRun(a.runId);
   const tasks = a.taskIds?.length ? a.taskIds.map((id) => getTask(run, id)) : run.tasks.filter((t) => TERMINAL.has(t.state));
   if (!tasks.length) return "No finished tasks yet.";
-  const max = a.maxDiffChars ?? 12000;
+  return renderResults(run, tasks, a.includeDiff !== false, a.maxDiffChars ?? 12000) +
+    "\nNext: retry tasks that need fixes (with specific feedback), then integrate.";
+}
+
+// Read only the requested prefix. A UTF-16 code unit needs at most three
+// UTF-8 bytes on average, including surrogate pairs. Look ahead for truncation.
+function patchPreview(path: string, max: number): string {
+  if (!Number.isSafeInteger(max) || max < 0) throw new Error("Invalid diff limit");
+  using file = Deno.openSync(path, { read: true });
+  const bytes = new Uint8Array(Math.min(file.statSync().size, 3 * (max + 2)));
+  let n = 0;
+  while (n < bytes.length) {
+    const read = file.readSync(bytes.subarray(n));
+    if (!read) break;
+    n += read;
+  }
+  const text = new TextDecoder().decode(bytes.subarray(0, n));
+  if (text.length <= max) return text;
+  const end = max && /[\uD800-\uDBFF]/.test(text[max - 1]) ? max - 1 : max;
+  return text.slice(0, end) + "\n… [truncated, see full patch above]";
+}
+
+function renderResults(run: Run, tasks: Task[], includeDiff: boolean, max: number): string {
   const out: string[] = [];
   for (const t of tasks) {
     const last = t.attempts.at(-1);
@@ -1929,16 +1981,15 @@ export async function result(a: { runId: string; taskIds?: string[]; includeDiff
     }
     if (t.patchFile && t.changed?.length) {
       out.push(`Full patch: ${t.patchFile}`);
-      if (a.includeDiff !== false) {
+      if (includeDiff) {
         try {
-          out.push("```diff", clip(Deno.readTextFileSync(t.patchFile), max), "```");
-        } catch { /* patch missing */ }
+          out.push("```diff", patchPreview(t.patchFile, max), "```");
+        } catch { out.push("Patch preview unavailable. Inspect the worktree before accepting."); }
       }
     }
     out.push("");
-    t.seen = true;
   }
-  out.push("Next: retry tasks that need fixes (with specific feedback), then integrate.");
+  for (const t of tasks) if (TERMINAL.has(t.state)) t.seen = true;
   return out.join("\n");
 }
 

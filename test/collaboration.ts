@@ -263,6 +263,80 @@ Deno.test("verification must not change the commit it certifies", async () => {
     await clean(runId);
   }
 });
+Deno.test("review batches drain exactly once, respect filters, and expose new retries", async () => {
+  const msg = await H.dispatch({ repo, engine: "writer", tasks: [
+    { ...spec("left"), verify: "test -s left.txt" }, spec("right"), spec("fail"), spec("leaf", ["fail"]),
+  ] });
+  const runId = msg.match(/run (\S+);/)![1];
+  const read = { runId, format: "review" as const, timeoutSec: 15 };
+  try {
+    await assert.rejects(() => H.wait({ ...read, batchSize: 0 }), /batchSize/);
+    await assert.rejects(() => H.wait({ ...read, maxDiffChars: -1 }), /maxDiffChars/);
+    const one = await H.wait({ ...read, taskIds: ["left", "left"], maxDiffChars: 10 });
+    assert.match(one, /1\/1 finished/);
+    assert.match(one, /AUTHOR SAYS TRUST ME/);
+    assert.match(one, /passed/);
+    assert.match(one, /truncated/);
+    assert.doesNotMatch(one, /## right/);
+    const two = await H.wait({ ...read, batchSize: 1, maxDiffChars: 0 });
+    assert.match(two, /4\/4 finished · 2 more ready/);
+    assert.match(two, /## right/);
+    assert.doesNotMatch(two, /\x60\x60\x60diff/);
+    const three = await H.wait({ ...read, mode: "any" });
+    assert.match(three, /## fail — failed/);
+    assert.match(three, /## leaf — blocked/);
+    assert.doesNotMatch(three, /## right|## left/);
+    assert.match(await H.wait(read), /No new results/);
+    assert.match(await H.result({ runId, taskIds: ["left"] }), /diff --git/);
+    await H.retry({ runId, taskId: "left", feedback: "Check again", fresh: true });
+    assert.match(await H.wait({ ...read, mode: "any" }), /## left — done \(attempt 2/);
+  } finally {
+    await clean(runId);
+  }
+});
+Deno.test("no-change fast path still runs verification and returns reports without empty patches", async () => {
+  const msg = await H.dispatch({ repo, engine: "writer", tasks: [
+    { ...spec("leaf"), role: "research", verify: "test -f seed" },
+    { ...spec("empty"), verify: "exit 7" },
+  ] });
+  const runId = msg.match(/run (\S+);/)![1];
+  try {
+    const batch = await H.wait({ runId, format: "review", timeoutSec: 15 });
+    assert.match(batch, /## leaf — done/);
+    assert.match(batch, /## empty — failed/);
+    assert.match(batch, /FAILED \(exit 7\)/);
+    for (const task of snapshot(runId).tasks) {
+      assert.equal(task.headSha, task.baseSha);
+      assert.deepEqual(task.changed, []);
+      assert.equal(task.patchFile, undefined);
+    }
+  } finally {
+    await clean(runId);
+  }
+});
+Deno.test("one review returns the evidence of wait plus result with less repeated text", async () => {
+  const msg = await H.dispatch({ repo, engine: "writer", tasks: [spec("left"), spec("right"), spec("join", ["left", "right"])] });
+  const runId = msg.match(/run (\S+);/)![1];
+  try {
+    const review = await H.wait({ runId, format: "review", timeoutSec: 15 });
+    const table = await H.wait({ runId, timeoutSec: 1 });
+    const full = await H.result({ runId });
+    assert.match(table, /TASK +STATE/);
+    assert.match(review, /3\/3 finished · 0 more ready/);
+    assert(review.includes(full.split("\nNext:")[0]));
+    assert(review.length < table.length + full.length);
+    console.log("3-task response characters, wait + result vs review", table.length + full.length, review.length);
+    const patch = snapshot(runId).tasks[0].patchFile!;
+    Deno.writeTextFileSync(patch, "中文🧪" + "x".repeat(100000));
+    const preview = await H.result({ runId, taskIds: ["left"], maxDiffChars: 3 });
+    assert.match(preview, /中文\n… \[truncated/);
+    assert(!preview.includes("�"));
+    Deno.removeSync(patch);
+    assert.match(await H.result({ runId, taskIds: ["left"] }), /preview unavailable/);
+  } finally {
+    await clean(runId);
+  }
+});
 Deno.test("clean up graph fixtures", async () => {
   await H.shutdown();
   Deno.removeSync(scratch, { recursive: true });

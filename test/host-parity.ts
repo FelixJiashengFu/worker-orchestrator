@@ -98,6 +98,9 @@ Deno.test("all five host command templates start the shared MCP", async () => {
         assert(read(4).start.join() === "a" && read(4).waves[1][0] === "b", name + " planner failed");
         assert(read(5).wins === 2 && read(5).losses === 1, name + " compare failed");
         assert(read(6).tasks[2].dependsOn.length === 2, name + " compose failed");
+        const schemas = (replies.get(2) as { tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[] }).tools;
+        const wait = schemas.find((t) => t.name === "wait")?.inputSchema.properties;
+        assert(wait?.format.enum?.includes("review") && wait.batchSize && wait.maxDiffChars, name + " missing batch review");
         const tools = (replies.get(2) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
         assert(
           tools.join() ===

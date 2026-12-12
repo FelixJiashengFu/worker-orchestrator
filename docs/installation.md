@@ -149,7 +149,7 @@ codex plugin add deepseek-harness@deepseek-harness
 codex mcp get harness
 ```
 
-其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.8.0 started`。工具列表应包括 `compose`、`plan`、`insights`、`compare`。若只出现旧版十个工具，先更新服务，再使用依赖任务。
+其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.9.0 started`。工具列表应包括 `compose`、`plan`、`insights`、`compare`。若只出现旧版十个工具，先更新服务，再使用依赖任务。
 
 以下提示仅做预演，预期先显示两个并行任务，再由一名负责人汇总。
 

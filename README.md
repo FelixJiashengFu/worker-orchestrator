@@ -33,6 +33,12 @@ codex mcp get harness
 > [!IMPORTANT]
 > 真正调用 `dispatch` 前，用 `engines` 确认本机有哪些 CLI，并核对账号、额度和数据授权。代码、提示及上游报告可能送往对应提供方。默认快照包含未提交的改动。
 
+## 边执行边复核
+
+> 派工后用 `wait` 的 `mode: "any"` 和 `format: "review"`，每次最多看 3 个新结果。先处理失败的上游任务。补丁被截断时查看完整文件，检查通过后再集成。
+
+任务一完成，调度器就能同时拿到报告、越界文件、检查结果和补丁预览。以前需要先等通知，再单独取结果。现在一批小改动可以一次读完。对大型补丁，可设 `maxDiffChars: 0` 先看检查结果，再按任务取完整补丁。
+
 ## 工作流程树状图
 
 修复 CSV 解析器时，Codex 和 Muse 在各自的 Git 工作树里并行调查。**两份报告都到齐后**，Codex 才开始修复。随后 Muse 独立复核实际提交。
@@ -91,5 +97,5 @@ deno task calibration
 ```
 
 <p align="center">
-  <a href="LICENSE">MIT License</a> · <a href="CHANGELOG.md">v0.8.0 更新日志</a> · <a href=".github/workflows/ci.yml">持续集成</a>
+  <a href="LICENSE">MIT License</a> · <a href="CHANGELOG.md">v0.9.0 更新日志</a> · <a href=".github/workflows/ci.yml">持续集成</a>
 </p>

@@ -117,11 +117,11 @@ The engine sandbox is adjustable separately from approvals: `sandbox: "on" | "of
 
 ## 4. While the workers run, keep working
 
-Don't sit idle. Do your own part in files no worker owns: the integration glue, docs, the shared files you kept. Then call `wait` with `mode: "any"`, so you can review each task as it finishes while the others keep going. `wait` blocks for up to `timeoutSec` (default 240 s). Calling it again is fine; it is not polling.
+Don't sit idle. Do your own part in files no worker owns: the integration glue, docs, the shared files you kept. Then call `wait` with `mode: "any", format: "review"`. Each response includes reports, checks, scope violations and diff previews for up to three new tasks. If more are ready, drain them with the same call, even after all workers finish. Use `status` for a non-consuming progress check. Table waits and `result` share the seen flags. `wait` blocks for up to `timeoutSec` (default 240 s). Calling it again is fine; it is not polling.
 
 ## 5. Review every result
 
-Call `result` for the finished tasks and check:
+Review each returned task once. Call `result` with specific task IDs for missing details or to revisit an earlier attempt's latest state. If a preview is truncated, inspect the full patch at the supplied path. Check:
 - the worker's report (assumptions, anything left undone),
 - the check result: a failed `verify` marks the task failed,
 - `Outside the task's scope` files: possible collisions with other tasks (and, for engines whose confinement the spec does not state, possible escapes from the worktree),

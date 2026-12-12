@@ -148,6 +148,20 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 4. 逐个审核结果，不合格就带具体反馈 `retry`；
 5. `integrate` 后再 `land`，在真实工作区跑测试，然后交给你决定要不要提交。
 
+## 分批复核
+
+派工后向 `wait` 传入以下参数。将 `runId` 换成实际运行编号。
+
+```json
+{"runId":"your-run-id","mode":"any","format":"review","batchSize":3,"maxDiffChars":3000}
+```
+
+- `mode` 决定何时返回。`any` 在有新结果时返回，`all` 等待所选任务结束。超时也会交付已完成的部分。
+- `batchSize` 默认 3，可取 1 到 10。若 7 项同时完成，连续调用会返回 3、3、1 项。即使显示 7/7，也要读到 `0 more ready`。保持相同的 `taskIds` 筛选范围。
+- `maxDiffChars` 仅限制每项补丁预览，默认 3000，范围 0 到 12000。设为 0 可先看报告和检查。完整补丁路径仍可用，截断时请读完再验收。
+- 同一服务中的 `wait` 和 `result` 共享已读标记。进度查询用 `status`，回看用 `result` 指定任务。重试完成会再次报告。重启服务后可能重放结果。
+- 省略 `format` 保留原来的状态表、耗时和用量。减少工具往返不会自动减少工人推理时间。
+
 ## 工具
 
 | 工具 | 作用 |
@@ -158,7 +172,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | `compare` | 对照两组外部验收结果，报告配对通过率差、区间、精确检验与成本覆盖 |
 | `dispatch` | 额外支持 `dependsOn`、`role`、`priority`、`engineLimits`、`maxTokens`、`requireReview` 与 `strictScope`。[参数和示例](collaboration.md)。启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（run 级默认引擎，九种内置或自定义 id，如 `codex`；**只是默认**，可用任务内的 `engine` 逐任务覆盖、混合派发，第二波也可加入别的引擎）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](engines.md)，指向别家引擎的限定拒绝）、每个任务可单独带 `engine` / `model` / `effort`、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
 | `engines` | 列出本机引擎清单：每个引擎的规格要点（id、binary/env、模型与档位形态）以及二进制是否找到、实际路径。派发前先查这个，别派给不存在的引擎 |
-| `wait` | 阻塞等待：`all` 等全部完成，`any` 等到有新任务完成就返回，方便边跑边审。返回状态表、墙钟时间、工人总耗时和 token 用量 |
+| `wait` | [分批复核](#分批复核)可在一次调用中取回新结果。默认阻塞等待，`all` 等全部完成，`any` 等到有新任务完成就返回，方便边跑边审。返回状态表、墙钟时间、工人总耗时和 token 用量 |
 | `status` | 查看某个 run 的状态；省略参数列出最近的运行 |
 | `result` | 工人报告、改动文件、越界文件、检查结果，以及 diff（截断显示，另给完整 patch 路径） |
 | `retry` | 带反馈让工人返工。换引擎会开启新会话。用 `refreshInputs: true` 让未合并的任务从变更后的依赖重做。在支持的引擎上默认尝试续接原对话，报告型任务使用新会话（dsh 用 `--session-id`，claude 用 `--resume`），失败的检查输出会自动附上 |

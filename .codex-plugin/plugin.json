@@ -1,6 +1,6 @@
 {
   "name": "deepseek-harness",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Run large coding tasks faster in Codex: fan out to several multi-engine workers (DeepSeek, Muse, Codex, Gemini, OpenCode, ZCode, Kimi, MiniMax and custom engines) in parallel git worktrees, then review, integrate and land their work as uncommitted changes.",
   "author": {
     "name": "Jiasheng Fu",

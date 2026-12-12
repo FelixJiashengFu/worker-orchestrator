@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <a href="README.md">中文</a> · <a href="#quick-start">Setup</a> · <a href="#workflow-tree">Diagram</a> · <a href="#a-real-run">Example</a> · <a href="CHANGELOG.md">v0.8.0</a>
+  <a href="README.md">中文</a> · <a href="#quick-start">Setup</a> · <a href="#workflow-tree">Diagram</a> · <a href="#a-real-run">Example</a> · <a href="CHANGELOG.md">v0.9.0</a>
 </p>
 
 **Worker Orchestrator** coordinates coding agents in separate Git worktrees. Ask Codex to patch a parser and Muse to challenge it with counterexamples. Reviewers inspect the actual commits. Retrying an author invalidates approvals for the previous attempt.
@@ -30,6 +30,12 @@ Other hosts have [separate setup instructions](docs/installation.md) for DeepSee
 
 > [!IMPORTANT]
 > Check `engines`, account access, budget and data permissions before calling `dispatch`. Workers may send code, prompts and upstream reports to their providers. The default snapshot includes uncommitted edits. A Git worktree alone cannot enforce process isolation.
+
+## Review work as it finishes
+
+> After dispatch, use `wait` with `mode: "any"` and `format: "review"`. Read up to three new results per call. Fix failed dependencies first. Inspect full patches when previews are truncated and verify the changes before integration.
+
+One call returns worker reports, scope violations, check results and patch previews. For large changes, set `maxDiffChars: 0` to triage checks first, then inspect the patch for each task.
 
 ## Workflow tree
 

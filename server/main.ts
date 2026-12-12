@@ -6,9 +6,9 @@ import * as H from "./harness.ts";
 import { ensurePanel, shutdownPanel } from "./panel.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
-const VERSION = "0.8.0";
+const VERSION = "0.9.0";
 
-const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines are per-task and can mix in one run: dsh/claude (DeepSeek), muse (Meta, muse exec), the codex/gemini/opencode/zcode/kimi generic CLIs, minimax via the Claude Code binary against MiniMax's Anthropic-compatible endpoint, plus custom engines registered with DS_WORKERS_CUSTOM_ENGINES. Call the engines tool to list what this machine has. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Offline compose turns goals into editable teams. Use plan to validate dependencies without starting workers. For dependent tasks dispatch with dependsOn, strictScope and requireReview. Use insights for observed checks, missing telemetry and stale reviews, compare for matched external benchmarks. Flow: plan -> dispatch -> wait -> result -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Workers on some engines receive these same tools and may dispatch sub-workers of their own for sub-parts that split further (depth-guarded). Their output is unverified: review diffs and run checks before landing. Code and prompts go to each engine's provider. The deliver skill has the full workflow.`;
+const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines are per-task and can mix in one run: dsh/claude (DeepSeek), muse (Meta, muse exec), the codex/gemini/opencode/zcode/kimi generic CLIs, minimax via the Claude Code binary against MiniMax's Anthropic-compatible endpoint, plus custom engines registered with DS_WORKERS_CUSTOM_ENGINES. Call the engines tool to list what this machine has. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Offline compose turns goals into editable teams. Use plan to validate dependencies without starting workers. For dependent tasks dispatch with dependsOn, strictScope and requireReview. Use insights for observed checks, missing telemetry and stale reviews, compare for matched external benchmarks. Flow: plan -> dispatch -> wait (mode any, format review) -> result for missing details -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Workers on some engines receive these same tools and may dispatch sub-workers of their own for sub-parts that split further (depth-guarded). Their output is unverified: review diffs and run checks before landing. Code and prompts go to each engine's provider. The deliver skill has the full workflow.`;
 
 // Custom engine ids are dynamic (DS_WORKERS_CUSTOM_ENGINES), so engine fields are plain
 // strings describing the known ids, never enums. Fall back to the built-ins if the custom
@@ -136,12 +136,15 @@ const TOOLS = [
   {
     name: "wait",
     description:
-      "Block until the run's tasks finish (mode \"all\") or until any not-yet-reported task finishes (mode \"any\", good for reviewing results while others still run), or until timeoutSec passes. Returns the status table, elapsed wall time vs total worker time, and token use.",
+      "Block until the run's tasks finish (mode \"all\") or until any not-yet-reported task finishes (mode \"any\", good for reviewing results while others still run), or until timeoutSec passes. Default table shows timing and tokens. Use mode any with format review to collect new reports, checks and patch previews in one call. Drain more ready batches before finishing. Both formats and result share acknowledgements.",
     inputSchema: {
       type: "object",
       properties: {
         runId: str("Run id from dispatch."),
         taskIds: strArr("Only wait for these tasks."),
+        format: { type: "string", enum: ["table", "review"], description: "Default table. Review returns only newly finished tasks, including partial results on timeout." },
+        batchSize: { type: "integer", minimum: 1, maximum: 10, description: "Review tasks per response (default 3)." },
+        maxDiffChars: { type: "integer", minimum: 0, maximum: 12000, description: "Review patch preview per task (default 3000, 0 omits diffs)." },
         mode: { type: "string", enum: ["all", "any"], description: "Default all." },
         timeoutSec: { type: "number", description: "Max seconds to block (default 240, max 3600)." },
       },
