@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <a href="README.md">中文</a> · <a href="#quick-start">Setup</a> · <a href="#a-real-run">Example</a> · <a href="CHANGELOG.md">v0.8.0</a>
+  <a href="README.md">中文</a> · <a href="#quick-start">Setup</a> · <a href="#workflow-tree">Diagram</a> · <a href="#a-real-run">Example</a> · <a href="CHANGELOG.md">v0.8.0</a>
 </p>
 
 **Worker Orchestrator** coordinates coding agents in separate Git worktrees. Ask Codex to patch a parser and Muse to challenge it with counterexamples. Reviewers inspect the actual commits. Retrying an author invalidates approvals for the previous attempt.
@@ -26,10 +26,20 @@ Other hosts have [separate setup instructions](docs/installation.md) for DeepSee
 
 > Use harness-design to plan a CSV parser fix. Have Codex inspect the API while Muse looks for counterexamples. Then have Codex implement the fix and Muse review the diff. Use only compose and plan. Show dependencies, file ownership and acceptance criteria. Do not start workers.
 
-You should get a three-stage plan. The first two investigators can work in parallel. The implementation waits for both, and the reviewer waits for the implementation.
+[See the full example →](docs/collaboration.md)
 
 > [!IMPORTANT]
 > Check `engines`, account access, budget and data permissions before calling `dispatch`. Workers may send code, prompts and upstream reports to their providers. The default snapshot includes uncommitted edits. A Git worktree alone cannot enforce process isolation.
+
+## Workflow tree
+
+Each task runs in a separate Git worktree. In this CSV parser example, Codex traces the API while Muse looks for an edge case. The patch task waits for **both reports**. Muse then reviews the actual commit.
+
+![Parallel investigations feed a patch and an independent review. A rejected patch or failed integration test goes back to the author for an explicit retry. Passing changes can be previewed and applied.](docs/images/workflow-tree.en.svg)
+
+This example enables `requireReview` and sets a trusted `verify` command. **Dashed paths show rework.** If review or testing fails, the orchestrator explicitly calls `retry`. A new author attempt invalidates the previous approval and needs a fresh review.
+
+[Full size](docs/images/workflow-tree.en.svg) · [Task graph](docs/collaboration.md#先做离线规划) · [Retry rules](docs/collaboration.md#怎样避免用旧结果放行)
 
 ## A real run
 

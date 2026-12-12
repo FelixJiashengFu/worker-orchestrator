@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <a href="README.en.md">English</a> · <a href="#快速开始">安装</a> · <a href="#工人面板">实测</a> · <a href="docs/skills.md">技能</a> · <a href="docs/reference.md">手册</a> · <a href="CHANGELOG.md">v0.8.0</a>
+  <a href="README.en.md">English</a> · <a href="#快速开始">安装</a> · <a href="#工作流程树状图">流程图</a> · <a href="#工人面板">实测</a> · <a href="docs/reference.md">手册</a> · <a href="docs/skills.md">技能</a>
 </p>
 
 **调度与工人**让不同模型在同一个 Git 项目里分工。比如让 Codex 改解析器，Muse 用边界样例找反例。每个工人都有独立的工作树。开启强制复核后，复核者检查实际提交，作者返工后需要重新复核。
@@ -28,10 +28,20 @@ codex mcp get harness
 
 > 用 harness-design 规划一次 CSV 解析器修复。Codex 查接口，Muse 找反例，两者并行。再由 Codex 修复，Muse 独立复核。只用 compose 和 plan，给我任务依赖、文件范围和验收标准。先不派工。
 
-计划分三轮，先并行调查，再修改代码，最后复核。[查看完整派工示例 →](docs/collaboration.md)
+[查看完整派工示例 →](docs/collaboration.md)
 
 > [!IMPORTANT]
 > 真正调用 `dispatch` 前，用 `engines` 确认本机有哪些 CLI，并核对账号、额度和数据授权。代码、提示及上游报告可能送往对应提供方。默认快照包含未提交的改动。
+
+## 工作流程树状图
+
+修复 CSV 解析器时，Codex 和 Muse 在各自的 Git 工作树里并行调查。**两份报告都到齐后**，Codex 才开始修复。随后 Muse 独立复核实际提交。
+
+![Codex 和 Muse 并行调研，Codex 根据两份报告修复，Muse 独立复核提交。复核或集成检查失败时由调度方发起返工，通过后再预览和写回。](docs/images/workflow-tree.svg)
+
+图中启用了 `requireReview` 和 `verify`。**虚线表示返工**。复核要求修改或集成测试失败时，调度方可调用 `retry` 让作者返工。即使提交内容没变，作者重试后也要重新复核。
+
+[放大流程图](docs/images/workflow-tree.svg) · [任务配置](docs/collaboration.md#先做离线规划) · [失败与重试](docs/collaboration.md#怎样避免用旧结果放行)
 
 ## 工人面板
 
@@ -81,5 +91,5 @@ deno task calibration
 ```
 
 <p align="center">
-  <a href="LICENSE">MIT License</a> · <a href="CHANGELOG.md">更新日志</a> · <a href=".github/workflows/ci.yml">持续集成</a>
+  <a href="LICENSE">MIT License</a> · <a href="CHANGELOG.md">v0.8.0 更新日志</a> · <a href=".github/workflows/ci.yml">持续集成</a>
 </p>
