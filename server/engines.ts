@@ -28,9 +28,10 @@
 // (see harness.ts) and may dispatch its own workers, up to DS_WORKERS_MAX_DEPTH (default 3;
 // DS_WORKERS_DEPTH carries the current depth, DS_WORKERS_NESTED=off disables injection).
 
-import { cleanEnv, EFFORT_TIERS, findClaudeOpt, findDsh, findOnPath, resolveWorkerModel, type Engine } from "./util.ts";
+import { isAbsolute } from "node:path";
+import { cleanEnv, EFFORT_TIERS, exists, findClaudeOpt, findDsh, findOnPath, resolveWorkerModel, type Engine } from "./util.ts";
 
-export type EngineKind = "dsh" | "claude" | "muse" | "claude-api" | "generic";
+export type EngineKind = "dsh" | "claude" | "muse" | "claude-api" | "generic" | "acp";
 
 /** How the task prompt reaches the worker process. */
 export type PromptDelivery = "stdin" | "arg" | "prompt-arg" | "prompt-file";
@@ -41,6 +42,8 @@ export interface EngineSpec {
   id: string;
   label: string;
   kind: EngineKind;
+  /** ACP only. Reject permission prompts unless a trusted local spec opts into one-time grants. */
+  permissionPolicy?: "deny" | "allow-once";
   eventFormat: EventFormat;
   promptDelivery: PromptDelivery;
   /** Binary base name for discovery on PATH (generic / claude-api kinds). */
@@ -96,7 +99,26 @@ export interface EngineSpec {
   custom?: boolean;
 }
 
+function acp(id: string, bin: string, ...prefixArgs: string[]): EngineSpec {
+  return {
+    id: id + "-acp", label: id + " (ACP)", kind: "acp", bin, prefixArgs,
+    binEnv: "DS_WORKERS_" + id.toUpperCase() + "_ACP",
+    eventFormat: "plain", promptDelivery: "stdin",
+    notes: "ACP v1, external CLI login and sandbox. Permission requests are declined.",
+  };
+}
+
 export const BUILTIN_ENGINES: EngineSpec[] = [
+  acp("claude", "claude-agent-acp"),
+  acp("opencode", "opencode", "acp"),
+  acp("kimi", "kimi", "acp"),
+  acp("cursor", "cursor-agent", "acp"),
+  acp("devin", "devin", "acp"),
+  acp("zcode", "zcode-acp-server"),
+  acp("minimax", "mcode", "acp"),
+  acp("dsh", "dsh", "--profile", "acp"),
+  acp("muse", "muse", "acp"),
+  acp("grok", "grok", "--no-auto-update", "agent", "--no-leader", "stdio"),
   {
     id: "dsh",
     label: "DSH (DeepSeek Harness)",
@@ -236,7 +258,16 @@ function validateCustomSpec(value: unknown, index: number): EngineSpec {
   const id = typeof s.id === "string" ? s.id : "";
   if (!ID_RE.test(id)) bad("bad id '" + String(s.id) + "' (use lowercase letters, digits, - and _, max 40)");
   if (BUILTIN_ENGINES.some((b) => b.id === id)) bad("id '" + id + "' collides with a built-in engine; pick another id");
-  if (s.kind !== "generic" && s.kind !== "claude-api") bad('kind must be "generic" or "claude-api", got ' + JSON.stringify(s.kind));
+  if (s.kind !== "generic" && s.kind !== "claude-api" && s.kind !== "acp") bad('kind must be "generic", "acp" or "claude-api"');
+  if (s.kind === "acp") {
+    if (s.permissionPolicy !== undefined && s.permissionPolicy !== "deny" && s.permissionPolicy !== "allow-once") bad("invalid ACP permissionPolicy");
+    for (const key of ["prefixArgs", "sandboxOnArgs", "sandboxOffArgs"]) {
+      const args = s[key];
+      if (args !== undefined && (!Array.isArray(args) || args.some((v) => typeof v !== "string"))) bad(key + " must be a string array");
+    }
+    s.promptDelivery = "stdin";
+    s.eventFormat = "plain";
+  }
   const deliveries = ["stdin", "arg", "prompt-arg", "prompt-file"];
   if (typeof s.promptDelivery !== "string" || !deliveries.includes(s.promptDelivery)) {
     bad("promptDelivery must be one of " + deliveries.join(", "));
@@ -349,6 +380,7 @@ export function findEngineBinary(spec: EngineSpec): string | null {
     const fb = findOnPath(spec.binEnvFallback, spec.bin ?? spec.id);
     if (fb) return fb;
   }
+  if (spec.bin && isAbsolute(spec.bin)) return exists(spec.bin) ? spec.bin : null;
   return spec.bin ? findOnPath("", spec.bin) : null;
 }
 

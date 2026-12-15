@@ -264,7 +264,8 @@ export async function deepseekKey(): Promise<string> {
 }
 
 const KEEP = new Set(["CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"]);
-const DROP = ["CLAUDE", "ANTHROPIC", "OTEL_", "DSH_", "ELECTRON_"];
+const DROP = ["CLAUDE", "ANTHROPIC", "OTEL_", "DSH_", "ELECTRON_", "DS_WORKERS_HUB", "DS_WORKERS_WEBHOOK", "DS_WORKERS_CLOUD"];
+const PRIVATE_KEYS = new Set(["DEEPSEEK_API_KEY", "CURSOR_API_KEY", "DEVIN_API_KEY", "DEVIN_ORG_ID", "DS_WORKERS_QUOTA_COMMANDS"]);
 
 // The parent's environment minus everything that would tie a child to the calling Claude or DSH session.
 export function cleanEnv(): Record<string, string> {
@@ -272,7 +273,7 @@ export function cleanEnv(): Record<string, string> {
   for (const [k, v] of Object.entries(Deno.env.toObject())) {
     const K = k.toUpperCase();
     if (KEEP.has(K)) out[k] = v;
-    else if (DROP.some((p) => K.startsWith(p)) || K === "DEEPSEEK_API_KEY") continue;
+    else if (DROP.some((p) => K.startsWith(p)) || PRIVATE_KEYS.has(K)) continue;
     else out[k] = v;
   }
   return out;

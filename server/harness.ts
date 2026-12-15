@@ -6,6 +6,7 @@
 // the Claude Code binary against another provider. Tasks in one run may mix engines.
 
 import { fileURLToPath } from "node:url";
+import { runAcp } from "./acp.ts";
 import { type Assignment, core, type Pin, type Plan, type Policy } from "./core.ts";
 import { dirname } from "node:path";
 import {
@@ -80,6 +81,9 @@ interface Usage {
 }
 
 interface Attempt {
+  observedEffort?: string;
+  permissionsDenied?: number;
+  resumed?: boolean;
   engine?: string;
   requestedModel?: string;
   n: number;
@@ -199,6 +203,8 @@ const GLOBAL_MAX = positiveEnvInt("DS_WORKERS_MAX_PARALLEL", 12);
 const VERIFY_TIMEOUT_MS = positiveEnvInt("DS_WORKERS_VERIFY_TIMEOUT_MIN", 15) * 60_000;
 const runs = new Map<string, Run>();
 const procs = new Map<string, Deno.ChildProcess>();
+const controllers = new Map<Task, AbortController>();
+const inFlight = new Set<Promise<void>>();
 const repoLocks = new Map<string, Mutex>();
 const listeners = new Set<() => void>();
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -284,13 +290,15 @@ export async function shutdown() {
   stopping = true;
   for (const run of runs.values()) {
     for (const t of run.tasks) {
-      if (run.owner === Deno.pid && !TERMINAL.has(t.state) && t.pid) {
+      if (run.owner === Deno.pid && !TERMINAL.has(t.state)) {
         t.cancelRequested = true;
+        controllers.get(t)?.abort();
         await killTree(t.pid);
       }
     }
     if (run.owner === Deno.pid && (saveTimers.has(run.id) || run.tasks.some((t) => !TERMINAL.has(t.state)))) save(run, true);
   }
+  await Promise.allSettled(inFlight);
 }
 
 async function getRun(id: string): Promise<Run> {
@@ -453,6 +461,8 @@ function systemPrompt(run: Run, t: Task): string {
       ? sandboxOn(run.permissionMode, t.sandbox)
         ? `- You run headless under Muse Code with approvals disabled and its sandbox on, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. If a check cannot run under the sandbox (it restricts paths and network), verify another way (type-check, run the code directly) and say so in your report.${links}`
         : `- You run headless under Muse Code with approvals disabled and its shell sandbox disabled, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. Shell commands run unsandboxed — run your checks yourself, but keep every command inside this worktree.${links}`
+      : spec?.kind === "acp"
+      ? `- Your ACP agent controls its own sandbox. No terminal or filesystem is provided by the client. Stay inside this worktree.${links}`
       : spec?.kind === "generic"
       ? sandboxOn(run.permissionMode, t.sandbox)
         ? `- You run headless under ${label}, gated to this worktree by its sandbox. Stay inside this worktree. If a check cannot run under the sandbox (it restricts paths and network), verify another way (type-check, run the code directly) and say so in your report.${links}`
@@ -883,7 +893,9 @@ function pump() {
       t.state = "preparing";
       t.waitingFor = undefined;
       slots--;
-      void startTask(run, t);
+      const task = startTask(run, t);
+      inFlight.add(task);
+      void task.finally(() => inFlight.delete(task));
     }
   }
 }
@@ -1197,6 +1209,56 @@ function museLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: 
   return { cmd: findMuse(), args, env: cleanEnv(), onLine: (l) => onMuseEvent(t, a, l), feedStdin: false };
 }
 
+async function acpWorker(run: Run, t: Task, a: Attempt, spec: EngineSpec, prompt: string, resume: boolean) {
+  const controller = new AbortController();
+  controllers.set(t, controller);
+  t.state = "running";
+  const timer = setTimeout(() => {
+    t.timedOut = true;
+    controller.abort();
+  }, t.timeoutMin * 60_000);
+  try {
+    const result = await runAcp({
+      spec, cwd: t.worktree, session: resume ? t.sessionId : undefined,
+      model: t.model, effort: t.effort, prompt, signal: controller.signal,
+      reportOnly: reportOnly(t), sandbox: t.sandbox, permissionMode: run.permissionMode,
+      sessionStarted(id) { t.sessionId = a.sessionId = id; save(run, true); },
+      progress(kind, value) {
+        if (kind === "text") t.progress.lastText = value;
+        else {
+          if (kind === "tool") t.progress.tools++;
+          t.progress.last = value;
+        }
+        t.progress.at = Date.now();
+        save(run);
+        notify();
+      },
+    });
+    a.resultText = result.text;
+    a.model = result.model;
+    a.observedEffort = result.observedEffort;
+    a.usage = result.usage;
+    a.resumed = result.resumed;
+    a.permissionsDenied = result.denied;
+    a.subtype = result.stop;
+    a.turns = t.progress.turns = 1;
+    a.isError = result.stop !== "end_turn" || (!result.text.trim() && result.denied > 0);
+    a.exitCode = a.isError ? 1 : 0;
+  } catch (e) {
+    a.exitCode = 1;
+    a.isError = true;
+    a.subtype = "ACP";
+    a.resultText = (e as Error).message;
+  } finally {
+    controllers.delete(t);
+    clearTimeout(timer);
+    a.endedAt = Date.now();
+  }
+  t.state = t.cancelRequested ? "cancelled" : t.timedOut ? "timeout" : "finishing";
+  if (t.timedOut) t.error = "ACP worker timed out. Partial changes are kept on the branch.";
+  await finish(run, t, a);
+}
+
 async function runWorker(run: Run, t: Task) {
   const spec = getEngine(t.engine);
   const kind = spec?.kind ?? "claude"; // unknown legacy engine id: historical claude launch
@@ -1217,6 +1279,11 @@ async function runWorker(run: Run, t: Task) {
   t.resume = false;
   t.timedOut = false;
   t.progress = { turns: 0, tools: 0, at: Date.now() };
+  if (spec?.kind === "acp") {
+    // A worker without session/load receives the complete assignment again on retry.
+    const context = resume ? taskPrompt(t) + "\n\n" + input : input;
+    return await acpWorker(run, t, a, spec, systemPrompt(run, t) + "\n\n" + context, resume);
+  }
   // Codex nesting is prepared before the prompt is built so a successful setup is announced in it.
   if (kind === "generic") t.nestedHarness = t.engine === "codex" && nestedAllowed() && !reportOnly(t);
   // Muse and generic CLIs have no system-prompt channel, so the worker rules ride at the top of
@@ -1321,7 +1388,7 @@ async function finish(run: Run, t: Task, a: Attempt) {
   }
   if (t.state !== "finishing") return;
   const workerOk = a.exitCode === 0 && a.isError !== true;
-  if (t.verify && !recordError && !t.cancelRequested) {
+  if (t.verify && !recordError && !t.cancelRequested && !stopping) {
     t.verifyResult = await runCheck(t.verify, t.worktree, join(runDir(run.id), `${t.id}.verify.txt`), (pid) => (t.pid = pid));
     t.pid = undefined;
     if (t.verifyResult.ok && !t.cancelRequested) {
@@ -1782,6 +1849,9 @@ async function doDispatch(a: DispatchInput): Promise<string> {
   for (let i = 0; i < a.tasks.length; i++) {
     const s = a.tasks[i];
     const spec = getEngine(taskEngines[i])!;
+    if (spec.kind === "acp") {
+      warnings.push(`Task ${s.id}: ACP sandboxing depends on ${spec.label}. Permission requests: ${spec.permissionPolicy ?? "deny"} (report-only always denies).`);
+    }
     if (s.model && spec.kind === "generic" && !spec.modelFlag) {
       warnings.push(`Task ${s.id}: model "${taskModels[i]}" is ignored by the ${spec.label} CLI (it takes no model flag); that CLI will use its configured default model.`);
     }
@@ -1969,6 +2039,9 @@ function renderResults(run: Run, tasks: Task[], includeDiff: boolean, max: numbe
       `Branch ${t.branch} · worktree ${t.worktree}${t.sessionId ? ` · session ${t.sessionId}` : ""}${t.engine === "dsh" ? ` · DSH_HOME ${join(runDir(run.id), "dsh", t.id)}` : ""}`,
     );
     if (t.role || t.pins) out.push(`Role: ${t.role ?? "implement"} · inputs: ${t.pins?.map((p) => p.id + "@" + p.headSha.slice(0,8) + "#" + p.attempt).join(", ") || "none"}${t.verdict ? " · " + t.verdict : ""}`);
+    if (last?.permissionsDenied !== undefined) {
+      out.push(`ACP: ${last.resumed ? "resumed" : "new session"} · model ${last.model ?? "unreported"} · effort ${last.observedEffort ?? "unreported"} · permissions declined ${last.permissionsDenied}`);
+    }
     if (t.error) out.push(`Problem: ${t.error}`);
     if (!TERMINAL.has(t.state)) {
       out.push(`Still ${t.state}: ${nowText(t)}`, "");
@@ -2066,6 +2139,7 @@ export async function cancel(a: { runId: string; taskIds?: string[] }): Promise<
       hit.push(t.id);
     } else if (ACTIVE.has(t.state)) {
       t.cancelRequested = true;
+      controllers.get(t)?.abort();
       await killTree(t.pid);
       hit.push(t.id);
     }
