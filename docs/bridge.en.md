@@ -2,7 +2,7 @@
 
 [Home](../README.en.md) · [中文完整说明](bridge.md)
 
-Use Deno 2.7 or newer for Hub and cloud file locks, Git 2.38 or later and an initialized Git repository. All five hosts expose the same 17 tools. Start a new host session after upgrading. The following checks do not make model calls.
+Use Deno 2.7 or newer for Hub and cloud file locks, Git 2.38 or later and an initialized Git repository. All five hosts expose the same 20 tools. Start a new host session after upgrading. The following checks do not make model calls.
 
 | Tool | Example arguments | Expected result |
 |---|---|---|

@@ -1,7 +1,7 @@
 {
   "name": "dsh-parallel-workers",
-  "version": "0.10.0",
-  "description": "Coordinate CLI and ACP workers in isolated Git worktrees. Check provider allowances, share runs through a local Hub and route authorized tasks to Cursor Cloud or Devin.",
+  "version": "0.11.0",
+  "description": "Plan risk-aware multi-agent work, recover from repeated failures, reuse project lessons and require independent review, CI and runtime evidence on the same integration commit.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

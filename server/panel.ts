@@ -293,7 +293,7 @@ function renderWorkflow(snap){
   level.dataset.risk=v.level;
   var status=document.getElementById('flow-state');
   status.textContent=v.conflict?'合并冲突':v.failedCheck?'集成检查失败':v.stale?'证据已过期':
-    !v.finished?'执行中':v.required&&v.missing.length?'待验收':r.landed?'已写回':v.required?'三项通过':'本轮结束';
+    !v.finished?'执行中':v.missing.includes('integration')?'待重新集成':v.required&&v.missing.length?'待验收':r.landed?'已写回':v.required?'三项通过':'本轮结束';
   var metrics=document.getElementById('flow-metrics');
   metrics.replaceChildren();
   function metric(name,value){

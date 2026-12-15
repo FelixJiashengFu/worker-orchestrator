@@ -63,6 +63,10 @@ Deno.test("landing requires a new integration check after an identical retry wit
       assert.equal(second.tasks[0].headSha, first.tasks[0].headSha);
       assert.equal(second.integration?.headSha, first.integration?.headSha);
       const refusal = await H.land({ runId, dryRun: true }).then(() => null, (error: Error) => error);
+      await assert.rejects(
+        () => H.land({ runId, source: "author", dryRun: true }),
+        /stale|recheck|integrat|evidence|invalidat/i,
+      );
 
       // Check the recovery path even when the old implementation mistakenly permits the preview.
       await H.integrate({ runId, taskIds: [] });

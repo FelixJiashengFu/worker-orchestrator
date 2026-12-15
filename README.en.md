@@ -3,16 +3,20 @@
 </h1>
 
 <p align="center">
-  <a href="README.md">中文</a> · <a href="#quick-start">Setup</a> · <a href="#workflow-tree">Diagram</a> · <a href="#a-real-run">Example</a> · <a href="CHANGELOG.md">v0.10.0</a>
+  <a href="README.md">中文</a> · <a href="#quick-start">Setup</a> · <a href="#workflow-tree">Diagram</a> · <a href="#a-real-run">Example</a> · <a href="CHANGELOG.md">v0.11.0</a>
 </p>
 
 **Worker Orchestrator** coordinates coding agents in separate Git worktrees. Ask Codex to patch a parser and Muse to challenge it with counterexamples. Reviewers inspect the actual commits. Retrying an author invalidates approvals for the previous attempt.
 
-Five hosts share one MCP server with 17 tools. Rust handles scheduling, handoffs, approvals and statistics through a bundled Wasm module. Deno runs the CLI and ACP adapters, Git operations, optional multi-client Hub and local dashboard. See the [connection guide](docs/bridge.en.md) for quota checks, Windows setup and opt-in Cursor Cloud and Devin sessions.
+Five hosts share one MCP server with 20 tools. Rust handles scheduling, handoffs, approvals and statistics through a bundled Wasm module. Deno runs the CLI and ACP adapters, Git operations, optional multi-client Hub and local dashboard. See the [connection guide](docs/bridge.en.md) for quota checks, Windows setup and opt-in Cursor Cloud and Devin sessions.
+
+## Adaptive workflow in 0.11.0
+
+Try [an offline plan](examples/adaptive.json) with `plan`. Overlapping writers wait, and sensitive changes require a final code audit, CI and runtime checks against one integrated commit. Use `retrospective` to identify recurring failures and `lessons` to inspect project-specific experience. The [workflow guide](docs/workflow.en.md) explains the retry rules and the advisory compatibility option.
 
 ## Quick start
 
-With 0.10.0 you can try the [offline ACP plan](examples/acp-plan.json) with `plan`, or ask for `sessions` to list local work. The `quota` tool checks signed-in providers without model turns. Run `deno task hub` before opening multiple clients to share live work. Cloud calls require explicit opt-in and can incur fees.
+You can try the [offline ACP plan](examples/acp-plan.json) with `plan`, or ask for `sessions` to list local work. The `quota` tool checks signed-in providers without model turns. Run `deno task hub` before opening multiple clients to share live work. Cloud calls require explicit opt-in and can incur fees.
 
 For Codex, install Git and [Deno 2](https://deno.com/) and make sure you have read access to this repository. Merging multiple upstream snapshots requires Git 2.38 or newer. The plugin needs no local Rust compiler.
 

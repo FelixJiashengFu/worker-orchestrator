@@ -8,9 +8,19 @@
 
 **调度与工人**让不同模型在同一个 Git 项目里分工。比如让 Codex 改解析器，Muse 用边界样例找反例。每个工人都有独立的工作树。开启强制复核后，复核者检查实际提交，作者返工后需要重新复核。
 
-[5 种宿主](docs/installation.md) · [9 种本地 CLI](docs/engines.md) · [10 个 ACP 预设与 2 个云端引擎](docs/bridge.md) · [17 个工具](docs/reference.md#工具) · [Rust 内核](docs/collaboration.md#rust-和宿主各负责什么)
+[5 种宿主](docs/installation.md) · [9 种本地 CLI](docs/engines.md) · [10 个 ACP 预设与 2 个云端引擎](docs/bridge.md) · [20 个工具](docs/reference.md#工具) · [Rust 内核](docs/collaboration.md#rust-和宿主各负责什么)
 
-## 0.10.0 新功能
+## 0.11.0 · 从返工中改进下一轮
+
+**先试一个离线计划。** 把[权限变更示例](examples/adaptive.json)交给 `plan`，观察哪些工人先启动、谁在等共享文件、写回前要核对哪些证据。预演不调用模型。
+
+- 新运行默认使用自适应调度。高风险改动先集成，再对同一提交执行独立复核、CI 和运行验证。
+- 两次同类失败后，用新的证据和修复思路返工，或明确选择获准使用的其他引擎或模型。
+- 用 `retrospective` 核对耗时、失败类型和已验证修复。用 `lessons` 查询项目经验，只有明确要求时才将人工笔记带入计划。
+
+[完整工作流程](docs/workflow.md) · [English](docs/workflow.en.md)
+
+## 模型连接与共享 Hub
 
 在 Codex 输入「用 `quota` 查 Codex 和 Muse 的剩余额度，再用 `sessions` 列出最近五个任务，不派工」。额度查询可能访问已登录的服务商，不会启动模型推理。
 
@@ -107,5 +117,5 @@ deno task calibration
 ```
 
 <p align="center">
-  <a href="LICENSE">MIT License</a> · <a href="CHANGELOG.md">v0.10.0 更新日志</a> · <a href=".github/workflows/ci.yml">持续集成</a>
+  <a href="LICENSE">MIT License</a> · <a href="CHANGELOG.md">v0.11.0 更新日志</a> · <a href=".github/workflows/ci.yml">持续集成</a>
 </p>

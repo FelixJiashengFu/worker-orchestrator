@@ -152,6 +152,9 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
       });
     assert.match((await review()).body.result, /fixture false deny/);
     assert.match((await review()).body.result, /No new results/);
+    const snapshot = JSON.parse(await proxy("retrospective", { runId: id }));
+    assert.equal(snapshot.attemptedTasks, 1);
+    assert.equal(snapshot.provisional, false);
     const stop = await control("--hub-stop");
     assert.equal(stop.code, 0, stop.stderr);
     assert((await child.status).success);
@@ -162,6 +165,7 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
     await until(ready);
     assert.notEqual(JSON.parse(Deno.readTextFileSync(record)).token, token);
     assert.match(await proxy("result", { runId: id }), /fixture false deny/);
+    assert.deepEqual(JSON.parse(await proxy("retrospective", { runId: id })), snapshot);
     assert.equal(object(JSON.parse(await proxy("sessions", { limit: 1 }))).total, 2);
     assert.equal((await control("--hub-stop")).code, 0);
     await child.status;

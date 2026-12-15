@@ -1,0 +1,29 @@
+{
+  "workflow": "adaptive",
+  "maxParallel": 3,
+  "tasks": [
+    {
+      "id": "permissions",
+      "engine": "codex",
+      "model": "",
+      "priority": 80,
+      "risks": ["security"],
+      "files": ["src/auth/**"],
+      "prompt": "Implement the documented role check. Reject unauthorized access and add a regression test under src/auth/."
+    },
+    {
+      "id": "session",
+      "engine": "muse",
+      "model": "",
+      "files": ["src/auth/session.ts"],
+      "prompt": "Check that a logged-out session cannot retain a role. Fix session invalidation if necessary."
+    },
+    {
+      "id": "contract",
+      "engine": "muse",
+      "model": "",
+      "role": "research",
+      "prompt": "Compare the public interface with documented permissions. Report counterexamples only."
+    }
+  ]
+}

@@ -45,7 +45,13 @@ export interface Pin {
 }
 export interface Plan {
   risk: Risk;
-  lessons?: { taskId: string; advice: string; count: number }[];
+  lessons?: {
+    taskId: string;
+    advice: string;
+    count: number;
+    references: string[];
+    practices?: { summary: string; evidence: string }[];
+  }[];
   start: string[];
   waves: string[][];
   criticalPath: string[];

@@ -52,7 +52,11 @@ Deno.test("all five host command templates start the shared MCP", async () => {
           {
             id: 1,
             method: "initialize",
-            params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "host-parity", version: "1" } },
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "host-parity", version: "1" },
+            },
           },
           { id: 2, method: "tools/list", params: {} },
           { id: 3, method: "tools/call", params: { name: "status", arguments: {} } },
@@ -67,7 +71,10 @@ Deno.test("all five host command templates start the shared MCP", async () => {
           {
             id: 5,
             method: "tools/call",
-            params: { name: "compare", arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/paired.json"))) },
+            params: {
+              name: "compare",
+              arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/paired.json"))),
+            },
           },
           {
             id: 6,
@@ -78,15 +85,27 @@ Deno.test("all five host command templates start the shared MCP", async () => {
             },
           },
           {
-            id: 7, method: "tools/call",
-            params: { name: "plan", arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/acp-plan.json"))) },
+            id: 7,
+            method: "tools/call",
+            params: {
+              name: "plan",
+              arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/acp-plan.json"))),
+            },
           },
           { id: 8, method: "tools/call", params: { name: "sessions", arguments: {} } },
           { id: 9, method: "tools/call", params: { name: "cloud", arguments: { action: "list" } } },
           { id: 10, method: "tools/call", params: { name: "quota", arguments: { engines: ["cursor-cloud"] } } },
-          { id: 11, method: "tools/call", params: { name: "plan", arguments: {
-            workflow:"adaptive",tasks:[{id:"payment",engine:"codex",risks:["payments"],files:["src/api.js"]}]
-          } } },
+          {
+            id: 11,
+            method: "tools/call",
+            params: {
+              name: "plan",
+              arguments: {
+                workflow: "adaptive",
+                tasks: [{ id: "payment", engine: "codex", risks: ["payments"], files: ["src/api.js"] }],
+              },
+            },
+          },
         ];
         for (const request of requests) {
           await writer.write(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", ...request }) + "\n"));
@@ -112,11 +131,22 @@ Deno.test("all five host command templates start the shared MCP", async () => {
         assert(read(8).total === 0 && read(9).total === 0, name + " session inventory failed");
         assert(read(10)[0].status === "unknown", name + " quota fallback failed");
         assert(read(11).risk.requireAcceptance, name + " adaptive plan failed");
-        const schemas = (replies.get(2) as { tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[] }).tools;
+        const schemas = (replies.get(2) as {
+          tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[];
+        }).tools;
         const wait = schemas.find((t) => t.name === "wait")?.inputSchema.properties;
-        assert(schemas.find((t) => t.name === "dispatch")?.inputSchema.properties.workflow, name + " missing workflow schema");
-        assert(schemas.find((t) => t.name === "retry")?.inputSchema.properties.recovery, name + " missing recovery schema");
-        assert(wait?.format.enum?.includes("review") && wait.batchSize && wait.maxDiffChars, name + " missing batch review");
+        assert(
+          schemas.find((t) => t.name === "dispatch")?.inputSchema.properties.workflow,
+          name + " missing workflow schema",
+        );
+        assert(
+          schemas.find((t) => t.name === "retry")?.inputSchema.properties.recovery,
+          name + " missing recovery schema",
+        );
+        assert(
+          wait?.format.enum?.includes("review") && wait.batchSize && wait.maxDiffChars,
+          name + " missing batch review",
+        );
         const tools = (replies.get(2) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
         assert(
           tools.join() ===
@@ -141,6 +171,10 @@ Deno.test("the shared panel serves packaged Liquid Glass and model settings", as
     const response = await fetch(panel.baseUrl);
     const html = await response.text();
     assert(response.ok && html.includes('id="settings-form"'), "shared page has no model editor");
+    assert(
+      html.includes('id="flow-picker"') && html.includes('id="flow-gates"'),
+      "missing review and acceptance summary",
+    );
     for (const file of files) {
       assert(html.includes("/assets/" + file), "shared page does not load " + file);
       const asset = await fetch(new URL("assets/" + file, panel.baseUrl));

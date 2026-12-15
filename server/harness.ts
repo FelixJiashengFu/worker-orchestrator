@@ -929,16 +929,17 @@ function escalate(run: Run, risk: Risk) {
   if (required) { run.requireAcceptance = true; run.strictScope = true; }
 }
 
-export function plan(a: DispatchInput) {
+export function plan(a: Omit<DispatchInput,"repo"> & {repo?:string;includePractices?:boolean}) {
   if (!Array.isArray(a.tasks) || !a.tasks.length) throw new Error("tasks required");
   const fallback = a.engine ?? (a.tasks.every((t) => t.engine) ? a.tasks[0].engine! : pickDefaultEngine());
-  const previous = recall(a.repo, a.tasks);
+  if(a.includePractices===true && (!a.repo||workerDepth())) throw new Error("Reading confirmed practice notes requires a project root and coordinator");
+  const previous = recall(a.repo, a.tasks, undefined, a.includePractices===true);
   const tasks = a.tasks.map(({id,engine = fallback,dependsOn,priority,role,files,model,risks}, i) => {
     resolveEngineModel(engine, model ?? a.model ?? ambientModel(engine));
     return {id,engine,dependsOn,priority,role,files,risks,priorFailures:previous[i]?.failures};
   });
   const result = core<Plan>("plan", { ...limits(a), tasks, maxParallel: Math.min(GLOBAL_MAX, a.maxParallel ?? 6) });
-  result.lessons = previous.flatMap((v,i)=>v ? [{taskId:tasks[i].id,advice:v.advice,count:v.count}]:[]);
+  result.lessons = previous.flatMap((v,i)=>v ? [{taskId:tasks[i].id,advice:v.advice,count:v.count,references:v.references,practices:v.practices}]:[]);
   if (a.requireAcceptance) result.risk.requireAcceptance = true;
   if (result.risk.requireAcceptance || a.strictScope) result.risk.strictScope = true;
   if (result.risk.requireAcceptance) {
@@ -2439,7 +2440,7 @@ async function doRetry(a: RetryInput): Promise<string> {
   const panelChanged = applyPanelSettings(run, t);
   const sandboxChanged = a.sandbox !== undefined && (a.sandbox as SandboxSetting) !== t.sandbox;
   t.refreshInputs = !!a.refreshInputs;
-  const fresh = a.fresh || t.refreshInputs || switched || reportOnly(t) || !t.sessionId || panelChanged || sandboxChanged || !!recovery.text || streak(t)>=2 ||
+  const fresh = a.fresh || t.refreshInputs || switched || reportOnly(t) || !t.sessionId || panelChanged || sandboxChanged || !!recovery.text || (run.workflow==="adaptive" && streak(t)>=2) ||
     (provider && (!t.attempts.at(-1)?.remote?.remoteId || t.attempts.at(-1)?.remote?.state === "cancelled"));
   if (a.files) t.files = a.files;
   t.queuedAt = Date.now();
@@ -2608,6 +2609,16 @@ async function doIntegrate(a: { runId: string; taskIds?: string[]; verify?: stri
   }
   I.headSha = (await G.git(I.worktree, ["rev-parse", "HEAD"])).stdout.trim();
   const from = run.landedSha ?? run.baseSha;
+  // Manual conflict fixes can add sensitive paths that no worker touched.
+  // Inspect the final tree itself rather than relying on planned scopes.
+  if (run.workflow) {
+    const files = (await G.rawDiff(run.repo, from, I.headSha)).map(c=>c.path);
+    const merged = core<Plan>("plan",{workflow:run.workflow,maxParallel:1,tasks:[{id:"combined",observedFiles:files}]});
+    if (merged.risk.level === "high") {
+      const current = schedule(run).risk;
+      escalate(run,{ ...merged.risk, writers:current.writers, unscopedWriters:current.unscopedWriters });
+    }
+  }
   const stat = await G.diffStat(run.repo, from, I.headSha);
   const check = a.verify?.trim() || run.verify?.trim() || I.verifyResult?.command;
   if (check) {
@@ -2714,7 +2725,10 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
     if (reportOnly(task)) throw new Error("Cannot land report-only task " + task.id);
     if (task.dependsOn?.length) throw new Error("Use integrate to include all dependencies before landing");
     gate(run, [task.id]);
-    if (run.integration?.verifyResult?.ok === false) throw new Error("Integration check failed; recheck before landing");
+    const i=run.integration;
+    if (i?.verifyResult && (!i.verifyResult.ok || i.checkedSha!==i.headSha || i.checkedInputs!==integrationInputs(run,i))) {
+      throw new Error("Integration check failed or is stale. Recheck before landing.");
+    }
     if (!task.headSha) throw new Error(`Task ${task.id} has no recorded changes.`);
     from = task.baseSha;
     to = task.headSha;

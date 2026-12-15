@@ -5,6 +5,8 @@ description: Design a multi-model dependency graph offline with the worker-orche
 
 # 只规划，不派工
 
+Read the plan's risk reasons and proposed acceptance requirements. Declare file scopes, explicit risks and dependencies. With an authorized project root, inspect the matching lesson counts. Do not request private practice text unless needed and authorized. Explain which checks will be required at the integrated revision. Never start a reviewer in planning mode.
+
 Return a proposed dispatch request, its rationale and its preflight result. Never call `dispatch`, `retry`, `integrate`, `land` or a worker CLI while using this skill.
 
 1. Write down the acceptance check, what would falsify the result, the data each provider may see, and the budget. If a local check settles the question, recommend that simple path. Identify unknowns explicitly.

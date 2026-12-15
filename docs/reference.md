@@ -166,6 +166,9 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 | 工具 | 作用 |
 |---|---|
+| [`retrospective`](workflow.md) | 读自动复盘，找出瓶颈、返工原因、已验证修复和未完成事项 |
+| [`lessons`](workflow.md) | 列出本项目经验，确认后记录带证据的笔记或按 ID 删除 |
+| [`acceptance`](workflow.md) | 在集成提交上执行独立审核、CI 与运行验证，用 `status` 查看缺项 |
 | [`sessions`](bridge.md#本机-hub) | 按运行、偏移量和条数列出任务、引擎、会话 ID 与尝试次数，不返回提示词或代码 |
 | [`quota`](bridge.md#额度检测) | 按引擎查询余额、剩余比例、重置时间和读数来源。支持刷新缓存 |
 | [`cloud`](bridge.md#云端会话) | 显式管理 Cursor Cloud 和 Devin 会话、报告和远端分支。与本地 Git 集成分开 |
@@ -233,6 +236,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 | 变量 | 默认值 | 作用 |
 |---|---|---|
+| `DS_WORKERS_LESSONS` | 开启 | `off` 停止自动读写本地经验。运行记录与复盘仍按原清理规则保留 |
 | `DS_WORKERS_HUB` | `auto` | 在连接时发现本机 Hub。可选 `required` 或 `off` |
 | `DS_WORKERS_CLOUD` | 关闭 | 只有 `on` 且任务授权并配置服务商凭据时才允许云端调用 |
 | `DS_WORKERS_QUOTA_COMMANDS` | 无 | 由本机用户配置的额度查询程序，见[连接说明](bridge.md#额度检测) |

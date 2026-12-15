@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "deepseek-harness",
   "displayName": "调度与工人",
-  "version": "0.10.0",
-  "description": "用 CLI、ACP 和按需开启的云端工人在独立 Git 工作树中分工、复核并集成。可查询额度，使用本地 Hub 在多窗口共享任务。",
+  "version": "0.11.0",
+  "description": "按风险分配多模型任务，记录项目经验，复盘返工，并在写回前核对同一提交的审核、CI 和运行结果。",
   "logo": "icon.svg",
   "author": {
     "name": "Jiasheng Fu",

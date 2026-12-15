@@ -5,6 +5,8 @@ description: Add evidence-based, independent reviewers to a worker-orchestrator 
 
 # 模型交叉审查
 
+On 0.11.0, distinguish direct per-task review from final acceptance. An audit of the merged commit uses `acceptance` with action `audit`, a named authorized local engine and a fresh report-only session. Describe any missing CI or runtime evidence, and never reuse an earlier approval after a retry. Only run paid reviews or host checks within the user's authorization.
+
 **Preflight.** Check that the harness tools expose `plan`, `role`, `dependsOn` and `requireReview`. On an older server, keep the proposed graph offline. Only dispatch for repositories and providers in scope. Use `engines` to check binaries. A second CLI using the same provider/model is another session, not evidence of independent model families.
 
 **New work.** Assign explicit engines, enable `requireReview: true`, and use `strictScope: true` when all write boundaries are known. Include acceptance criteria in shared `context`. For each changed task, name it in a reviewer's **direct** `dependsOn`. A final reviewer depending only on a summary does not cover upstream writers. For interacting changes, use a reviewer with all affected writers as direct parents. Request two different perspectives only when the risk and budget justify extra calls. Each required reviewer must pass.
