@@ -103,6 +103,7 @@ async function serveAsset(asset: { path: string; contentType: string }): Promise
 
 function handler(req: Request): Response | Promise<Response> {
   const url = new URL(req.url);
+  if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return new Response("Forbidden", { status: 403 });
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
   if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
@@ -110,7 +111,9 @@ function handler(req: Request): Response | Promise<Response> {
     return new Response(HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
   }
   if (url.pathname === "/api/status") {
-    return Response.json(panelSnapshot());
+    return Response.json({ ...panelSnapshot(), hub: Deno.args[0] === "--hub" }, {
+      headers: { "cache-control": "no-store", "cross-origin-resource-policy": "same-origin" },
+    });
   }
   const asset = ASSETS.get(url.pathname);
   if (asset) return serveAsset(asset);
@@ -204,7 +207,7 @@ const HTML = `<!doctype html>
 <body>
 <header>
 <div class="hrow">
-<div><h1>调度与工人</h1><div class="sub">工人面板 · 工作与休息情况 · DeepSeek Harness</div></div>
+<div><h1>调度与工人</h1><div class="sub">工人面板 · <span id="connection-mode">本地会话</span> · DeepSeek Harness</div></div>
 <div id="updated"><span class="conn" id="conn"></span>连接中…</div>
 </div>
 <div class="overview"><div id="summary"></div><div id="glass-stage"></div></div>
@@ -250,6 +253,7 @@ function fmtMs(ms){if(!ms)return '0s';var s=Math.round(ms/1000);if(s<60)return s
 function verifyLabel(v){return v==='passed'?' <span class="vok">检查通过</span>':v==='failed'?' <span class="vbad">检查失败</span>':v==='skipped'?' <span class="vskip">检查跳过</span>':'';}
 function render(snap){
   latest=snap;
+  document.getElementById('connection-mode').textContent=snap.hub?'共享 Hub':'本地会话';
   var totals={working:0,resting:0,done:0,failed:0};
   (snap.runs||[]).forEach(function(r){['working','resting','done','failed'].forEach(function(k){totals[k]+=r.counts[k]||0;});});
   document.getElementById('summary').innerHTML='<span class="chip work">工作中 '+totals.working+'</span><span class="chip rest">休息待命 '+totals.resting+'</span><span class="chip done">已完工 '+totals.done+'</span><span class="chip fail">异常 '+totals.failed+'</span>';

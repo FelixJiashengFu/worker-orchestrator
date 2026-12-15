@@ -4,11 +4,24 @@ import type { Run } from "../server/harness.ts";
 
 const home = Deno.makeTempDirSync({ prefix: "bridge acp " });
 Deno.env.set("DS_WORKERS_HOME", home);
-const args = ["run", "--no-config", "--allow-read", "--allow-write=.", fileURLToPath(new URL("bridge-agent.ts", import.meta.url))];
-Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", JSON.stringify(["fixture", "permit", "bad"].map((id) => ({
-  id, label: id, kind: "acp", bin: Deno.execPath(), prefixArgs: [...args, id],
-  permissionPolicy: id === "permit" ? "allow-once" : undefined,
-}))));
+const args = [
+  "run",
+  "--no-config",
+  "--allow-read",
+  "--allow-write=.",
+  fileURLToPath(new URL("bridge-agent.ts", import.meta.url)),
+];
+Deno.env.set(
+  "DS_WORKERS_CUSTOM_ENGINES",
+  JSON.stringify(["fixture", "permit", "bad"].map((id) => ({
+    id,
+    label: id,
+    kind: "acp",
+    bin: Deno.execPath(),
+    prefixArgs: [...args, id],
+    permissionPolicy: id === "permit" ? "allow-once" : undefined,
+  }))),
+);
 const H = await import("../server/harness.ts");
 const G = await import("../server/git.ts");
 const repo = home + "/project";
@@ -20,8 +33,15 @@ const idOf = (text: string) => text.match(/run (\S+);/)![1];
 const wait = async (runId: string) => assert.match(await H.wait({ runId, timeoutSec: 20 }), /have finished/);
 
 Deno.test("ACP supports model selection, explicit grants, history-free retries and real Git integration", async () => {
-  const runId = idOf(await H.dispatch({ repo, engine: "permit", requireReview: true, strictScope: true,
-    tasks: [{ id: "edit", prompt: "create demo", files: ["demo"], model: "fast", effort: "high" }] }));
+  const runId = idOf(
+    await H.dispatch({
+      repo,
+      engine: "permit",
+      requireReview: true,
+      strictScope: true,
+      tasks: [{ id: "edit", prompt: "create demo", files: ["demo"], model: "fast", effort: "high" }],
+    }),
+  );
   try {
     await wait(runId);
     const edit = read(runId).tasks[0];
@@ -33,9 +53,13 @@ Deno.test("ACP supports model selection, explicit grants, history-free retries a
     await H.retry({ runId, taskId: "edit", feedback: "try again" });
     await wait(runId);
     assert.equal(read(runId).tasks[0].attempts[1].resultText, "fixture true once fast high");
-    await H.dispatch({ repo, runId, tasks: [
-      { id: "review", engine: "permit", role: "review", prompt: "review demo", dependsOn: ["edit"] },
-    ] });
+    await H.dispatch({
+      repo,
+      runId,
+      tasks: [
+        { id: "review", engine: "permit", role: "review", prompt: "review demo", dependsOn: ["edit"] },
+      ],
+    });
     await wait(runId);
     const review = read(runId).tasks[1];
     assert.equal(review.state, "done", review.error);
@@ -44,17 +68,25 @@ Deno.test("ACP supports model selection, explicit grants, history-free retries a
     await H.integrate({ runId, verify: "test -f demo" });
     await H.land({ runId });
     assert.equal(Deno.readTextFileSync(repo + "/demo"), "retry");
-  } finally { await H.cleanup({ runId, force: true }); }
+  } finally {
+    await H.cleanup({ runId, force: true });
+  }
 });
 
 Deno.test("ACP denies by default, validates configuration, and fails closed on errors", async () => {
-  const runId = idOf(await H.dispatch({ repo, engine: "fixture", tasks: [
-    { id: "ok", prompt: "research", role: "research" },
-    { id: "version", engine: "bad", prompt: "no" },
-    { id: "missing", model: "unsupported", prompt: "no" },
-    { id: "rpc", prompt: "simulate error" },
-    { id: "reason", prompt: "refuse task" },
-  ] }));
+  const runId = idOf(
+    await H.dispatch({
+      repo,
+      engine: "fixture",
+      tasks: [
+        { id: "ok", prompt: "research", role: "research" },
+        { id: "version", engine: "bad", prompt: "no" },
+        { id: "missing", model: "unsupported", prompt: "no" },
+        { id: "rpc", prompt: "simulate error" },
+        { id: "reason", prompt: "refuse task" },
+      ],
+    }),
+  );
   try {
     await wait(runId);
     const [ok, version, missing, rpc, reason] = read(runId).tasks;
@@ -64,7 +96,9 @@ Deno.test("ACP denies by default, validates configuration, and fails closed on e
     assert.match(rpc.error!, /-32001/);
     assert(!JSON.stringify(read(runId)).includes("provider-private-error"));
     assert.match(reason.error!, /refusal/);
-  } finally { await H.cleanup({ runId, force: true }); }
+  } finally {
+    await H.cleanup({ runId, force: true });
+  }
 });
 
 Deno.test("ACP cancellation sends session/cancel, stops the worker and protects partial work", async () => {
@@ -78,7 +112,11 @@ Deno.test("ACP cancellation sends session/cancel, stops the worker and protects 
     await wait(runId);
     const task = read(runId).tasks[0];
     assert.equal(task.state, "cancelled");
+    assert.deepEqual(task.changed, ["cancelled"]);
+    assert(task.headSha && task.headSha !== task.baseSha);
     assert.equal(Deno.readTextFileSync(task.worktree + "/cancelled"), "session-fixture");
-  } finally { await H.cleanup({ runId, force: true }); }
+  } finally {
+    await H.cleanup({ runId, force: true });
+  }
 });
 Deno.test("remove temporary ACP repositories", () => Deno.removeSync(home, { recursive: true }));

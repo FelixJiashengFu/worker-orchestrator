@@ -31,8 +31,13 @@ export async function withPeer<T>(o: Options, fn: (peer: Peer) => Promise<T>): P
   o.signal.throwIfAborted();
   const [cmd, args] = workerCommand(o.cmd, o.args);
   const child = new Deno.Command(cmd, {
-    args, cwd: o.cwd, env: o.env ?? cleanEnv(), clearEnv: true,
-    stdin: "piped", stdout: "piped", stderr: "null",
+    args,
+    cwd: o.cwd,
+    env: o.env ?? cleanEnv(),
+    clearEnv: true,
+    stdin: "piped",
+    stdout: "piped",
+    stderr: "null",
   }).spawn();
   const writer = child.stdin.getWriter();
   const encoder = new TextEncoder();
@@ -63,16 +68,22 @@ export async function withPeer<T>(o: Options, fn: (peer: Peer) => Promise<T>): P
   async function receive(line: string) {
     if (!line.trim()) return;
     let msg: Row;
-    try { msg = object(JSON.parse(line)); } catch { throw new Error("Invalid JSON on RPC stdout"); }
+    try {
+      msg = object(JSON.parse(line));
+    } catch {
+      throw new Error("Invalid JSON on RPC stdout");
+    }
     const { id, method, params } = msg;
     if (typeof method === "string") {
       if (id === undefined || id === null) {
         o.event?.(method, object(params));
       } else {
         const result = o.incoming?.(method, object(params));
-        await send(result === undefined
-          ? { id, error: { code: -32601, message: "Client capability not available" } }
-          : { id, result });
+        await send(
+          result === undefined
+            ? { id, error: { code: -32601, message: "Client capability not available" } }
+            : { id, result },
+        );
       }
       return;
     }
@@ -117,13 +128,18 @@ export async function withPeer<T>(o: Options, fn: (peer: Peer) => Promise<T>): P
     // Allow a polite cancel + EOF, then reap even agents that ignore EOF.
     const closing = writer.close().catch(() => {});
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const ended = await Promise.race([child.status.then(() => true), new Promise<false>((resolve) => {
-      timer = setTimeout(() => resolve(false), 650);
-    })]);
+    const ended = await Promise.race([
+      child.status.then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), 650);
+      }),
+    ]);
     clearTimeout(timer);
     if (!ended) {
       if (Deno.build.os === "windows") await killTree(child.pid);
-      try { child.kill("SIGKILL"); } catch { /* process already gone */ }
+      try {
+        child.kill("SIGKILL");
+      } catch { /* process already gone */ }
     }
     await reader.cancel().catch(() => {});
     await Promise.allSettled([closing, reading, child.status]);

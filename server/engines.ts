@@ -20,7 +20,7 @@
 //     minimax   MiniMax (api.minimax.io/anthropic, MINIMAX_API_KEY)
 //
 // Users can register more engines without code: DS_WORKERS_CUSTOM_ENGINES holds a JSON array
-// of EngineSpec objects (kind "generic" or "claude-api"), or a path to a .json file holding
+// of EngineSpec objects (kind "generic", "acp" or "claude-api"), or a path to a .json file holding
 // one. Only flags the built-ins are confident about are passed; unknown capabilities are
 // omitted (and noted) rather than guessed, because a wrong flag kills a headless worker.
 //

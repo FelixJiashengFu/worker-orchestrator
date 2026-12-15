@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "deepseek-harness",
   "displayName": "调度与工人",
-  "version": "0.9.0",
-  "description": "把可拆分的大任务分给多个多引擎工人（DeepSeek 的 dsh/claude、Muse、Codex、Gemini、OpenCode、ZCode、Kimi、MiniMax 与自定义引擎，各自独立的 git worktree）并行完成，调度方负责拆分、审核、集成与落地。MCP 服务器随插件自带（见 mcp_config.json），并附 deliver 技能说明完整流程。",
+  "version": "0.10.0",
+  "description": "用 CLI、ACP 和按需开启的云端工人在独立 Git 工作树中分工、复核并集成。可查询额度，使用本地 Hub 在多窗口共享任务。",
   "logo": "icon.svg",
   "author": {
     "name": "Jiasheng Fu",

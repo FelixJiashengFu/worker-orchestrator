@@ -28,7 +28,11 @@ const finite = (n: unknown): n is number => typeof n === "number" && Number.isFi
 const safeName = (s: unknown) => typeof s === "string" && /^[\w.:-]{1,64}$/.test(s) ? s : undefined;
 const money = (s: unknown) => /^-?\d{1,15}(\.\d{1,12})?$/.test(String(s)) ? String(s) : undefined;
 function add(
-  windows: QuotaWindow[], label: string, remaining: unknown, reset?: unknown, bucket?: string,
+  windows: QuotaWindow[],
+  label: string,
+  remaining: unknown,
+  reset?: unknown,
+  bucket?: string,
 ) {
   if (!finite(remaining) || remaining > 100) return;
   let resetsAt: string | undefined;
@@ -42,8 +46,11 @@ function add(
 
 function byWindow(source: string, windows: QuotaWindow[], forceExhausted = false): Reading {
   const common = windows.filter((w) => !w.bucket || w.bucket === "codex");
-  const status = forceExhausted || common.some((w) => w.remainingPercent <= 0) ? "exhausted"
-    : common.length ? "ok" : "unknown";
+  const status = forceExhausted || common.some((w) => w.remainingPercent <= 0)
+    ? "exhausted"
+    : common.length
+    ? "ok"
+    : "unknown";
   return { status, source, windows };
 }
 
@@ -60,8 +67,13 @@ export function parseQuota(source: string, data: unknown, model = ""): Reading {
       for (const name of ["primary", "secondary"]) {
         const w = object(object(item)[name]);
         if (!finite(w.usedPercent) || w.usedPercent < 0) continue;
-        add(windows, finite(w.windowDurationMins) ? w.windowDurationMins + "m" : name,
-          100 - w.usedPercent, finite(w.resetsAt) ? w.resetsAt * 1000 : undefined, bucket);
+        add(
+          windows,
+          finite(w.windowDurationMins) ? w.windowDurationMins + "m" : name,
+          100 - w.usedPercent,
+          finite(w.resetsAt) ? w.resetsAt * 1000 : undefined,
+          bucket,
+        );
       }
     }
     const reading = byWindow(source, windows, !!primary.rateLimitReachedType);
@@ -75,7 +87,12 @@ export function parseQuota(source: string, data: unknown, model = ""): Reading {
     for (const name of ["window", "weekly"]) {
       const w = object(usage[name]);
       if (finite(w.usedPercent) && w.usedPercent >= 0) {
-        add(windows, finite(w.windowDurationMins) ? w.windowDurationMins + "m" : name, 100 - w.usedPercent, w.resetsAtMs);
+        add(
+          windows,
+          finite(w.windowDurationMins) ? w.windowDurationMins + "m" : name,
+          100 - w.usedPercent,
+          w.resetsAtMs,
+        );
       }
     }
     return byWindow(source, windows);
@@ -83,10 +100,16 @@ export function parseQuota(source: string, data: unknown, model = ""): Reading {
   if (source === "deepseek") {
     const balances = list(obj.balance_infos).flatMap((b) => {
       const amount = money(b.total_balance);
-      return amount !== undefined && (b.currency === "CNY" || b.currency === "USD") ? [{ currency: b.currency, amount }] : [];
+      return amount !== undefined && (b.currency === "CNY" || b.currency === "USD")
+        ? [{ currency: b.currency, amount }]
+        : [];
     });
-    return { status: obj.is_available === true ? "ok" : obj.is_available === false ? "exhausted" : "unknown",
-      source, windows, balances };
+    return {
+      status: obj.is_available === true ? "ok" : obj.is_available === false ? "exhausted" : "unknown",
+      source,
+      windows,
+      balances,
+    };
   }
   if (source === "kimi") {
     for (const [key, value] of Object.entries(object(obj.usages))) {
@@ -104,8 +127,13 @@ export function parseQuota(source: string, data: unknown, model = ""): Reading {
         if (row["current_" + period + "_status"] === 3) continue;
         // Count semantics differ between token plans and older coding plans.
         // Use the explicit remaining percentage only.
-        add(windows, period, row["current_" + period + "_remaining_percent"],
-          period === "interval" ? row.end_time : row.weekly_end_time, model ? undefined : safeName(row.model_name));
+        add(
+          windows,
+          period,
+          row["current_" + period + "_remaining_percent"],
+          period === "interval" ? row.end_time : row.weekly_end_time,
+          model ? undefined : safeName(row.model_name),
+        );
       }
     }
     return byWindow(source, windows);
@@ -124,11 +152,18 @@ export function parseQuota(source: string, data: unknown, model = ""): Reading {
 async function commandJson(argv: string[], signal: AbortSignal): Promise<unknown> {
   const [cmd, args] = workerCommand(argv[0], argv.slice(1));
   const child = new Deno.Command(cmd, {
-    args, env: cleanEnv(), clearEnv: true, stdin: "null", stdout: "piped", stderr: "null",
+    args,
+    env: cleanEnv(),
+    clearEnv: true,
+    stdin: "null",
+    stdout: "piped",
+    stderr: "null",
   }).spawn();
   const stop = () => {
     if (Deno.build.os === "windows") void killTree(child.pid);
-    else try { child.kill("SIGKILL"); } catch { /* already gone */ }
+    else {try {
+        child.kill("SIGKILL");
+      } catch { /* already gone */ }}
   };
   signal.addEventListener("abort", stop, { once: true });
   try {
@@ -137,7 +172,9 @@ async function commandJson(argv: string[], signal: AbortSignal): Promise<unknown
     return result;
   } finally {
     signal.removeEventListener("abort", stop);
-    try { child.kill("SIGKILL"); } catch { /* child exited */ }
+    try {
+      child.kill("SIGKILL");
+    } catch { /* child exited */ }
     await child.status;
   }
 }
@@ -173,12 +210,18 @@ async function probe(engine: string, model: string): Promise<Reading> {
       return unknown("deepseek", "Custom endpoint, balance lookup disabled");
     }
     const key = await deepseekKey();
-    return parseQuota("deepseek", await providerJson("https://api.deepseek.com/user/balance", key, "GET", undefined, signal));
+    return parseQuota(
+      "deepseek",
+      await providerJson("https://api.deepseek.com/user/balance", key, "GET", undefined, signal),
+    );
   }
   if (engine === "kimi" || engine === "kimi-acp") {
     const key = Deno.env.get("KIMI_CODE_API_KEY");
     if (!key) return unknown("kimi", "KIMI_CODE_API_KEY unavailable");
-    return parseQuota("kimi", await providerJson("https://api.kimi.com/coding/v1/usages", key, "GET", undefined, signal));
+    return parseQuota(
+      "kimi",
+      await providerJson("https://api.kimi.com/coding/v1/usages", key, "GET", undefined, signal),
+    );
   }
   if (engine === "minimax") {
     const base = Deno.env.get("DS_WORKERS_MINIMAX_BASE_URL");
@@ -187,8 +230,17 @@ async function probe(engine: string, model: string): Promise<Reading> {
     }
     const key = Deno.env.get("MINIMAX_API_KEY") || Deno.env.get("DS_WORKERS_MINIMAX_KEY");
     if (!key) return unknown("minimax", "MiniMax API key unavailable");
-    return parseQuota("minimax", await providerJson("https://api.minimax.io/v1/api/openplatform/coding_plan/remains",
-      key, "GET", undefined, signal), model);
+    return parseQuota(
+      "minimax",
+      await providerJson(
+        "https://api.minimax.io/v1/api/openplatform/coding_plan/remains",
+        key,
+        "GET",
+        undefined,
+        signal,
+      ),
+      model,
+    );
   }
   return unknown("none", "No built-in quota endpoint. Configure DS_WORKERS_QUOTA_COMMANDS.");
 }
@@ -207,21 +259,31 @@ export async function quotaFor(engine: string, model = "", refresh = false): Pro
   const pending = inFlight.get(key);
   if (pending) return await pending;
   const work = (async () => {
-    const observed = await probe(engine, model).catch(() => unknown("unavailable", "Probe failed. Check CLI login, provider settings or connectivity."));
+    const observed = await probe(engine, model).catch(() =>
+      unknown("unavailable", "Probe failed. Check CLI login, provider settings or connectivity.")
+    );
     const reading = { ...observed, engine, checkedAt: new Date().toISOString(), cached: false };
-    const expires = Math.min(Date.now() + (reading.status === "unknown" ? 10_000 : 60_000),
-      ...reading.windows.filter((w) => w.resetsAt).map((w) => Date.parse(w.resetsAt!)));
+    const expires = Math.min(
+      Date.now() + (reading.status === "unknown" ? 10_000 : 60_000),
+      ...reading.windows.filter((w) => w.resetsAt).map((w) => Date.parse(w.resetsAt!)),
+    );
     if (cache.size >= 256) cache.delete(cache.keys().next().value!);
     cache.set(key, { reading, expires });
     return reading;
   })();
   inFlight.set(key, work);
-  try { return await work; } finally { inFlight.delete(key); }
+  try {
+    return await work;
+  } finally {
+    inFlight.delete(key);
+  }
 }
 
 export async function quotas(args: { engines?: string[]; refresh?: boolean; model?: string }) {
   const ids = args.engines ?? knownEngineIds();
-  if (!Array.isArray(ids) || !ids.length || ids.length > 64 || ids.some((id) => typeof id !== "string" || !getEngine(id))) {
+  if (
+    !Array.isArray(ids) || !ids.length || ids.length > 64 || ids.some((id) => typeof id !== "string" || !getEngine(id))
+  ) {
     throw new Error("Expected 1–64 known engine IDs");
   }
   if (args.model !== undefined && (typeof args.model !== "string" || ids.length !== 1)) {
@@ -235,12 +297,17 @@ export async function quotas(args: { engines?: string[]; refresh?: boolean; mode
   return out;
 }
 
-export async function preflight(policy: QuotaPolicy | undefined, engine: string, model: string): Promise<string | undefined> {
+export async function preflight(
+  policy: QuotaPolicy | undefined,
+  engine: string,
+  model: string,
+): Promise<string | undefined> {
   if (!policy || policy === "off") return;
   const q = await quotaFor(engine, model);
   if (q.status === "ok") return;
   const reset = q.windows.find((w) => w.remainingPercent === 0)?.resetsAt;
-  const note = engine + " quota " + q.status + (reset ? ", reset " + reset : "") + (q.detail ? " (" + q.detail + ")" : "");
+  const note = engine + " quota " + q.status + (reset ? ", reset " + reset : "") +
+    (q.detail ? " (" + q.detail + ")" : "");
   if (q.status === "exhausted" && policy === "block") throw new Error(note + ". No worker started.");
   return note;
 }

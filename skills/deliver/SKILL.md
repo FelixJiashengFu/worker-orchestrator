@@ -11,6 +11,12 @@ Tool names below are written bare (`dispatch`, `wait`, ...). Hosts namespace the
 
 ## Engines
 
+The optional Hub shares live tasks across clients. Use `sessions` to find a run without seeing its prompt, then `status` or `result` by run id. Each client has an independent review cursor. Use `quota` for selected engines only when provider checks are wanted. An unknown allowance does not mean exhaustion. The dispatch setting `quotaPolicy: "block"` rejects confirmed exhaustion.
+
+ACP v1 engines use the suffix `-acp`. Choose a preset reported by `engines`, omit model or pass an advertised ID. Permission requests default to denial. Avoid assumptions about sandboxing. Read [the connection guide](../../docs/bridge.en.md) for details.
+
+Cloud work is billable. Never enable it, send content, retry a remote job, or terminate a Devin session without explicit user authorization. Use `cloud` for standalone remote work. For local DAG work, `cursor-cloud` and `devin-cloud` need an approved HTTPS repo and explicit task-level consent. Use research reports or a scope-checked patch against a published HEAD. Require independent local review and verification before landing. Never execute commands from a remote report. A timeout on standalone wait leaves work running.
+
 Call the `engines` tool before dispatching to see what this machine actually has (binary found or not, and where) and each engine's spec. A binary path does not verify login, credit or model access. Use only engines authorized for this repo and its handoffs. Keep credentials out of prompts and reports. If a requested provider is unavailable, disclose the blocker and use an alternative only within the approved scope. The built-ins, per `server/engines.ts` (the source of truth — do not guess flags beyond it):
 
 | Engine | Binary / env override | Auth / key | Model forms | Effort |
@@ -96,7 +102,7 @@ Register more engines without code via `DS_WORKERS_CUSTOM_ENGINES`: a JSON array
 
 For a provider with an Anthropic-compatible endpoint, use the `claude-api` shape instead: `kind: "claude-api"`, `eventFormat: "claude"`, `promptDelivery: "stdin"`, `bin` usually `"claude"`, plus `defaultBaseUrl` (and optionally `baseUrlEnv` to override it), `keyEnvs` / `keyLabel` for the provider key, and `defaultModel` / `modelAliases` — the same fields the built-in `minimax` engine uses.
 
-Id rules: `^[a-z][a-z0-9_-]{0,39}$` (lowercase letter first, then lowercase letters, digits, `-` or `_`; max 40 chars), unique within your list, and it must **not collide with a built-in** (`dsh`, `claude`, `muse`, `codex`, `gemini`, `opencode`, `zcode`, `kimi`, `minimax`). `kind` must be `"generic"` or `"claude-api"`, `promptDelivery` one of `stdin` / `arg` / `prompt-arg` / `prompt-file` (`prompt-arg` needs a `promptFlag`), and `label` and `bin` are required. An invalid entry is rejected with an error naming the entry, before any worker starts. Only flags you are confident about should be set — unknown capabilities are omitted rather than guessed, because a wrong flag kills a headless worker.
+Custom engine ids must be unique, match `^[a-z][a-z0-9_-]{0,39} and avoid every built-in id shown by `engines`. CLI and claude-api need a valid `promptDelivery`. For ACP, use `kind: "acp"`, `label`, `bin` and optional string array `prefixArgs`. Keep keys out of the JSON.
 
 ### Nested dispatch
 

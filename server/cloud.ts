@@ -2,7 +2,7 @@
 // Cloud calls only send explicitly supplied remote data, never a local checkout.
 import { createHash } from "node:crypto";
 import { workerDepth } from "./engines.ts";
-import { providerJson, ProviderError } from "./http.ts";
+import { ProviderError, providerJson } from "./http.ts";
 import { list, object, type Row } from "./rpc.ts";
 import { exists, join, STATE_HOME } from "./util.ts";
 
@@ -61,7 +61,9 @@ const modes = ["normal", "fast", "lite", "fusion", "ultra", "fast-ultra", "swe-2
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function id(value: unknown) {
-  if (typeof value !== "string" || !/^[A-Za-z0-9][\w-]{0,159}$/.test(value)) throw new Error("Invalid remote identifier");
+  if (typeof value !== "string" || !/^[A-Za-z0-9][\w-]{0,159}$/.test(value)) {
+    throw new Error("Invalid remote identifier");
+  }
   return value;
 }
 function cleanURL(value: unknown) {
@@ -85,25 +87,36 @@ export function cloudProvider(engine: string): Provider | undefined {
 }
 
 function credentials(provider: Provider) {
-  if (workerDepth() || Deno.env.get("DS_WORKERS_CLOUD") !== "on") throw new Error("Cloud workers are disabled. Enable DS_WORKERS_CLOUD=on in the trusted host.");
+  if (workerDepth() || Deno.env.get("DS_WORKERS_CLOUD") !== "on") {
+    throw new Error("Cloud workers are disabled. Enable DS_WORKERS_CLOUD=on in the trusted host.");
+  }
   if (provider !== "cursor" && provider !== "devin") throw new Error("Unknown cloud provider");
   const name = provider === "cursor" ? "CURSOR_API_KEY" : "DEVIN_API_KEY";
   const key = Deno.env.get(name)?.trim();
   if (!key) throw new Error("Cloud worker requires " + name);
   const org = provider === "devin" ? Deno.env.get("DEVIN_ORG_ID") : undefined;
   if (provider === "devin" && !org) throw new Error("Devin Cloud requires DEVIN_ORG_ID");
-  const base = org ? "https://api.devin.ai/v3/organizations/" + id(org) + "/sessions" : "https://api.cursor.com/v1/agents";
+  const base = org
+    ? "https://api.devin.ai/v3/organizations/" + id(org) + "/sessions"
+    : "https://api.cursor.com/v1/agents";
   return { key, base, organization: org ? sha(org) : undefined };
 }
 
 export function validateCloud(provider: Provider, input: Partial<Destination>, model?: string) {
-  if (!input || input.allowCloud !== true) throw new Error("Cloud use requires explicit allowCloud: true and authorization for this repository");
+  if (!input || input.allowCloud !== true) {
+    throw new Error("Cloud use requires explicit allowCloud: true and authorization for this repository");
+  }
   validateRepo(input.repo);
-  if (input.ref !== undefined && (typeof input.ref !== "string" || !/^[\w][\w./-]{0,199}$/.test(input.ref) ||
-    input.ref.includes("..") || input.ref.endsWith("/") || input.ref.includes("//"))) throw new Error("Invalid remote ref");
+  if (
+    input.ref !== undefined && (typeof input.ref !== "string" || !/^[\w][\w./-]{0,199}$/.test(input.ref) ||
+      input.ref.includes("..") || input.ref.endsWith("/") || input.ref.includes("//"))
+  ) throw new Error("Invalid remote ref");
   if (model && (typeof model !== "string" || !/^[\w.:/-]{1,160}$/.test(model))) throw new Error("Invalid model id");
   if (provider === "devin" && model && !modes.includes(model)) throw new Error("Unknown Devin mode");
-  if (input.maxAcuLimit !== undefined && (provider !== "devin" || !Number.isSafeInteger(input.maxAcuLimit) || input.maxAcuLimit < 1)) {
+  if (
+    input.maxAcuLimit !== undefined &&
+    (provider !== "devin" || !Number.isSafeInteger(input.maxAcuLimit) || input.maxAcuLimit < 1)
+  ) {
     throw new Error("maxAcuLimit is a positive integer for Devin only");
   }
   return credentials(provider);
@@ -128,28 +141,41 @@ function save(r: Receipt) {
   Deno.renameSync(tmp, file);
 }
 function ticket(receipt: Receipt): Ticket {
-  const { organization: _org, priorEvents: _events, pendingReply: _pending, requestHash: _hash,
-    started: _started, managed: _managed, ...visible } = receipt;
+  const {
+    organization: _org,
+    priorEvents: _events,
+    pendingReply: _pending,
+    requestHash: _hash,
+    started: _started,
+    managed: _managed,
+    ...visible
+  } = receipt;
   return visible;
 }
 async function exclusive<T>(cloudId: string, fn: () => Promise<T>): Promise<T> {
   Deno.mkdirSync(root, { recursive: true, mode: 0o700 });
   using lock = Deno.openSync(path(cloudId) + ".lock", { read: true, write: true, create: true, mode: 0o600 });
+  if (typeof lock.tryLockSync !== "function") throw new Error("Cloud receipts require Deno 2.7 or newer");
   if (!lock.tryLockSync(true)) throw new Error("Cloud request in progress. Check status before retrying.");
   return await fn();
 }
 function validatePrompt(prompt: unknown): asserts prompt is string {
-  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 200_000) throw new Error("Expected cloud prompt of 1–200000 characters");
+  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 200_000) {
+    throw new Error("Expected cloud prompt of 1–200000 characters");
+  }
 }
 function client(r: Receipt) {
   const { key, base, organization } = credentials(r.provider);
-  if (organization !== r.organization) throw new Error("The Devin organization changed. Reconnect the original organization.");
+  if (organization !== r.organization) {
+    throw new Error("The Devin organization changed. Reconnect the original organization.");
+  }
   const cursor = r.provider === "cursor";
   const request = async (method: "POST" | "GET" | "DELETE", suffix: string, body?: unknown, signal?: AbortSignal) => {
     const data = await providerJson(base + suffix, key, method, body, signal);
     // Even an error echoed into the provider transcript must not persist our key.
-    return object(JSON.parse(JSON.stringify(data, (_name, v) =>
-      typeof v === "string" ? v.replaceAll(key, "[redacted]") : v)));
+    return object(
+      JSON.parse(JSON.stringify(data, (_name, v) => typeof v === "string" ? v.replaceAll(key, "[redacted]") : v)),
+    );
   };
   const resource = () => {
     const remote = id(r.remoteId);
@@ -161,11 +187,20 @@ function client(r: Receipt) {
 function cursorResult(r: Receipt, run: Row) {
   if (run.id !== r.runId || (run.agentId && run.agentId !== r.remoteId)) throw new Error("Cursor run identity changed");
   const status = String(run.status);
-  if (!["CREATING", "RUNNING", "WAITING_FOR_BACKGROUND_WORK", "FINISHED", "CANCELLED", "ERROR", "EXPIRED"].includes(status)) {
+  if (
+    !["CREATING", "RUNNING", "WAITING_FOR_BACKGROUND_WORK", "FINISHED", "CANCELLED", "ERROR", "EXPIRED"].includes(
+      status,
+    )
+  ) {
     throw new Error("Unknown Cursor run state");
   }
-  r.state = status === "FINISHED" ? "finished" : status === "CANCELLED" ? "cancelled" :
-    ["ERROR", "EXPIRED"].includes(status) ? "failed" : "running";
+  r.state = status === "FINISHED"
+    ? "finished"
+    : status === "CANCELLED"
+    ? "cancelled"
+    : ["ERROR", "EXPIRED"].includes(status)
+    ? "failed"
+    : "running";
   r.detail = status;
   const branches = list(object(run.git).branches);
   r.branches = branches.flatMap((b) => typeof b.branch === "string" ? [b.branch.slice(0, 256)] : []);
@@ -188,7 +223,9 @@ async function devinMessages(r: Receipt, signal?: AbortSignal) {
     }
     if (!reply.has_next_page) return events;
     const next = reply.end_cursor;
-    if (typeof next !== "string" || !next || next.length > 1024 || cursors.has(next)) throw new Error("Invalid Devin message cursor");
+    if (typeof next !== "string" || !next || next.length > 1024 || cursors.has(next)) {
+      throw new Error("Invalid Devin message cursor");
+    }
     cursors.add(next);
     suffix = "?first=100&after=" + encodeURIComponent(next);
   }
@@ -207,8 +244,10 @@ async function devinResult(r: Receipt, session: Row, signal?: AbortSignal) {
   r.detail = /^[a-z_]{1,80}$/.test(detail) ? detail : status;
   r.pullRequests = list(session.pull_requests).flatMap((p) => cleanURL(p.pr_url) ?? []);
   if (typeof session.acus_consumed === "number") r.acusConsumed = session.acus_consumed;
-  if (status === "error" || (status === "suspended" && detail !== "finished") ||
-    /limit_exceeded|^out_of_|payment_declined|contract_expired|no_quota_allocation|^error$/.test(detail)) {
+  if (
+    status === "error" || (status === "suspended" && detail !== "finished") ||
+    /limit_exceeded|^out_of_|payment_declined|contract_expired|no_quota_allocation|^error$/.test(detail)
+  ) {
     r.state = "failed";
   } else if (detail === "waiting_for_approval" || detail === "waiting_for_user") r.state = "waiting";
   else if (detail === "finished" || status === "exit") r.state = "finished";
@@ -222,7 +261,7 @@ async function devinResult(r: Receipt, session: Row, signal?: AbortSignal) {
   const current = [...messages].filter(([key]) => !seen.has(key)).map(([, text]) => text);
   // A follow-up can observe the preceding turn's terminal state until the
   // provider starts work. Never treat it as the new answer.
-  if (r.pendingReply && !current.length && !r.started && r.state !== "failed") {
+  if (r.pendingReply && !current.length && !r.started && r.state !== "failed" && detail !== "waiting_for_approval") {
     r.state = "running";
     return;
   }
@@ -240,11 +279,15 @@ async function refresh(r: Receipt, signal?: AbortSignal) {
     if (!r.runId) return;
     cursorResult(r, await request("GET", resource() + "/runs/" + id(r.runId), undefined, signal));
     if (r.state !== "running" && !r.usage) {
-      const totals = await request("GET", resource() + "/usage?runId=" + id(r.runId), undefined, signal).catch(() => undefined);
+      const totals = await request("GET", resource() + "/usage?runId=" + id(r.runId), undefined, signal).catch(() =>
+        undefined
+      );
       const u = object(totals?.totalUsage);
       const n = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
       const input = n(u.inputTokens), output = n(u.outputTokens);
-      if (input !== undefined && output !== undefined) r.usage = { input, output, cacheRead: n(u.cacheReadTokens) ?? 0 };
+      if (input !== undefined && output !== undefined) {
+        r.usage = { input, output, cacheRead: n(u.cacheReadTokens) ?? 0 };
+      }
     }
   } else await devinResult(r, await request("GET", resource(), undefined, signal), signal);
   save(r);
@@ -257,7 +300,11 @@ async function submit(r: Receipt, prompt: string, input: Partial<Destination>, f
     r.pendingReply = true;
     r.started = false;
   }
-  r.output = r.usage = r.detail = r.runId = undefined;
+  r.output =
+    r.usage =
+    r.detail =
+    r.runId =
+      undefined;
   r.state = "starting";
   save(r); // reserve before POST, including if the connection is lost after billing starts
   try {
@@ -281,7 +328,9 @@ async function submit(r: Receipt, prompt: string, input: Partial<Destination>, f
       if (!followup) {
         const reply = await request("POST", "", {
           prompt: r.ref ? prompt + "\nUse repository ref: " + r.ref : prompt,
-          repos: [r.repo], max_acu_limit: input.maxAcuLimit, devin_mode: r.model || undefined,
+          repos: [r.repo],
+          max_acu_limit: input.maxAcuLimit,
+          devin_mode: r.model || undefined,
         });
         r.remoteId = id(reply.session_id);
         r.url = cleanURL(reply.url);
@@ -295,15 +344,26 @@ async function submit(r: Receipt, prompt: string, input: Partial<Destination>, f
     r.state = rejected ? "failed" : "uncertain";
     r.detail = e instanceof ProviderError ? e.message : "Remote session response unavailable";
     save(r);
-    throw new Error(r.detail + ". cloudId=" + r.cloudId + (rejected ? "" : ". Creation may have succeeded. Check the provider before retrying."));
+    throw new Error(
+      r.detail + ". cloudId=" + r.cloudId +
+        (rejected ? "" : ". Creation may have succeeded. Check the provider before retrying."),
+    );
   }
 }
 
-export async function startCloud(input: Destination, provider: Provider, prompt: string, model?: string,
-  cloudId: string = crypto.randomUUID(), managed = false) {
+export async function startCloud(
+  input: Destination,
+  provider: Provider,
+  prompt: string,
+  model?: string,
+  cloudId: string = crypto.randomUUID(),
+  managed = false,
+) {
   validatePrompt(prompt);
   const { organization } = validateCloud(provider, input, model);
-  const requestHash = sha(JSON.stringify([provider, organization, prompt, input.repo, input.ref, input.maxAcuLimit, model, managed]));
+  const requestHash = sha(
+    JSON.stringify([provider, organization, prompt, input.repo, input.ref, input.maxAcuLimit, model, managed]),
+  );
   return await exclusive(cloudId, async () => {
     if (exists(path(cloudId))) {
       const earlier = read(cloudId);
@@ -311,8 +371,24 @@ export async function startCloud(input: Destination, provider: Provider, prompt:
       return ticket(earlier);
     }
     const now = new Date().toISOString();
-    return await submit({ cloudId, provider, repo: input.repo, ref: input.ref, model, createdAt: now,
-      updatedAt: now, state: "starting", organization, requestHash, managed }, prompt, input, false);
+    return await submit(
+      {
+        cloudId,
+        provider,
+        repo: input.repo,
+        ref: input.ref,
+        model,
+        createdAt: now,
+        updatedAt: now,
+        state: "starting",
+        organization,
+        requestHash,
+        managed,
+      },
+      prompt,
+      input,
+      false,
+    );
   });
 }
 
@@ -363,14 +439,22 @@ export async function pollCloud(cloudId: string, until: number, signal?: AbortSi
       });
       progress?.(snapshot);
       failures = 0;
-      if (!["running", "starting"].includes(snapshot.state) || !snapshot.remoteId || Date.now() >= until) return snapshot;
+      if (!["running", "starting"].includes(snapshot.state) || !snapshot.remoteId || Date.now() >= until) {
+        return snapshot;
+      }
     } catch (e) {
-      if (!(e instanceof ProviderError) || (e.status > 0 && e.status < 500 && e.status !== 429) ||
-        ++failures > 3 || Date.now() >= until) throw e;
+      if (
+        !(e instanceof ProviderError) || (e.status > 0 && e.status < 500 && e.status !== 429) ||
+        ++failures > 3 || Date.now() >= until
+      ) throw e;
     }
     signal?.throwIfAborted();
     await new Promise<void>((resolve) => {
-      function done() { signal?.removeEventListener("abort", done); clearTimeout(timer); resolve(); }
+      function done() {
+        signal?.removeEventListener("abort", done);
+        clearTimeout(timer);
+        resolve();
+      }
       const timer = setTimeout(done, Math.max(0, Math.min(until - Date.now(), 2000 * (2 ** failures))));
       signal?.addEventListener("abort", done, { once: true });
     });
@@ -384,18 +468,27 @@ export async function cloud(input: CloudInput, signal?: AbortSignal) {
     if (!Number.isSafeInteger(limit) || !Number.isSafeInteger(offset) || limit < 1 || limit > 100 || offset < 0) {
       throw new Error("Expected limit 1..100 and nonnegative offset");
     }
-    const rows = exists(root) ? [...Deno.readDirSync(root)].flatMap((file) => {
-      if (!file.isFile || !file.name.endsWith(".json") || !uuid.test(file.name.slice(0, -5))) return [];
-      const r = read(file.name.slice(0, -5));
-      const { output: _output, ...summary } = ticket(r);
-      return [summary];
-    }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : [];
+    const rows = exists(root)
+      ? [...Deno.readDirSync(root)].flatMap((file) => {
+        if (!file.isFile || !file.name.endsWith(".json") || !uuid.test(file.name.slice(0, -5))) return [];
+        const r = read(file.name.slice(0, -5));
+        const { output: _output, ...summary } = ticket(r);
+        return [summary];
+      }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      : [];
     return { total: rows.length, items: rows.slice(offset, offset + limit) };
   }
   if (input.action === "start") {
-    if (!input.provider || !input.repo || !input.prompt) throw new Error("Cloud start requires provider, repo and prompt");
-    return await startCloud({ repo: input.repo, ref: input.ref, allowCloud: input.allowCloud === true,
-      maxAcuLimit: input.maxAcuLimit }, input.provider, input.prompt, input.model, input.cloudId);
+    if (!input.provider || !input.repo || !input.prompt) {
+      throw new Error("Cloud start requires provider, repo and prompt");
+    }
+    return await startCloud(
+      { repo: input.repo, ref: input.ref, allowCloud: input.allowCloud === true, maxAcuLimit: input.maxAcuLimit },
+      input.provider,
+      input.prompt,
+      input.model,
+      input.cloudId,
+    );
   }
   const cloudId = input.cloudId;
   if (!cloudId) throw new Error("Missing cloudId");
@@ -410,7 +503,9 @@ export async function cloud(input: CloudInput, signal?: AbortSignal) {
   if (input.action === "forget") {
     return await exclusive(cloudId, () => {
       const r = read(cloudId);
-      if (!["finished", "cancelled", "failed"].includes(r.state)) throw new Error("Check active or unconfirmed session first");
+      if (!["finished", "cancelled", "failed"].includes(r.state)) {
+        throw new Error("Check active or unconfirmed session first");
+      }
       Deno.removeSync(path(cloudId));
       return Promise.resolve({ forgotten: cloudId });
     });

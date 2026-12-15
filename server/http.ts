@@ -27,13 +27,19 @@ export class ProviderError extends Error {
 }
 
 export async function providerJson(
-  url: string, key: string, method: "GET" | "POST" | "DELETE", body?: unknown,
-  signal?: AbortSignal, timeoutMs = 20_000,
+  url: string,
+  key: string,
+  method: "GET" | "POST" | "DELETE",
+  body?: unknown,
+  signal?: AbortSignal,
+  timeoutMs = 20_000,
 ): Promise<unknown> {
   const timeout = AbortSignal.timeout(timeoutMs);
   try {
     const response = await fetch(url, {
-      method, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      method,
+      redirect: "error",
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", Accept: "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });

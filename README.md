@@ -8,7 +8,17 @@
 
 **调度与工人**让不同模型在同一个 Git 项目里分工。比如让 Codex 改解析器，Muse 用边界样例找反例。每个工人都有独立的工作树。开启强制复核后，复核者检查实际提交，作者返工后需要重新复核。
 
-[5 种宿主](docs/installation.md) · [9 种引擎](docs/engines.md) · [14 个工具](docs/reference.md#工具) · [Rust 内核](docs/collaboration.md#rust-和宿主各负责什么)
+[5 种宿主](docs/installation.md) · [9 种本地 CLI](docs/engines.md) · [10 个 ACP 预设与 2 个云端引擎](docs/bridge.md) · [17 个工具](docs/reference.md#工具) · [Rust 内核](docs/collaboration.md#rust-和宿主各负责什么)
+
+## 0.10.0 新功能
+
+在 Codex 输入「用 `quota` 查 Codex 和 Muse 的剩余额度，再用 `sessions` 列出最近五个任务，不派工」。额度查询可能访问已登录的服务商，不会启动模型推理。
+
+- **多窗口协作**　在插件仓库运行 `deno task hub`，再开 Codex 或 Claude Code 会话。不同窗口可以独立阅读同一批结果。
+- **ACP**　用 [示例计划](examples/acp-plan.json) 试排 Muse、Codex 和 Claude。未安装对应 CLI 也可以离线预演。
+- **云端**　可显式授权 Cursor Cloud 和 Devin 处理远端仓库。默认关闭，支持报告和经过检查的文本补丁。
+
+[连接与安全说明](docs/bridge.md) · [Windows 与 Ubuntu 测试](.github/workflows/ci.yml)
 
 ## 快速开始
 
@@ -97,5 +107,5 @@ deno task calibration
 ```
 
 <p align="center">
-  <a href="LICENSE">MIT License</a> · <a href="CHANGELOG.md">v0.9.0 更新日志</a> · <a href=".github/workflows/ci.yml">持续集成</a>
+  <a href="LICENSE">MIT License</a> · <a href="CHANGELOG.md">v0.10.0 更新日志</a> · <a href=".github/workflows/ci.yml">持续集成</a>
 </p>

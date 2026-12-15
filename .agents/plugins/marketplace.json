@@ -6,8 +6,8 @@
   "plugins": [
     {
       "name": "deepseek-harness",
-      "version": "0.9.0",
-      "description": "把可拆分的大任务分给多个多引擎工人（DeepSeek、Muse、Codex、Gemini、OpenCode、ZCode、Kimi、MiniMax 与自定义引擎）并行完成，统一审核、集成、落地。MCP 服务器随插件自带（.codex-plugin/mcp.json），并附 deliver 技能说明完整流程。",
+      "version": "0.10.0",
+      "description": "在独立 Git 工作树协作、复核和集成。支持 ACP、额度检查、多窗口共享 Hub 和可选 Cursor Cloud 与 Devin。",
       "source": {
         "source": "local",
         "path": "./"

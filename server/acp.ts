@@ -20,8 +20,9 @@ interface Input {
 }
 
 function optionValues(option: Row): string[] {
-  return list(option.options).flatMap((item) => typeof item.value === "string"
-    ? [item.value] : list(item.options).map((v) => String(v.value)));
+  return list(option.options).flatMap((item) =>
+    typeof item.value === "string" ? [item.value] : list(item.options).map((v) => String(v.value))
+  );
 }
 
 async function configure(peer: Peer, sessionId: string, info: Row, input: Input) {
@@ -50,8 +51,10 @@ async function configure(peer: Peer, sessionId: string, info: Row, input: Input)
     }
     observed = input.model;
   }
-  const effort = options.find((v) => v.category === "thought_level" ||
-    ["reasoning_effort", "effort", "thought_level"].includes(String(v.id)));
+  const effort = options.find((v) =>
+    v.category === "thought_level" ||
+    ["reasoning_effort", "effort", "thought_level"].includes(String(v.id))
+  );
   const level = input.spec.effortMap?.[input.effort] ?? input.effort;
   if (effort && optionValues(effort).includes(level)) await select(effort, level);
   const selected = options.find((v) => v.id === effort?.id)?.currentValue;
@@ -63,15 +66,30 @@ async function configure(peer: Peer, sessionId: string, info: Row, input: Input)
 
 export async function runAcp(input: Input) {
   const { spec, signal, cwd } = input;
-  const flags = sandboxOn(input.permissionMode, input.sandbox) || input.reportOnly ? spec.sandboxOnArgs : spec.sandboxOffArgs;
+  const flags = sandboxOn(input.permissionMode, input.sandbox) || input.reportOnly
+    ? spec.sandboxOnArgs
+    : spec.sandboxOffArgs;
   let sessionId = "";
   let live = false;
   let text = "";
   let denied = 0;
-  const env = { ...cleanEnv(), DS_WORKERS_NESTED: "off", DS_WORKERS_DEPTH: String(workerDepth() + 1) };
+  const env: Record<string, string> = {
+    ...cleanEnv(),
+    DS_WORKERS_NESTED: "off",
+    DS_WORKERS_DEPTH: String(workerDepth() + 1),
+  };
+  if (spec.id === "kimi-acp" && Deno.env.get("KIMI_CODE_API_KEY")) {
+    env.KIMI_CODE_API_KEY = Deno.env.get("KIMI_CODE_API_KEY")!;
+  }
+  if (spec.id === "minimax-acp" && Deno.env.get("MINIMAX_API_KEY")) {
+    env.MINIMAX_API_KEY = Deno.env.get("MINIMAX_API_KEY")!;
+  }
   return await withPeer({
-    cmd: requireEngineBinary(spec), args: [...(spec.prefixArgs ?? []), ...(flags ?? [])],
-    cwd, env, signal,
+    cmd: requireEngineBinary(spec),
+    args: [...(spec.prefixArgs ?? []), ...(flags ?? [])],
+    cwd,
+    env,
+    signal,
     cancel: (peer) => live ? peer.notify("session/cancel", { sessionId }) : undefined,
     incoming(method, p) {
       if (method !== "session/request_permission") return;
@@ -83,15 +101,20 @@ export async function runAcp(input: Input) {
         denied++;
         input.progress("permission", "Permission declined");
       }
-      return { outcome: typeof option?.optionId === "string"
-        ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } };
+      return {
+        outcome: typeof option?.optionId === "string"
+          ? { outcome: "selected", optionId: option.optionId }
+          : { outcome: "cancelled" },
+      };
     },
     event(method, p) {
       // Loading a session may replay all previous turns. Never include them in review evidence.
       if (!live || method !== "session/update" || p.sessionId !== sessionId) return;
       const update = object(p.update);
       const content = object(update.content);
-      if (update.sessionUpdate === "agent_message_chunk" && content.type === "text" && typeof content.text === "string") {
+      if (
+        update.sessionUpdate === "agent_message_chunk" && content.type === "text" && typeof content.text === "string"
+      ) {
         if (content.text.length + text.length > 2_000_000) throw new Error("ACP report too large");
         text += content.text;
         input.progress("text", text.slice(-240));
@@ -101,7 +124,9 @@ export async function runAcp(input: Input) {
     },
   }, async (peer) => {
     const init = await peer.request("initialize", {
-      protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "worker-orchestrator", version: "1" },
+      protocolVersion: 1,
+      clientCapabilities: {},
+      clientInfo: { name: "worker-orchestrator", version: "1" },
     });
     if (init.protocolVersion !== 1) throw new Error("Incompatible ACP protocol version. Expected v1.");
     const capabilities = object(init.agentCapabilities);
@@ -113,25 +138,33 @@ export async function runAcp(input: Input) {
       info = await peer.request("session/load", { ...base, sessionId });
     } else {
       info = await peer.request("session/new", base);
-      if (typeof info.sessionId !== "string" || !info.sessionId || info.sessionId.length > 512 ||
-        /\p{Cc}/u.test(info.sessionId)) throw new Error("Invalid ACP session id");
+      if (
+        typeof info.sessionId !== "string" || !info.sessionId || info.sessionId.length > 512 ||
+        /\p{Cc}/u.test(info.sessionId)
+      ) throw new Error("Invalid ACP session id");
       sessionId = info.sessionId;
     }
     input.sessionStarted(sessionId);
     const settings = await configure(peer, sessionId, info, input);
     live = true;
     const result = await peer.request("session/prompt", {
-      sessionId, prompt: [{ type: "text", text: input.prompt }],
+      sessionId,
+      prompt: [{ type: "text", text: input.prompt }],
     });
     live = false;
     const usage = object(result.usage);
     const tokens = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
     const consumed = tokens(usage.inputTokens) && tokens(usage.outputTokens)
-      ? { input: Number(usage.inputTokens), output: Number(usage.outputTokens),
-        cacheRead: tokens(usage.cachedReadTokens) ? Number(usage.cachedReadTokens) : 0 }
+      ? {
+        input: Number(usage.inputTokens),
+        output: Number(usage.outputTokens),
+        cacheRead: tokens(usage.cachedReadTokens) ? Number(usage.cachedReadTokens) : 0,
+      }
       : undefined;
-    const stop = ["end_turn", "cancelled", "max_tokens", "max_turn_requests", "refusal"].includes(String(result.stopReason))
-      ? String(result.stopReason) : "invalid_stop_reason";
+    const stop =
+      ["end_turn", "cancelled", "max_tokens", "max_turn_requests", "refusal"].includes(String(result.stopReason))
+        ? String(result.stopReason)
+        : "invalid_stop_reason";
     return { sessionId, ...settings, usage: consumed, text, stop, denied, resumed: !!resume };
   });
 }

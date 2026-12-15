@@ -77,6 +77,13 @@ Deno.test("all five host command templates start the shared MCP", async () => {
               arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/compose.json"))),
             },
           },
+          {
+            id: 7, method: "tools/call",
+            params: { name: "plan", arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/acp-plan.json"))) },
+          },
+          { id: 8, method: "tools/call", params: { name: "sessions", arguments: {} } },
+          { id: 9, method: "tools/call", params: { name: "cloud", arguments: { action: "list" } } },
+          { id: 10, method: "tools/call", params: { name: "quota", arguments: { engines: ["cursor-cloud"] } } },
         ];
         for (const request of requests) {
           await writer.write(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", ...request }) + "\n"));
@@ -98,6 +105,9 @@ Deno.test("all five host command templates start the shared MCP", async () => {
         assert(read(4).start.join() === "a" && read(4).waves[1][0] === "b", name + " planner failed");
         assert(read(5).wins === 2 && read(5).losses === 1, name + " compare failed");
         assert(read(6).tasks[2].dependsOn.length === 2, name + " compose failed");
+        assert(read(7).start.length === 2 && read(7).waves[1][0] === "compare", name + " ACP plan failed");
+        assert(read(8).total === 0 && read(9).total === 0, name + " session inventory failed");
+        assert(read(10)[0].status === "unknown", name + " quota fallback failed");
         const schemas = (replies.get(2) as { tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[] }).tools;
         const wait = schemas.find((t) => t.name === "wait")?.inputSchema.properties;
         assert(wait?.format.enum?.includes("review") && wait.batchSize && wait.maxDiffChars, name + " missing batch review");

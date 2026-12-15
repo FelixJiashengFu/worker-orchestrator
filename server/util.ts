@@ -265,7 +265,8 @@ export async function deepseekKey(): Promise<string> {
 
 const KEEP = new Set(["CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"]);
 const DROP = ["CLAUDE", "ANTHROPIC", "OTEL_", "DSH_", "ELECTRON_", "DS_WORKERS_HUB", "DS_WORKERS_WEBHOOK", "DS_WORKERS_CLOUD"];
-const PRIVATE_KEYS = new Set(["DEEPSEEK_API_KEY", "CURSOR_API_KEY", "DEVIN_API_KEY", "DEVIN_ORG_ID", "DS_WORKERS_QUOTA_COMMANDS"]);
+const PRIVATE_KEYS = new Set(["DEEPSEEK_API_KEY", "CURSOR_API_KEY", "DEVIN_API_KEY", "DEVIN_ORG_ID", "DS_WORKERS_QUOTA_COMMANDS",
+  "KIMI_CODE_API_KEY", "MINIMAX_API_KEY", "DS_WORKERS_MINIMAX_KEY"]);
 
 // The parent's environment minus everything that would tie a child to the calling Claude or DSH session.
 export function cleanEnv(): Record<string, string> {

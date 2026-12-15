@@ -6,6 +6,8 @@
 
 ## 需要什么
 
+0.10.0 的可选功能见[连接指南](bridge.md)。Hub 和云端会话需要 Deno 2.7+。额度检测按需启用。
+
 - Git、[Deno 2](https://deno.com/) 和目标仓库的访问权限。合并多个上游快照需要 Git 2.38+。插件已经包含 Rust/Wasm。
 - 在有初始提交的 Git 项目中试用。选择一个能启动 MCP 的宿主和至少一个可用的工人引擎。规划时无需启动工人。
 - 每家提供方分别认证。下表列出实际派工的要求。使用前确认哪些引擎有权接收代码及上游报告。
@@ -31,7 +33,7 @@
 | [Antigravity](#antigravity) | 安装本地插件目录或单独配置 MCP |
 | [OpenCode](#opencode) | 项目级 `opencode.json` 或全局配置 |
 
-每个宿主连接同一套 [14 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。Antigravity 可以调度工人，Codex 和 OpenCode 还可以充当工人。
+每个宿主连接同一套 [17 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。Antigravity 可以调度工人，Codex 和 OpenCode 还可以充当工人。
 
 ### Codex
 
@@ -149,7 +151,7 @@ codex plugin add deepseek-harness@deepseek-harness
 codex mcp get harness
 ```
 
-其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.9.0 started`。工具列表应包括 `compose`、`plan`、`insights`、`compare`。若只出现旧版十个工具，先更新服务，再使用依赖任务。
+其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.10.0 started`。确认新工具 `quota`、`sessions`、`cloud` 和原有工具都能列出。使用 [Hub](bridge.md#本机-hub) 时，一并重启同版本的服务。
 
 以下提示仅做预演，预期先显示两个并行任务，再由一名负责人汇总。
 

@@ -1,7 +1,7 @@
 {
   "name": "deepseek-harness",
-  "version": "0.9.0",
-  "description": "Run large coding tasks faster in Codex: fan out to several multi-engine workers (DeepSeek, Muse, Codex, Gemini, OpenCode, ZCode, Kimi, MiniMax and custom engines) in parallel git worktrees, then review, integrate and land their work as uncommitted changes.",
+  "version": "0.10.0",
+  "description": "Coordinate CLI and ACP workers in isolated Git worktrees. Check provider allowances, share runs through a local Hub and route authorized tasks to Cursor Cloud or Devin.",
   "author": {
     "name": "Jiasheng Fu",
     "url": "https://github.com/FelixJiashengFu"
@@ -28,8 +28,8 @@
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
     "displayName": "调度与工人",
-    "shortDescription": "Rust 调度内核。让模型分工、交接提交、独立复核和复算。",
-    "longDescription": "用 compose 生成团队，用 plan 预览依赖和文件冲突，再用 dispatch 按任务混合 Codex、Muse、DeepSeek 等引擎。工人在独立 Git 工作树运行。可要求当前提交通过独立复核和联合检查，再把结果作为未提交修改写回。用 insights 检查证据与用量，用 compare 分析配对实验。",
+    "shortDescription": "多模型并行协作与代码复核，支持 ACP、额度查询和本地 Hub。",
+    "longDescription": "先预览依赖和文件范围，再由多个工人在独立 Git 工作树内执行。用 quota 查询额度，sessions 查询会话。可启用本地 Hub 共享进度，授权后可接入 Cursor Cloud 和 Devin。检查实际提交并运行联合测试后，再写回工作区。",
     "developerName": "Jiasheng Fu",
     "category": "Developer Tools",
     "capabilities": [

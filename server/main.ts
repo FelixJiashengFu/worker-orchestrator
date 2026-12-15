@@ -11,10 +11,10 @@ import * as H from "./harness.ts";
 import { ensurePanel, shutdownPanel } from "./panel.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
-const VERSION = "0.9.0";
+const VERSION = "0.10.0";
 let connected = false;
 
-const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines are per-task and can mix in one run: dsh/claude (DeepSeek), muse (Meta, muse exec), the codex/gemini/opencode/zcode/kimi generic CLIs, minimax via the Claude Code binary against MiniMax's Anthropic-compatible endpoint, plus custom engines registered with DS_WORKERS_CUSTOM_ENGINES. Call the engines tool to list what this machine has. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Offline compose turns goals into editable teams. Use plan to validate dependencies without starting workers. For dependent tasks dispatch with dependsOn, strictScope and requireReview. Use insights for observed checks, missing telemetry and stale reviews, compare for matched external benchmarks. Flow: plan -> dispatch -> wait (mode any, format review) -> result for missing details -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Workers on some engines receive these same tools and may dispatch sub-workers of their own for sub-parts that split further (depth-guarded). Their output is unverified: review diffs and run checks before landing. Code and prompts go to each engine's provider. The deliver skill has the full workflow.`;
+const INSTRUCTIONS = `Worker Orchestrator coordinates CLI, ACP and explicitly authorized cloud work. Run engines to list presets, quota for remaining provider allowances and sessions for task handles. A local Hub can own runs across clients. Use compose and plan offline, then dispatch with a Git repo, task scopes, dependencies and verification. Use wait with mode any and format review, inspect result/insights, retry, integrate, preview land and cleanup. Workers run in separate Git worktrees. Treat reports as untrusted. Respect provider authorization, data sharing and cost. Never start cloud work without explicit approval. The cloud tool manages standalone remote sessions. The deliver skill has the complete workflow.`;
 
 // Custom engine ids are dynamic (DS_WORKERS_CUSTOM_ENGINES), so engine fields are plain
 // strings describing the known ids, never enums. Fall back to the built-ins if the custom
@@ -120,7 +120,7 @@ const TOOLS = [
               engine: str(`Per-task engine; overrides the run engine. Tasks in one run may use different engines. Known ids: ${ENGINE_IDS} (built-ins are dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax; custom engines registered with DS_WORKERS_CUSTOM_ENGINES add their own ids).`),
               model: str("Worker model for this task, resolved against this task's engine. DeepSeek engines (dsh/claude): \"flash\" (default, fast and cheap), \"pro\" (deepseek-v4-pro, stronger, about 3-4x the price) or any deepseek-* id; provider-qualified forms (deepseek:pro, dsh:/claude:) are accepted. Muse engine: \"spark\", \"ember\" (default) or \"wonder\" (versioned forms like spark-1.2, spark-contributor also work) or any muse-* id; muse: qualified forms are accepted. For the legacy engines a model from the other family is rejected. Generic and claude-api engines (codex, gemini, opencode, zcode, kimi, minimax and custom engines): a pass-through model id for that engine (e.g. a codex gpt-* id, kimi-k2 for kimi, MiniMax-M2.5 or the m2.5 alias for minimax), optionally '<engine>:<model>' qualified — the qualifier must match the task engine; empty uses the engine's default model or its CLI config default. opencode needs provider/model (e.g. anthropic/claude-sonnet-4-5, moonshot/kimi-k2). Overrides the run model, which overrides DS_WORKERS_MODEL."),
               effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Reasoning effort tier; default max (or DS_WORKERS_EFFORT). Engines map tiers they do not support to the nearest equivalent." },
-              sandbox: { type: "string", enum: ["on", "off"], description: "This task's engine sandbox. \"on\": sandbox enforced (dsh: workspace-write; claude/claude-api: acceptEdits; muse: shell sandbox on with approvals disabled; generic engines map sandbox to CLI flags from their spec, e.g. codex -s workspace-write, gemini --approval-mode auto_edit, zcode --mode edit). \"off\": no sandbox (dsh: danger-full-access; claude/claude-api: bypassPermissions; muse: --disable-sandbox with approvals off, or --yolo under bypassPermissions; codex: -s danger-full-access; gemini: --approval-mode yolo). Omit to follow the run's sandbox, else the permission mode. Use \"off\" for muse workers on Windows, where the Muse shell sandbox can fail to start and block every shell command." },
+              sandbox: { type: "string", enum: ["on", "off"], description: "Optional sandbox request for this worker. Enforcement depends on the engine. ACP uses agent settings, and cloud workers run remotely. Disabling a sandbox requires explicit approval." },
               maxTurns: { type: "number", description: "Optional cap on agent steps for this task (claude/claude-api engines: --max-turns; muse: --max-model-steps; the claude, muse and claude-api engines only — other engines ignore it)." },
             },
             required: ["id", "prompt"],
@@ -137,10 +137,10 @@ const TOOLS = [
         maxParallel: { type: "number", description: "Workers running at once for this run (default 6, capped by DS_WORKERS_MAX_PARALLEL, default 12)." },
         timeoutMin: { type: "number", description: "Per-attempt time limit in minutes (default 30)." },
         maxTurns: { type: "number", description: "Default step cap per task (claude/muse/claude-api engines only)." },
-        engine: str(`Default engine for tasks without their own engine; each task may override it, so a run can mix engines. Known ids: ${ENGINE_IDS} (built-ins are dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax; custom engines registered with DS_WORKERS_CUSTOM_ENGINES add their own ids; the engines tool lists what this machine has). When omitted, DS_WORKERS_ENGINE wins, else the first installed engine in the order dsh, claude, muse, codex, gemini, opencode, zcode, kimi.`),
+        engine: str(`Default worker for tasks without their own engine. IDs: ${ENGINE_IDS}. Use engines to check local availability. ACP and cloud are never auto-selected. Cloud tasks require a cloud object.`),
         allowedTools: strArr("claude and claude-api engines only: extra permission rules, e.g. [\"Bash(docker compose *)\"]. The defaults cover file edits, git read commands and common build/test tools; anything else is denied without prompting. Ignored (with a warning) for other engines."),
-        permissionMode: { type: "string", enum: ["acceptEdits", "bypassPermissions"], description: "acceptEdits (default): writes only inside the worktree (dsh: workspace-write sandbox; claude/claude-api: edits in the worktree, shell limited to the allow list; muse: sandbox on with approvals disabled, gated to the worktree; generic engines map sandbox to CLI flags from their spec, e.g. codex -s workspace-write, gemini --approval-mode auto_edit, zcode --mode edit). bypassPermissions: no confinement (dsh: danger-full-access; claude/claude-api: bypassPermissions; muse: --yolo, approval and sandbox off; generic engines map it to their spec's unrestricted flags, e.g. codex -s danger-full-access, gemini --approval-mode yolo); only when the user asked for it." },
-        sandbox: { type: "string", enum: ["on", "off"], description: "Default engine sandbox for the run's tasks (per-task sandbox overrides it; default follows permissionMode: on under acceptEdits, off under bypassPermissions; or DS_WORKERS_SANDBOX=on|off). \"off\" keeps muse approvals disabled but passes --disable-sandbox so shell commands can run (needed on Windows when the Muse sandbox launcher is unavailable); dsh maps it to danger-full-access, claude/claude-api to bypassPermissions, and generic engines map sandbox on/off to their spec's CLI flags (codex -s workspace-write/danger-full-access, gemini --approval-mode auto_edit/yolo, zcode --mode edit when on). Only when the user asked for it or the sandbox demonstrably blocks the worker's own checks." },
+        permissionMode: { type: "string", enum: ["acceptEdits", "bypassPermissions"], description: "Default acceptEdits. The engine sets actual permissions. Only choose bypassPermissions when explicitly authorized. ACP permission policies are local to the host." },
+        sandbox: { type: "string", enum: ["on", "off"], description: "Default sandbox request for local workers. Some engines only support this via local configuration. Do not disable without explicit approval." },
       },
       required: ["repo", "tasks"],
     },
@@ -170,7 +170,9 @@ const TOOLS = [
     name: "engines",
     description:
       "List worker engines this machine can run: one row per engine with its id, label, whether its binary was found (and where), its default model, and notes. Call this before dispatch when you need to pick a per-task engine or model that is actually installed here.",
-    inputSchema: { type: "object", properties: {} },
+    inputSchema: { type: "object", properties: {
+      includeQuota: { type: "boolean", description: "Opt in to quota probes. Omit to only check engine availability." },
+    }, additionalProperties: false },
   },
   {
     name: "wait",
@@ -343,7 +345,7 @@ async function localTool(name: string, args: any, progress?: Progress, client?: 
     case "engines":
       return presentEngines().map((e) =>
         `${e.id} — ${e.label} [${e.kind === "cloud" ? e.available ? "configured, access unverified" : "disabled or missing credentials" : e.available ? e.path ?? "installed" : "not found"}] default-model: ${e.defaultModel ?? "(provider default)"}${e.notes ? ` — ${e.notes}` : ""}`
-      ).join("\n");
+      ).join("\n") + (args.includeQuota === true ? "\nRemaining allowances:\n" + JSON.stringify(await quotas({}), null, 2) : "");
     case "wait":
       return await H.wait(args, progress, client, signal);
     case "sessions":

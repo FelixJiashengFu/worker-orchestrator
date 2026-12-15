@@ -2,7 +2,9 @@
 
 # 模型与推理档位
 
-[模型写法](#模型怎么填) · [档位映射](#推理档位怎么填) · [九个引擎](#各引擎速查) · [混合派工](#按任务混合引擎) · [自定义引擎](#自定义引擎) · [嵌套调度](#嵌套调度)
+下表说明原有 9 个 CLI 引擎。[连接指南](bridge.md)列出 10 个 ACP 预设、2 个云端引擎和授权方式。不同入口可能连接同一产品，`engines` 返回的是适配器列表。
+
+[模型写法](#模型怎么填) · [档位映射](#推理档位怎么填) · [本地 CLI](#各引擎速查) · [混合派工](#按任务混合引擎) · [自定义引擎](#自定义引擎) · [嵌套调度](#嵌套调度)
 
 当 `DS_WORKERS_ENGINE=muse` 时，`DS_WORKERS_MODEL` 只给 Muse 任务使用。指定另一引擎时推荐显式传相应模型或 `model: ""` 使用该引擎的默认值。若未设置环境引擎，保留旧版环境模型回退。切换服务商必须先确认目标服务商可以接收这些文件与上游报告。
 
@@ -70,7 +72,7 @@
 
 **minimax（MiniMax 模型）**：此适配器使用 Claude Code 二进制访问 MiniMax 的 Anthropic 兼容接口 `https://api.minimax.io/anthropic`（`DS_WORKERS_MINIMAX_BASE_URL` 可改）。需要 `MINIMAX_API_KEY`（或 `DS_WORKERS_MINIMAX_KEY`），二进制走 `DS_WORKERS_MINIMAX_BIN` 回退 `DS_WORKERS_CLAUDE`。默认模型 `MiniMax-M2.5`，别名 `m2`/`m2.1`/`m2.5` 可用。同样受嵌套调度注入（与 claude 同路径）。
 
-**自定义引擎**：参见[字段表](#自定义引擎)。起名时避开上面九个保留 id；本机没装的引擎不要派发——`engines` 工具可检查二进制路径。
+**自定义引擎**：参见[字段表](#自定义引擎)。起名时请避开 `engines` 列出的所有内置 ID。
 
 ## 按任务混合引擎
 
@@ -97,13 +99,13 @@
 }]
 ```
 
-注册时请提供 `id`、`label`、`kind`、`eventFormat`、`promptDelivery` 和 `bin`。其他字段取决于 CLI 的接口。
+注册普通 CLI 时请提供 `id`、`label`、`kind`、`eventFormat`、`promptDelivery` 和 `bin`。其他字段取决于 CLI 的接口。
 
 | 字段 | 作用 |
 |---|---|
 | id | 引擎 id：小写字母开头、小写字母数字与 - _ 、最长 40；不能与内置 id 撞名 |
 | label | 展示名（状态表、面板、报错里用） |
-| kind | generic（声明式 CLI）或 claude-api（借 Claude Code 二进制打兼容接口） |
+| kind | generic、claude-api 或 [acp](bridge.md#接入-acp) |
 | eventFormat | 事件解析形态：plain / codex / gemini / claude / dsh / muse / opencode；拿不准就用 plain（容错、退出码为准） |
 | promptDelivery | 提示词怎么送：stdin / arg（位置参数）/ prompt-arg（某 flag 的值）/ prompt-file |
 | promptFlag | prompt-arg 时提示词 flag（如 -p）；prompt-file 时文件 flag（默认 --prompt-file），如有 |
@@ -125,7 +127,7 @@
 | notes | 规格说明（engines 工具会展示；写清版本差异与坑） |
 有 Anthropic 兼容接口的服务商用 `claude-api` 形态：同为一个规格对象，但 `kind` 写 `"claude-api"`、`eventFormat` 写 `"claude"`、`promptDelivery` 写 `"stdin"`、`bin` 一般写 `"claude"`，另外给出 `defaultBaseUrl`（可用 `baseUrlEnv` 命名的环境变量覆盖）、`keyEnvs` / `keyLabel`（服务商 key 取自哪个环境变量）和 `defaultModel` / `modelAliases`，和内置的 `minimax` 引擎同一套字段。
 
-id 规则：`^[a-z][a-z0-9_-]{0,39}$`——小写字母开头，只能含小写字母、数字、`-`、`_`，最长 40 字符；在你自己的列表里不能重复，也不能与内置 id（`dsh`、`claude`、`muse`、`codex`、`gemini`、`opencode`、`zcode`、`kimi`）撞名。`kind` 必须是 `"generic"` 或 `"claude-api"`，`promptDelivery` 是 `stdin` / `arg` / `prompt-arg` / `prompt-file` 之一（`prompt-arg` 时必须给 `promptFlag`），`label` 和 `bin` 必填；写错的条目在生成任何工人之前就报错并指出是第几条。没把握的 flag 不要填：规格里没有的能力会被省略而不是乱猜，因为错一个 flag 就能让无头工人起不来。
+引擎 ID 必须符合 `^[a-z][a-z0-9_-]{0,39} 且唯一。`generic` 和 `claude-api` 使用 `promptDelivery`，`prompt-arg` 还需要 `promptFlag`。`acp` 自动使用标准输入输出，详见[连接指南](bridge.md)。
 
 ## 嵌套调度
 

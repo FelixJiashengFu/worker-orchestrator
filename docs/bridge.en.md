@@ -1,0 +1,67 @@
+# Connections and remote work
+
+[Home](../README.en.md) · [中文完整说明](bridge.md)
+
+Use Deno 2.7 or newer for Hub and cloud file locks, Git 2.38 or later and an initialized Git repository. All five hosts expose the same 17 tools. Start a new host session after upgrading. The following checks do not make model calls.
+
+| Tool | Example arguments | Expected result |
+|---|---|---|
+| `plan` | [ACP sample](../examples/acp-plan.json) | Two independent investigations and a comparison |
+| `engines` | `{}` | 9 local CLI entries, 10 ACP presets, 2 cloud connectors and any custom engines |
+| `quota` | `{"engines":["codex","muse"]}` | Provider observations, reset times and availability |
+| `sessions` | `{"limit":5}` | Run and task IDs, session IDs, engines and states |
+
+## ACP v1
+
+Install and authenticate the relevant CLI first. The presets are `muse-acp`, `claude-acp`, `opencode-acp`, `kimi-acp`, `cursor-acp`, `devin-acp`, `dsh-acp`, `minimax-acp`, `zcode-acp` and `grok-acp`. Use `DS_WORKERS_MUSE_ACP` and equivalent uppercase names to override executable paths. To add a custom agent, set `DS_WORKERS_CUSTOM_ENGINES` to a JSON array or a file containing one.
+
+```json
+[{"id":"editor-acp","kind":"acp","label":"Editor","bin":"my-agent","prefixArgs":["acp"],"permissionPolicy":"deny"}]
+```
+
+The [ACP v1 client](https://agentclientprotocol.com/protocol/v1/session-setup) uses each task's worktree, negotiates settings, collects streamed messages and ignores replayed history. Specify an advertised model or use `model: ""` for the provider default. Supported settings are confirmed with the agent. An eligible retry loads the previous session when supported. Cancellation sends `session/cancel` before closing the child. Review and research start fresh.
+
+The client offers no filesystem or terminal capability. Tool consent defaults to denial. The optional custom `allow-once` policy automatically approves each one-time request, except in report-only roles. The agent controls its own sandbox. A Git worktree does not confine a process.
+
+## Quota
+
+`quota` and `engines` with `includeQuota: true` may contact signed-in providers. Codex reads [app-server rate limits](https://developers.openai.com/codex/app-server), Muse reads [subscription usage](https://dev.meta.ai/docs/muse-code/subscriptions), and the DeepSeek engines use the [official balance API](https://api-docs.deepseek.com/api/get-user-balance/). Kimi Code and MiniMax use available provider windows. For MiniMax, select a specific model with one engine. Native Claude subscriptions are separate from the `claude` entry backed by DeepSeek.
+
+Unsupported providers, API-key accounts without reported subscription data, and failures return `unknown`. Cache lifetime is at most 60 seconds, 10 for unknown results, bounded by the next reset. Set `refresh: true` for a fresh reading. Optionally set `DS_WORKERS_QUOTA_COMMANDS` to a trusted engine-to-argv map. A command prints JSON with `status` and optional `windows`, each with `label`, `remainingPercent` and optional ISO `resetsAt`. Do not put secrets in command arguments or responses.
+
+Dispatch defaults to `quotaPolicy: "off"`. Use `warn` for information or `block` to reject confirmed exhaustion at dispatch, launch and retry. Reads cannot reserve provider credits.
+
+## Shared Hub
+
+From the plugin root run `deno task hub`. Keep that process running, then connect new host sessions with the same `DS_WORKERS_HOME`. A second shell can use:
+
+```powershell
+deno task hub:status
+'{"limit":5}' | deno task call sessions
+Get-Content -Raw examples/acp-plan.json | deno task call plan
+deno task hub:stop
+```
+
+The Hub owns all scheduling, provider settings, credentials and progress. Disconnecting one client leaves its workers running. Each client acknowledges its own review batches. Reconnect and use `sessions`, `result` and `retry` to recover work. A busy Hub rejects stop. A restarted Hub marks interrupted local tasks for explicit retry. Check remote billing before restarting a cloud job. `DS_WORKERS_HUB` supports `auto` (default), `required` and `off`. A proxy will never retry a lost request locally.
+
+Only trusted local clients should use this service. Loopback HTTP binds a random port. Keep the state directory private, including `hub/hub.json`. Its bearer token permits running local commands. Never expose the port or copy credentials into prompts. The token rotates on restart. The client checks Hub identity before sending arguments.
+
+- Authenticated routes include `GET /v1/health`, `GET /v1/tools`, `GET /v1/sessions`, `GET /v1/events`, `POST /v1/tools/{name}` and `POST /v1/stop`. Consecutive `deno task call` commands share one reader unless you set `DS_WORKERS_CLIENT_ID`. Use JSON arguments, an optional stable `X-Worker-Client` and `Authorization: Bearer <token>`. The stdio proxy handles these for you. Use `Accept: application/x-ndjson` for progress.
+- For `dispatch`, an optional `Idempotency-Key` deduplicates matching requests per client within a 256-entry process-local window. Check status before retrying after a restart. SSE supports `Last-Event-ID` and 256 events. Resync on `reset`.
+- Optional delivery requires `DS_WORKERS_WEBHOOK_URL` and `DS_WORKERS_WEBHOOK_SECRET` (at least 32 bytes) on the Hub process only. Choose a trusted HTTPS destination or local `http://127.0.0.1` with no query, userinfo or redirect. Verify `X-Worker-Signature` as `sha256=` plus hex HMAC-SHA256 over the timestamp header `X-Worker-Timestamp`, a dot and the raw body. Reject stale timestamps, use a constant-time comparison and deduplicate by `X-Worker-Event`. Events contain task metadata only. Four attempts use delays of 1, 2 and 4 seconds. Pending deliveries to the same destination survive restarts.
+
+## Cursor Cloud and Devin
+
+Keep cloud access disabled until authorized to incur charges and share data. In the trusted host set `DS_WORKERS_CLOUD=on` and supply `CURSOR_API_KEY` or `DEVIN_API_KEY` with `DEVIN_ORG_ID`. Limit access to authorized repositories. Never place secrets in prompts or project files. Each operation that submits or cancels work needs explicit consent. This example will not launch until authorized.
+
+```json
+{"action":"start","provider":"cursor","repo":"https://github.com/example/project","ref":"main","prompt":"Inspect the parser. Report only.","allowCloud":false}
+```
+
+- Use `cloud` for standalone work. Supply an optional unique UUID `cloudId` before submission for deduplication. Use `list` to locate receipts, `status` or `wait` for a result, `followup` with a prompt, and `cancel` to stop. `forget` removes a terminal local receipt. A wait timeout leaves remote billing active. An ambiguous response requires reconciliation at the provider.
+- [Cursor v1](https://cursor.com/docs/cloud-agent/api/endpoints) tracks individual runs within a persistent agent. Automatic PRs and direct writes to the starting branch are disabled. Cursor may create new branches. [Devin v3](https://docs.devin.ai/v3-openapi.json) accepts a mode via `model` and an optional `maxAcuLimit`. Its ref is an instruction. Verify the actual remote commit. Cancelling Devin permanently terminates its session.
+- To use a remote worker in `dispatch` select `cursor-cloud` or `devin-cloud` and give that task a `cloud` object containing `repo`, `delivery` and `allowCloud: true`. Use `delivery: "report"` with `role: "research"`. Only authorized research reports may be forwarded to cloud tasks, via `shareReports: true`. No local file, shared context, verification log or credential is attached.
+- For `delivery: "patch"` use a published HEAD, top-level `base: "head"`, matching origin, a nonempty `files` list and no shared links or setup. Omit `ref` to pin the SHA. Only one fenced unified text diff is accepted. The orchestrator checks its scope and modes in a temporary index before applying it inside a worker worktree. A remote PR alone cannot satisfy a local review. Review returned code and use trusted verification commands. Run tests in an appropriate sandbox.
+- Retry requires renewed authorization. Cancelling a managed task or timing out triggers a remote cancellation attempt. Check the cloud provider after lost connections or forced shutdowns. Local receipts and run logs can contain sensitive material.
+
+Windows and Ubuntu CI cover the shipped and rebuilt Wasm, fake ACP peers, simulated HTTP provider responses and real local Git operations. CI does not use your subscriptions.

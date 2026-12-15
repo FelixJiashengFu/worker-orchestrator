@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { runAcp } from "./acp.ts";
 import { cancelCloud, type CloudTask, cloudProvider, followCloud, pollCloud, startCloud, validateCloud, type Ticket } from "./cloud.ts";
 import { applyCloudPatch, checkPatchBase, cloudPrompt, destination } from "./cloud-task.ts";
-import { invalidateQuota, preflight, type QuotaPolicy } from "./quota.ts";
+import { invalidateQuota, preflight, quotaFor, type QuotaPolicy } from "./quota.ts";
 import { type Assignment, core, type Pin, type Plan, type Policy } from "./core.ts";
 import { dirname } from "node:path";
 import {
@@ -84,6 +84,7 @@ interface Usage {
 }
 
 interface Attempt {
+  quotaAtStart?: string;
   remote?: Omit<Ticket, "output">;
   observedEffort?: string;
   permissionsDenied?: number;
@@ -339,6 +340,11 @@ export async function shutdown() {
     for (const t of run.tasks) {
       if (run.owner === Deno.pid && !TERMINAL.has(t.state)) {
         t.cancelRequested = true;
+        if (t.state === "queued") {
+          t.state = "cancelled";
+          publish(run, t);
+          save(run, true);
+        }
         controllers.get(t)?.abort();
         await killTree(t.pid);
       }
@@ -1180,6 +1186,7 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
       break;
   }
   const env: Record<string, string> = { ...cleanEnv() };
+  if (t.engine === "kimi" && Deno.env.get("KIMI_CODE_API_KEY")) env.KIMI_CODE_API_KEY = Deno.env.get("KIMI_CODE_API_KEY")!;
   if (nestedAllowed()) env.DS_WORKERS_DEPTH = String(workerDepth() + 1);
   return {
     cmd,
@@ -1278,6 +1285,7 @@ async function cloudWorker(run: Run, t: Task, a: Attempt, resume: boolean) {
     return parent.attempts.at(-1)?.resultText?.slice(0, 4000) ?? "";
   }) : [];
   const prompt = cloudPrompt({ ...t, cloud: config }, reports, t.cloudFeedback);
+  if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
   t.cloudFeedback = undefined;
   const controller = new AbortController();
   controllers.set(t, controller);
@@ -1328,7 +1336,7 @@ async function cloudWorker(run: Run, t: Task, a: Attempt, resume: boolean) {
     controllers.delete(t);
     a.endedAt = Date.now();
   }
-  t.state = t.cancelRequested ? "cancelled" : t.timedOut ? "timeout" : "finishing";
+  t.state = "finishing";
   if (t.timedOut) t.error ??= "Timed out. Requested remote cancellation for " + handle;
   await finish(run, t, a);
 }
@@ -1378,7 +1386,7 @@ async function acpWorker(run: Run, t: Task, a: Attempt, spec: EngineSpec, prompt
     clearTimeout(timer);
     a.endedAt = Date.now();
   }
-  t.state = t.cancelRequested ? "cancelled" : t.timedOut ? "timeout" : "finishing";
+  t.state = "finishing";
   if (t.timedOut) t.error = "ACP worker timed out. Partial changes are kept on the branch.";
   await finish(run, t, a);
 }
@@ -1400,6 +1408,12 @@ async function runWorker(run: Run, t: Task) {
   }
   if (t.role || t.dependsOn?.length) input += "\n\n## Collaboration contract\n" + handoff(run, t);
   const a: Attempt = { engine: t.engine, requestedModel: t.model, n: t.attempts.length + 1, startedAt: Date.now() };
+  if (run.quotaPolicy && run.quotaPolicy !== "off") {
+    const q = await quotaFor(t.engine, t.model);
+    const shared = q.windows.filter((w) => !w.bucket || w.bucket === "codex");
+    a.quotaAtStart = shared.length ? shared.map((w) => w.label + " " + w.remainingPercent + "%").join(" / ") : q.status;
+    if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
+  }
   t.attempts.push(a);
   t.pendingInput = undefined;
   t.resume = false;
@@ -1482,8 +1496,8 @@ async function runWorker(run: Run, t: Task) {
   t.pid = undefined;
   a.endedAt = Date.now();
   a.exitCode = status.code;
-  t.state = t.cancelRequested ? "cancelled" : t.timedOut ? "timeout" : "finishing";
-  if (t.state === "timeout") t.error = `Timed out after ${t.timeoutMin} min; partial work is kept on the branch.`;
+  t.state = "finishing";
+  if (t.timedOut) t.error = `Timed out after ${t.timeoutMin} min; partial work is kept on the branch.`;
   notify();
   await finish(run, t, a);
 }
@@ -1513,7 +1527,9 @@ async function finish(run: Run, t: Task, a: Attempt) {
     log("record failed", run.id, t.id, recordError);
     t.error = `${t.error ? t.error + " " : ""}${recordError}`;
   }
-  if (t.state !== "finishing") return;
+  // Do not wake wait/cleanup on a terminal state until the checkpoint has finished.
+  if (t.cancelRequested) { t.state = "cancelled"; return; }
+  if (t.timedOut) { t.state = "timeout"; return; }
   const workerOk = a.exitCode === 0 && a.isError !== true;
   if (t.verify && !recordError && !t.cancelRequested && !stopping) {
     t.verifyResult = await runCheck(t.verify, t.worktree, join(runDir(run.id), `${t.id}.verify.txt`), (pid) => (t.pid = pid));
@@ -1753,6 +1769,14 @@ export function panelSnapshot(): PanelSnapshot {
       const counts: Record<PanelPhase, number> = { working: 0, resting: 0, done: 0, failed: 0 };
       const tasks: PanelTask[] = run.tasks.map((t) => {
         const { phase, label } = panelPhase(t);
+        const latest = t.attempts.at(-1);
+        const details = [
+          latest?.quotaAtStart ? "启动时剩余额度 " + latest.quotaAtStart : "",
+          latest?.observedEffort ? "确认档位 " + latest.observedEffort : "",
+          latest?.permissionsDenied ? "已拒绝 " + latest.permissionsDenied + " 次授权" : "",
+          latest?.remote ? "云端 " + latest.remote.state : "",
+          latest?.remote?.acusConsumed != null ? latest.remote.acusConsumed + " ACU" : "",
+        ];
         const next = pendingPanelSettings(run, t);
         const pendingSandbox = next && "sandbox" in next ? sandboxVocab(next.sandbox) : sandboxVocab(t.sandbox);
         const nextSettings = next && (next.model !== t.model || next.effort !== t.effort || pendingSandbox !== sandboxVocab(t.sandbox))
@@ -1769,7 +1793,7 @@ export function panelSnapshot(): PanelSnapshot {
           turns: t.state === "running" ? t.progress.turns : t.attempts.at(-1)?.turns ?? t.progress.turns ?? 0,
           tools: t.progress.tools,
           elapsedMs: t.attempts.length ? taskTime(t) : 0,
-          now: [t.role, t.dependsOn?.length ? "← " + t.dependsOn.join(", ") : "", t.verdict, nowText(t)].filter(Boolean).join(" · "),
+          now: [t.role, t.dependsOn?.length ? "← " + t.dependsOn.join(", ") : "", t.verdict, nowText(t), ...details].filter(Boolean).join(" · "),
           ...(t.progress.lastText ? { lastText: t.progress.lastText } : {}),
           changed: t.changed?.length ?? 0,
           verify: t.verifyResult ? (t.verifyResult.ok ? "passed" : "failed") : t.verify && TERMINAL.has(t.state) ? "skipped" : null,
@@ -2212,6 +2236,7 @@ function renderResults(run: Run, tasks: Task[], includeDiff: boolean, max: numbe
       out.push(`ACP: ${last.resumed ? "resumed" : "new session"} · model ${last.model ?? "unreported"} · effort ${last.observedEffort ?? "unreported"} · permissions declined ${last.permissionsDenied}`);
     }
     if (last?.remote) out.push("Cloud receipt: " + JSON.stringify(last.remote));
+    if (last?.quotaAtStart) out.push("Remaining quota at launch: " + last.quotaAtStart);
     if (t.error) out.push(`Problem: ${t.error}`);
     if (!TERMINAL.has(t.state)) {
       out.push(`Still ${t.state}: ${nowText(t)}`, "");
@@ -2326,6 +2351,10 @@ async function doRetry(a: RetryInput): Promise<string> {
 }
 
 export async function cancel(a: { runId: string; taskIds?: string[] }): Promise<string> {
+  return await mutations.run(() => doCancel(a));
+}
+
+async function doCancel(a: { runId: string; taskIds?: string[] }) {
   const run = await getRun(a.runId);
   const tasks = a.taskIds?.length ? a.taskIds.map((id) => getTask(run, id)) : run.tasks;
   const hit: string[] = [];
@@ -2585,7 +2614,7 @@ async function doCleanup(a: { runId: string; force?: boolean; deleteLogs?: boole
     throw new Error(`Work not landed yet: ${unlanded.map((t) => t.id).join(", ")}. Land it first, or pass force: true to delete those branches anyway.`);
   }
   if (busy.length) {
-    await cancel({ runId: run.id });
+    await doCancel({ runId: run.id });
     for (let i = 0; i < 40 && run.tasks.some((t) => ACTIVE.has(t.state)); i++) await new Promise((r) => setTimeout(r, 250));
   }
   if (run.tasks.some((t) => ACTIVE.has(t.state))) throw new Error("Workers still shutting down; retry cleanup after they stop.");

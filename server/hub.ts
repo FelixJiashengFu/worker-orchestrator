@@ -12,23 +12,43 @@ const host = "127.0.0.1";
 const dir = join(STATE_HOME, "hub");
 const discovery = join(dir, "hub.json");
 const encoder = new TextEncoder();
-const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'" };
+const headers = {
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'",
+};
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
 const error = (status: number, message: string) => json({ error: message }, status);
-const proof = (token: string, challenge: string) => createHmac("sha256", token).update("hub-v1:" + challenge).digest("hex");
+const proof = (token: string, challenge: string) =>
+  createHmac("sha256", token).update("hub-v1:" + challenge).digest("hex");
 function same(a: string, b: string) {
   const input = encoder.encode(a), expected = encoder.encode(b);
   return input.length === expected.length && timingSafeEqual(input, expected);
 }
 export type Progress = (done: number, total: number, message: string) => void;
-export type Call = (name: string, args: Row, progress?: Progress, client?: string, signal?: AbortSignal) => Promise<string>;
+export type Call = (
+  name: string,
+  args: Row,
+  progress?: Progress,
+  client?: string,
+  signal?: AbortSignal,
+) => Promise<string>;
 
-interface Discovery { port: number; pid: number; token: string; version: string }
-function address(port: number) { return "http://" + host + ":" + port; }
+interface Discovery {
+  port: number;
+  pid: number;
+  token: string;
+  version: string;
+}
+function address(port: number) {
+  return "http://" + host + ":" + port;
+}
 function readDiscovery(): Discovery {
   const record: Discovery = JSON.parse(Deno.readTextFileSync(discovery));
-  if (!Number.isInteger(record.port) || record.port < 1 || record.port > 65535 ||
-    typeof record.token !== "string" || !/^[0-9a-f]{64}$/.test(record.token)) {
+  if (
+    !Number.isInteger(record.port) || record.port < 1 || record.port > 65535 ||
+    typeof record.token !== "string" || !/^[0-9a-f]{64}$/.test(record.token)
+  ) {
     throw new Error("Invalid Hub discovery record");
   }
   return record;
@@ -41,7 +61,7 @@ export function useHub() {
   return mode !== "auto" || exists(discovery);
 }
 
-const clientId = crypto.randomUUID();
+const clientId = Deno.args[0] === "--call" ? (Deno.env.get("DS_WORKERS_CLIENT_ID") || "cli") : crypto.randomUUID();
 async function connect() {
   let hub: Discovery;
   try {
@@ -50,7 +70,9 @@ async function connect() {
     // discovery secret before sending credentials, prompts or tool arguments.
     const nonce = randomBytes(24).toString("hex");
     const response = await fetch(address(hub.port) + "/v1/challenge", {
-      headers: { "x-worker-challenge": nonce }, redirect: "error", signal: AbortSignal.timeout(3000),
+      headers: { "x-worker-challenge": nonce },
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
     });
     const signed = response.headers.get("x-worker-proof") ?? "";
     await response.body?.cancel();
@@ -63,7 +85,9 @@ async function connect() {
 
 async function request(path: string, init: RequestInit, version?: string) {
   const hub = await connect();
-  if (version && hub.version !== version) throw new Error("Client and Hub versions differ. Restart the Hub from this plugin.");
+  if (version && hub.version !== version) {
+    throw new Error("Client and Hub versions differ. Restart the Hub from this plugin.");
+  }
   const headers = new Headers(init.headers);
   headers.set("authorization", "Bearer " + hub.token);
   headers.set("x-worker-client", clientId);
@@ -78,15 +102,19 @@ async function request(path: string, init: RequestInit, version?: string) {
 export async function hubControl(stop: boolean) {
   if (workerDepth()) throw new Error("Worker processes cannot manage the Hub");
   const response = await request(stop ? "/v1/stop" : "/v1/health", {
-    method: stop ? "POST" : "GET", signal: AbortSignal.timeout(10_000),
+    method: stop ? "POST" : "GET",
+    signal: AbortSignal.timeout(10_000),
   });
   return await response.text();
 }
 
 export async function proxy(version: string, name: string, args: Row, progress?: Progress) {
+  if (workerDepth()) throw new Error("Worker processes cannot use the admin Hub");
   const response = await request("/v1/tools/" + encodeURIComponent(name), {
-    method: "POST", headers: { "content-type": "application/json", accept: "application/x-ndjson" },
-    body: JSON.stringify(args), signal: AbortSignal.timeout(3_720_000),
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+    body: JSON.stringify(args),
+    signal: AbortSignal.timeout(3_720_000),
   }, version);
   let buffer = "", result: string | undefined;
   for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
@@ -131,6 +159,7 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
   if (workerDepth()) throw new Error("Worker processes cannot start the Hub");
   Deno.mkdirSync(dir, { recursive: true, mode: 0o700 });
   using lock = Deno.openSync(join(dir, "hub.lock"), { create: true, write: true, read: true, mode: 0o600 });
+  if (typeof lock.tryLockSync !== "function") throw new Error("Hub requires Deno 2.7 or newer");
   if (!lock.tryLockSync(true)) throw new Error("Hub already running for this DS_WORKERS_HOME");
   const token = randomBytes(32).toString("hex");
   const notices = new Notifications(dir);
@@ -139,28 +168,31 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
   const signal = new AbortController();
   let port = 0, closing = false, active = 0;
   const stop = () => {
-    if (closing) return;
     closing = true;
     signal.abort();
   };
   const signals = ["SIGINT", "SIGTERM", "SIGBREAK"] as const;
-  const streaming = (req: Request, invoke: (p: Progress) => Promise<string>) => {
+  const streaming = (disconnected: AbortSignal, invoke: (p: Progress) => Promise<string>) => {
     let closed = false;
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         const send = (frame: Row) => {
-          if (closed || req.signal.aborted) return;
+          if (closed || disconnected.aborted) return;
           controller.enqueue(encoder.encode(JSON.stringify(frame) + "\n"));
         };
         const progress: Progress = (done, total, message) => send({ progress: { done, total, message } });
         invoke(progress).then((result) => send({ result }), (e) => send({ error: (e as Error).message }))
-          .finally(() => { if (!closed) controller.close(); }).catch(() => {});
+          .finally(() => {
+            if (!closed) controller.close();
+          }).catch(() => {});
       },
-      cancel() { closed = true; },
+      cancel() {
+        closed = true;
+      },
     });
     return new Response(stream, { headers: { ...headers, "content-type": "application/x-ndjson" } });
   };
-  async function handle(req: Request) {
+  async function handle(req: Request, info: Deno.ServeHandlerInfo) {
     const url = new URL(req.url);
     const hostHeader = req.headers.get("host");
     if (hostHeader !== host + ":" + port || req.headers.has("origin") || req.headers.has("sec-fetch-site")) {
@@ -173,18 +205,27 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
     }
     if (!same(req.headers.get("authorization") ?? "", "Bearer " + token)) return error(401, "Unauthorized");
     if (closing) return error(503, "Hub is closing");
+    const disconnected = new AbortController();
+    const close = () => disconnected.abort();
+    info.completed.then(close, close);
+    const requestSignal = AbortSignal.any([disconnected.signal, signal.signal]);
     if (req.method === "GET") {
       if (url.pathname === "/v1/health") {
         return json({ version, pid: Deno.pid, active: H.hasActiveRuns(), calls: active, webhooks: notices.status() });
       }
-      if (url.pathname === "/v1/events") return notices.subscribe(req.signal, req.headers.get("last-event-id"));
+      if (url.pathname === "/v1/events") return notices.subscribe(requestSignal, req.headers.get("last-event-id"));
       if (url.pathname === "/v1/sessions") {
         try {
-          return json(await H.sessions({
-            runId: url.searchParams.get("runId") || undefined,
-            limit: Number(url.searchParams.get("limit") ?? 50), offset: Number(url.searchParams.get("offset") ?? 0),
-          }));
-        } catch { return error(400, "Check runId, limit and offset"); }
+          return json(
+            await H.sessions({
+              runId: url.searchParams.get("runId") || undefined,
+              limit: Number(url.searchParams.get("limit") ?? 50),
+              offset: Number(url.searchParams.get("offset") ?? 0),
+            }),
+          );
+        } catch {
+          return error(400, "Check runId, limit and offset");
+        }
       }
       if (url.pathname === "/v1/tools") return json({ tools: toolNames });
       return error(404, "Unknown endpoint");
@@ -192,6 +233,7 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
     if (req.method !== "POST") return error(405, "Expected POST");
     if (url.pathname === "/v1/stop") {
       if (H.hasActiveRuns() || active) return error(409, "Hub is busy. Wait for workers or cancel them first.");
+      closing = true;
       setTimeout(stop, 20);
       return json({ stopping: true });
     }
@@ -207,24 +249,34 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
       return error(400, "Only dispatch accepts an Idempotency-Key");
     }
     const args = await readJson(req.body, 8 * 1024 * 1024).catch(() => null);
-    if (!args || typeof args !== "object" || Array.isArray(args)) return error(400, "Expected a JSON object up to 8 MiB");
+    if (!args || typeof args !== "object" || Array.isArray(args)) {
+      return error(400, "Expected a JSON object up to 8 MiB");
+    }
     const input = object(args);
     const invoke = async (progress?: Progress) => {
       if (closing) throw new Error("Hub is shutting down");
       active++;
       try {
-        const execute = () => call(name, input, progress, client, AbortSignal.any([req.signal, signal.signal]));
+        const execute = () => call(name, input, progress, client, requestSignal);
         return await (key ? requests.run(client + ":" + key, input, execute) : execute());
-      } finally { active--; }
+      } finally {
+        active--;
+      }
     };
-    if (req.headers.get("accept") === "application/x-ndjson") return streaming(req, invoke);
-    try { return json({ result: await invoke() }); }
-    catch (e) { return error(422, (e as Error).message); }
+    if (req.headers.get("accept") === "application/x-ndjson") return streaming(requestSignal, invoke);
+    try {
+      return json({ result: await invoke() });
+    } catch (e) {
+      return error(422, (e as Error).message);
+    }
   }
   try {
     await H.loadRuns();
     const server = Deno.serve({
-      hostname: host, port: 0, onListen() {}, signal: signal.signal,
+      hostname: host,
+      port: 0,
+      onListen() {},
+      signal: signal.signal,
       onError: () => error(500, "Hub request failed"),
     }, handle);
     port = server.addr.port;
@@ -233,16 +285,22 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
     Deno.writeTextFileSync(tmp, JSON.stringify(info), { createNew: true, mode: 0o600 });
     Deno.renameSync(tmp, discovery);
     for (const sig of signals) {
-      try { Deno.addSignalListener(sig, stop); } catch { /* OS-specific */ }
+      try {
+        Deno.addSignalListener(sig, stop);
+      } catch { /* OS-specific */ }
     }
     log("Worker Hub ready", address(port), "pid", Deno.pid);
     await server.finished;
   } finally {
     stop();
     for (const sig of signals) {
-      try { Deno.removeSignalListener(sig, stop); } catch { /* OS-specific */ }
+      try {
+        Deno.removeSignalListener(sig, stop);
+      } catch { /* OS-specific */ }
     }
-    try { if (readDiscovery().token === token) Deno.removeSync(discovery); } catch { /* missing */ }
+    try {
+      if (readDiscovery().token === token) Deno.removeSync(discovery);
+    } catch { /* missing */ }
     await shutdown();
     unsubscribe();
     await notices.close();

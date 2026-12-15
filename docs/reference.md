@@ -34,7 +34,7 @@ flowchart TD
 - **冲突有标准流程**：集成冲突停在集成 worktree 里，改完 `continue`；落地时你在 dispatch 之后改过的文件自动三方合并，合不了的给冲突标记和 `.harness-incoming` 副本，并逐项报告。
 - **保留工作现场**：`retry` 默认续接同一个工人对话（含它的上下文），失败的检查输出自动附上；也可以按授权切换引擎和模型。
 - **沙箱隔离**（`dsh` 引擎）：每个工人独立的 `DSH_HOME` 和 `workspace-write` 沙箱，只能写自己的 worktree；无人值守时需要人工审批的操作自动拒绝。
-- **多引擎混合派发**（见[模型与档位选择](engines.md)）：九种内置引擎（`dsh`、`claude`、`muse`、`codex`、`gemini`、`opencode`、`zcode`、`kimi`、`minimax`）加自定义引擎，每个任务可单独指定引擎、模型和推理档位；run 级引擎只是默认，第二波也可以加入别的引擎。派发前先用 `engines` 工具看清这台机器上有什么。
+- **多引擎混合派发**（见[模型与档位选择](engines.md)）：9 种本地 CLI、[10 个 ACP 预设与两个云端引擎](bridge.md)，也支持自定义引擎，每个任务可单独指定引擎、模型和推理档位；run 级引擎只是默认，第二波也可以加入别的引擎。派发前先用 `engines` 工具看清这台机器上有什么。
 - **嵌套调度**：跑在 `claude` / `claude-api` / `codex` 引擎上的工人自己也能拿到 harness 工具再分发子工人（深度上限默认 3，`DS_WORKERS_NESTED=off` 可关）；调研和复核任务不注入嵌套工具。
 - **五宿主一套服务**：Claude Code、DSH、Antigravity、Codex、OpenCode 共用 `~/.deepseek-harness`，每个 run 记下驱动它的服务进程，另一个宿主只会提示不会接管。
 
@@ -166,12 +166,15 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 | 工具 | 作用 |
 |---|---|
+| [`sessions`](bridge.md#本机-hub) | 按运行、偏移量和条数列出任务、引擎、会话 ID 与尝试次数，不返回提示词或代码 |
+| [`quota`](bridge.md#额度检测) | 按引擎查询余额、剩余比例、重置时间和读数来源。支持刷新缓存 |
+| [`cloud`](bridge.md#云端会话) | 显式管理 Cursor Cloud 和 Devin 会话、报告和远端分支。与本地 Git 集成分开 |
 | `compose` | 离线生成 `jury`、`replicate`、`specialists` 三类可编辑的派工参数 |
 | `plan` | 检查完整任务图、输入依赖与文件重叠。给出最先可启动的任务与关键路径 |
 | `insights` | 查看一个 run 的通过与未测结果、框架记录的重试、报告用量及审核缺口 |
 | `compare` | 对照两组外部验收结果，报告配对通过率差、区间、精确检验与成本覆盖 |
-| `dispatch` | 额外支持 `dependsOn`、`role`、`priority`、`engineLimits`、`maxTokens`、`requireReview` 与 `strictScope`。[参数和示例](collaboration.md)。启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（run 级默认引擎，九种内置或自定义 id，如 `codex`；**只是默认**，可用任务内的 `engine` 逐任务覆盖、混合派发，第二波也可加入别的引擎）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](engines.md)，指向别家引擎的限定拒绝）、每个任务可单独带 `engine` / `model` / `effort`、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
-| `engines` | 列出本机引擎清单：每个引擎的规格要点（id、binary/env、模型与档位形态）以及二进制是否找到、实际路径。派发前先查这个，别派给不存在的引擎 |
+| `dispatch` | 额外支持 `quotaPolicy`、`dependsOn`、`role`、`priority`、`engineLimits`、`maxTokens`、`requireReview` 与 `strictScope`。[参数和示例](collaboration.md)。启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（run 级默认引擎，内置或自定义 id，如 `codex`；**只是默认**，可用任务内的 `engine` 逐任务覆盖、混合派发，第二波也可加入别的引擎）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](engines.md)，指向别家引擎的限定拒绝）、每个任务可单独带 `engine` / `model` / `effort`、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
+| `engines` | 列出内置与自定义引擎、程序路径和云端配置情况。仅在 `includeQuota: true` 时查询服务商额度 |
 | `wait` | [分批复核](#分批复核)可在一次调用中取回新结果。默认阻塞等待，`all` 等全部完成，`any` 等到有新任务完成就返回，方便边跑边审。返回状态表、墙钟时间、工人总耗时和 token 用量 |
 | `status` | 查看某个 run 的状态；省略参数列出最近的运行 |
 | `result` | 工人报告、改动文件、越界文件、检查结果，以及 diff（截断显示，另给完整 patch 路径） |
@@ -230,7 +233,10 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 | 变量 | 默认值 | 作用 |
 |---|---|---|
-| `DS_WORKERS_ENGINE` | 自动探测：`dsh` → `claude` → `muse` → `codex` → `gemini` → `opencode` → `zcode` → `kimi` | 默认的工人引擎（九种内置 id 或自定义引擎 id；只是默认，任务的 `engine` 可覆盖。Antigravity 只是调度方，Codex / OpenCode 既是调度方也是同名引擎） |
+| `DS_WORKERS_HUB` | `auto` | 在连接时发现本机 Hub。可选 `required` 或 `off` |
+| `DS_WORKERS_CLOUD` | 关闭 | 只有 `on` 且任务授权并配置服务商凭据时才允许云端调用 |
+| `DS_WORKERS_QUOTA_COMMANDS` | 无 | 由本机用户配置的额度查询程序，见[连接说明](bridge.md#额度检测) |
+| `DS_WORKERS_ENGINE` | 自动探测：`dsh` → `claude` → `muse` → `codex` → `gemini` → `opencode` → `zcode` → `kimi` | 默认的工人引擎（内置 id 或自定义引擎 id；只是默认，任务的 `engine` 可覆盖。Antigravity 只是调度方，Codex / OpenCode 既是调度方也是同名引擎） |
 | `DS_WORKERS_DSH` | Windows: `%LOCALAPPDATA%\Programs\DeepSeek Harness`；其余平台: PATH 与常见安装位置（含 macOS 的 `/Applications/DeepSeek Harness.app`） | DSH 的位置（目录、可执行文件或 macOS 的 `.app` 包） |
 | `DS_WORKERS_HOME` | `~/.deepseek-harness` | 存放 worktree、日志和状态 |
 | `DS_WORKERS_MAX_PARALLEL` | `12` | 每个服务进程内同时运行的工人上限（每个 run 默认 6 个）；非数字或 ≤0 时回退到 12 |

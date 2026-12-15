@@ -1,0 +1,27 @@
+{
+  "maxParallel": 2,
+  "tasks": [
+    {
+      "id": "contract",
+      "role": "research",
+      "engine": "muse-acp",
+      "model": "",
+      "prompt": "Read the public interface and describe its contract with file and line references. Do not edit files."
+    },
+    {
+      "id": "edge",
+      "role": "research",
+      "engine": "codex",
+      "model": "",
+      "prompt": "Find one boundary case in the public interface. Give a minimal example. Do not edit files."
+    },
+    {
+      "id": "compare",
+      "role": "research",
+      "engine": "claude-acp",
+      "model": "",
+      "dependsOn": ["contract", "edge"],
+      "prompt": "Check the findings against the repository and explain any disagreements. Do not edit files."
+    }
+  ]
+}

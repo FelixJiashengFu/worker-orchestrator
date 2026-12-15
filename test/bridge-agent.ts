@@ -21,7 +21,10 @@ for await (const line of createInterface({ input: stdin, crlfDelay: Infinity }))
   const reply = (data: unknown) => send({ id, result: data });
   switch (method) {
     case "initialize":
-      if (Deno.args.includes("bad")) { reply({ protocolVersion: 98 }); break; }
+      if (Deno.args.includes("bad")) {
+        reply({ protocolVersion: 98 });
+        break;
+      }
       assert.equal(params.protocolVersion, 1);
       assert.deepEqual(params.clientCapabilities, {});
       reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
@@ -57,9 +60,17 @@ for await (const line of createInterface({ input: stdin, crlfDelay: Infinity }))
       }
       message("other session content", "other-session");
       event({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "private" } });
-      send({ id: 800, method: "session/request_permission", params: { sessionId,
-        options: [{ kind: "allow_always", optionId: "always" }, { kind: "allow_once", optionId: "once" },
-          { kind: "reject_once", optionId: "deny" }] } });
+      send({
+        id: 800,
+        method: "session/request_permission",
+        params: {
+          sessionId,
+          options: [{ kind: "allow_always", optionId: "always" }, { kind: "allow_once", optionId: "once" }, {
+            kind: "reject_once",
+            optionId: "deny",
+          }],
+        },
+      });
       break;
     case "session/cancel":
       Deno.writeTextFileSync("cancelled", params.sessionId);
@@ -74,9 +85,15 @@ for await (const line of createInterface({ input: stdin, crlfDelay: Infinity }))
         assert.equal(Deno.readTextFileSync("demo").trimEnd(), "retry");
         message("\nVERDICT: PASS");
       }
-      send({ id: promptId, result: { stopReason: input.includes("refuse task") ? "refusal" : "end_turn",
-        usage: { inputTokens: 30, outputTokens: 4, cachedReadTokens: 2 } } });
+      send({
+        id: promptId,
+        result: {
+          stopReason: input.includes("refuse task") ? "refusal" : "end_turn",
+          usage: { inputTokens: 30, outputTokens: 4, cachedReadTokens: 2 },
+        },
+      });
       break;
-    default: throw new Error("unexpected method " + method);
+    default:
+      throw new Error("unexpected method " + method);
   }
 }

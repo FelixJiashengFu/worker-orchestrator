@@ -9,22 +9,38 @@ export function eventSignature(secret: string, timestamp: string, body: string) 
   return "sha256=" + createHmac("sha256", secret).update(timestamp + "." + body).digest("hex");
 }
 
-interface Hook { url: string; secret: string; target: string }
+interface Hook {
+  url: string;
+  secret: string;
+  target: string;
+}
 function webhook(): Hook | undefined {
   const raw = Deno.env.get("DS_WORKERS_WEBHOOK_URL");
   if (!raw) return;
   const secret = Deno.env.get("DS_WORKERS_WEBHOOK_SECRET");
-  if (!secret || encoder.encode(secret).length < 32) throw new Error("Webhook signing needs a secret of at least 32 bytes");
+  if (!secret || encoder.encode(secret).length < 32) {
+    throw new Error("Webhook signing needs a secret of at least 32 bytes");
+  }
   let u: URL;
-  try { u = new URL(raw); } catch { throw new Error("Invalid webhook URL"); }
-  if (u.username || u.password || u.hash || u.search ||
-    !(u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "127.0.0.1"))) {
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error("Invalid webhook URL");
+  }
+  if (
+    u.username || u.password || u.hash || u.search ||
+    !(u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "127.0.0.1"))
+  ) {
     throw new Error("Use a trusted HTTPS webhook or 127.0.0.1 with no userinfo, query or fragment");
   }
   return { url: u.href, secret, target: createHash("sha256").update(u.href).digest("hex") };
 }
 
-interface Entry { event: TaskEvent; attempts: number; target: string }
+interface Entry {
+  event: TaskEvent;
+  attempts: number;
+  target: string;
+}
 export class Notifications {
   #history: TaskEvent[] = [];
   #subscribers = new Set<(event?: TaskEvent) => void>();
@@ -45,7 +61,9 @@ export class Notifications {
         if (item.target !== this.#hook.target || item.event.id + ".json" !== file.name) continue;
         if (item.attempts >= 4) this.#failures++;
         else this.#pending.push(item);
-      } catch { log("Unreadable webhook receipt"); }
+      } catch {
+        log("Unreadable webhook receipt");
+      }
     }
     this.#drain();
   }
@@ -62,7 +80,9 @@ export class Notifications {
     this.#pending.push(item);
     this.#drain();
   }
-  #file(item: Entry) { return join(this.#queue, item.event.id + ".json"); }
+  #file(item: Entry) {
+    return join(this.#queue, item.event.id + ".json");
+  }
   #write(item: Entry) {
     const path = this.#file(item);
     Deno.writeTextFileSync(path + ".tmp", JSON.stringify(item), { mode: 0o600 });
@@ -71,9 +91,15 @@ export class Notifications {
   #drain() {
     while (!this.#abort.signal.aborted && this.#active.size < 4 && this.#pending.length) {
       const item = this.#pending.shift()!;
-      const work = this.#deliver(item).catch(() => { this.#failures++; log("Webhook delivery failed", item.event.id); });
+      const work = this.#deliver(item).catch(() => {
+        this.#failures++;
+        log("Webhook delivery failed", item.event.id);
+      });
       this.#active.add(work);
-      work.finally(() => { this.#active.delete(work); this.#drain(); });
+      work.finally(() => {
+        this.#active.delete(work);
+        this.#drain();
+      });
     }
   }
   async #deliver(item: Entry) {
@@ -83,7 +109,11 @@ export class Notifications {
       if (item.attempts) {
         await new Promise<void>((resolve) => {
           const timer = setTimeout(end, 1000 * 2 ** (item.attempts - 1));
-          function end() { clearTimeout(timer); signal.removeEventListener("abort", end); resolve(); }
+          function end() {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", end);
+            resolve();
+          }
           signal.addEventListener("abort", end, { once: true });
         });
       }
@@ -91,14 +121,25 @@ export class Notifications {
       const timestamp = String(Math.floor(Date.now() / 1000));
       let ok = false;
       try {
-        const resp = await fetch(hook.url, { method: "POST", redirect: "error", body,
+        const resp = await fetch(hook.url, {
+          method: "POST",
+          redirect: "error",
+          body,
           signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-          headers: { "content-type": "application/json", "x-worker-event": item.event.id,
-            "x-worker-timestamp": timestamp, "x-worker-signature": eventSignature(hook.secret, timestamp, body) } });
+          headers: {
+            "content-type": "application/json",
+            "x-worker-event": item.event.id,
+            "x-worker-timestamp": timestamp,
+            "x-worker-signature": eventSignature(hook.secret, timestamp, body),
+          },
+        });
         ok = resp.ok;
         await resp.body?.cancel();
       } catch { /* no request or response data in logs */ }
-      if (ok) { Deno.removeSync(this.#file(item)); return; }
+      if (ok) {
+        Deno.removeSync(this.#file(item));
+        return;
+      }
       if (signal.aborted) return;
       item.attempts++;
       this.#write(item);
@@ -116,10 +157,15 @@ export class Notifications {
             controller.close();
             return;
           }
-          controller.enqueue(encoder.encode("id: " + event.id + "\nevent: task\ndata: " + JSON.stringify(event) + "\n\n"));
+          controller.enqueue(
+            encoder.encode("id: " + event.id + "\nevent: task\ndata: " + JSON.stringify(event) + "\n\n"),
+          );
         };
         const stop = () => update();
-        dispose = () => { this.#subscribers.delete(update); signal.removeEventListener("abort", stop); };
+        dispose = () => {
+          this.#subscribers.delete(update);
+          signal.removeEventListener("abort", stop);
+        };
         this.#subscribers.add(update);
         signal.addEventListener("abort", stop, { once: true });
         controller.enqueue(encoder.encode(": ready\n\n"));

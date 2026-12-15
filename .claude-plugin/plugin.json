@@ -1,8 +1,8 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "deepseek-harness",
-  "version": "0.9.0",
-  "description": "Deliver large, splittable coding tasks faster: run several multi-engine coding agents (DeepSeek, Muse, Codex, Gemini, OpenCode, ZCode, Kimi, MiniMax and custom engines) in parallel git worktrees, then review, integrate and land their work.",
+  "version": "0.10.0",
+  "description": "Coordinate CLI and ACP workers in isolated Git worktrees. Check provider allowances, share runs through a local Hub and route authorized tasks to Cursor Cloud or Devin.",
   "author": {
     "name": "Jiasheng Fu",
     "url": "https://github.com/FelixJiashengFu"

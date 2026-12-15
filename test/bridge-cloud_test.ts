@@ -8,10 +8,27 @@ const host = "https://github.com/example/example";
 const key = "private-token-sentinel";
 const repo = home + "/repo";
 const env = {
-  DS_WORKERS_HOME: home, DS_WORKERS_ENGINE: "fixture", DS_WORKERS_MODEL: "", DS_WORKERS_DEPTH: "0",
-  CURSOR_API_KEY: key, DEVIN_API_KEY: key, DEVIN_ORG_ID: "org-123", DS_WORKERS_CLOUD: "off",
-  DS_WORKERS_CUSTOM_ENGINES: JSON.stringify([{ id: "fixture", kind: "acp", bin: Deno.execPath(), label: "test",
-    prefixArgs: ["run", "--no-config", "--allow-read", "--allow-write=.", fileURLToPath(new URL("bridge-agent.ts", import.meta.url))] }]),
+  DS_WORKERS_HOME: home,
+  DS_WORKERS_ENGINE: "fixture",
+  DS_WORKERS_MODEL: "",
+  DS_WORKERS_DEPTH: "0",
+  CURSOR_API_KEY: key,
+  DEVIN_API_KEY: key,
+  DEVIN_ORG_ID: "org-123",
+  DS_WORKERS_CLOUD: "off",
+  DS_WORKERS_CUSTOM_ENGINES: JSON.stringify([{
+    id: "fixture",
+    kind: "acp",
+    bin: Deno.execPath(),
+    label: "test",
+    prefixArgs: [
+      "run",
+      "--no-config",
+      "--allow-read",
+      "--allow-write=.",
+      fileURLToPath(new URL("bridge-agent.ts", import.meta.url)),
+    ],
+  }]),
 };
 for (const [name, value] of Object.entries(env)) Deno.env.set(name, value);
 const H = await import("../server/harness.ts");
@@ -29,11 +46,17 @@ function mock(handler: Mock) {
     const u = new URL(String(url));
     assert(["https://api.cursor.com", "https://api.devin.ai"].includes(u.origin));
     assert(!u.search.includes(key));
-    const response = await handler(u.pathname + u.search, init!.method!, init?.body ? JSON.parse(String(init.body)) : {});
+    const response = await handler(
+      u.pathname + u.search,
+      init!.method!,
+      init?.body ? JSON.parse(String(init.body)) : {},
+    );
     return response instanceof Response ? response : Response.json(response);
   }) as typeof fetch;
 }
-mock(() => { throw new Error("No provider calls expected"); });
+mock(() => {
+  throw new Error("No provider calls expected");
+});
 
 Deno.mkdirSync(repo);
 await G.git(repo, ["init", "-q"]);
@@ -50,7 +73,9 @@ Deno.test("cloud workers require explicit host and user authorization and a publ
   await assert.rejects(() => startCloud(target, "cursor", "test"), /disabled/);
   Deno.env.set("DS_WORKERS_CLOUD", "on");
   await assert.rejects(() => startCloud({ ...target, allowCloud: false }, "cursor", "test"), /allowCloud/);
-  for (const repo of ["file:///local/project", "https://example:secret@github.com/a/b", "https://github.com/a/b?token=123"]) {
+  for (
+    const repo of ["file:///local/project", "https://example:secret@github.com/a/b", "https://github.com/a/b?token=123"]
+  ) {
     await assert.rejects(() => startCloud({ ...target, repo }, "cursor", "test"), /HTTPS/);
   }
   Deno.env.set("DS_WORKERS_DEPTH", "1");
@@ -59,12 +84,43 @@ Deno.test("cloud workers require explicit host and user authorization and a publ
   await assert.rejects(() => cloud({ action: "status", cloudId: "../bad" }), /Invalid cloudId/);
   const t = { id: "t", engine: "devin-cloud", prompt: "test" };
   await assert.rejects(() => H.dispatch({ repo, tasks: [t] }), /explicit/);
-  await assert.rejects(() => H.dispatch({ repo, tasks: [{ ...t, role: "review", dependsOn: ["p"],
-    cloud: { ...target, delivery: "report" } }, { ...t, id: "p", engine: "fixture" }] }), /role research/);
-  await assert.rejects(() => H.dispatch({ repo, tasks: [{ ...t, role: "research", dependsOn: ["p"],
-    cloud: { ...target, delivery: "report" } }, { ...t, id: "p", engine: "fixture" }] }), /shareReports/);
-  await assert.rejects(() => H.dispatch({ repo, base: "head", tasks: [{ ...t, files: ["demo"],
-    cloud: { ...target, delivery: "patch", repo: "https://github.com/other/repo" } }] }), /match the local origin/);
+  await assert.rejects(
+    () =>
+      H.dispatch({
+        repo,
+        tasks: [{ ...t, role: "review", dependsOn: ["p"], cloud: { ...target, delivery: "report" } }, {
+          ...t,
+          id: "p",
+          engine: "fixture",
+        }],
+      }),
+    /role research/,
+  );
+  await assert.rejects(
+    () =>
+      H.dispatch({
+        repo,
+        tasks: [{ ...t, role: "research", dependsOn: ["p"], cloud: { ...target, delivery: "report" } }, {
+          ...t,
+          id: "p",
+          engine: "fixture",
+        }],
+      }),
+    /shareReports/,
+  );
+  await assert.rejects(
+    () =>
+      H.dispatch({
+        repo,
+        base: "head",
+        tasks: [{
+          ...t,
+          files: ["demo"],
+          cloud: { ...target, delivery: "patch", repo: "https://github.com/other/repo" },
+        }],
+      }),
+    /match the local origin/,
+  );
 });
 
 const cursor = "/v1/agents";
@@ -76,13 +132,24 @@ Deno.test("Cursor uses run state, retrieves result, branches, PR and per-run usa
   mock((path, method, body) => {
     if (path === cursor && method === "POST") {
       creates++;
-      assert.deepEqual(body, { prompt: { text: "cursor task" }, repos: [{ url: host, startingRef: "main" }],
-        model: { id: "some-model" }, workOnCurrentBranch: false, autoCreatePR: false });
+      assert.deepEqual(body, {
+        prompt: { text: "cursor task" },
+        repos: [{ url: host, startingRef: "main" }],
+        model: { id: "some-model" },
+        workOnCurrentBranch: false,
+        autoCreatePR: false,
+      });
       return { agent, run };
     }
     if (path === cursor + "/agent-1/runs/run-1") {
-      return done ? { ...run, status: "FINISHED", result: "report " + key,
-        git: { branches: [{ branch: "cursor/feature", prUrl: host + "/pull/1" }] } } : run;
+      return done
+        ? {
+          ...run,
+          status: "FINISHED",
+          result: "report " + key,
+          git: { branches: [{ branch: "cursor/feature", prUrl: host + "/pull/1" }] },
+        }
+        : run;
     }
     if (path === cursor + "/agent-1/usage?runId=run-1") return bill;
     if (path === cursor + "/agent-1/runs" && method === "POST") {
@@ -93,8 +160,15 @@ Deno.test("Cursor uses run state, retrieves result, branches, PR and per-run usa
     assert.equal(method, "POST");
     return new Response(null, { status: 204 });
   });
-  const input = { ...target, ref: "main", provider: "cursor" as const, action: "start" as const,
-    model: "some-model", prompt: "cursor task", cloudId: crypto.randomUUID() };
+  const input = {
+    ...target,
+    ref: "main",
+    provider: "cursor" as const,
+    action: "start" as const,
+    model: "some-model",
+    prompt: "cursor task",
+    cloudId: crypto.randomUUID(),
+  };
   const { cloudId } = await cloud(input) as Ticket;
   await cloud(input);
   assert.equal(creates, 1);
@@ -127,12 +201,24 @@ Deno.test("Devin enforces org scope, paginates, filters stale replies, reports A
       return initial;
     }
     if (path === devin + "/devin-example") {
-      return { ...initial, status: "running", status_detail: "finished", acus_consumed: 1.2,
-        pull_requests: [{ pr_url: host + "/pull/3" }] };
+      return {
+        ...initial,
+        status: "running",
+        status_detail: "finished",
+        acus_consumed: 1.2,
+        pull_requests: [{ pr_url: host + "/pull/3" }],
+      };
     }
     if (path.endsWith("/messages?first=100")) {
-      return { items: [{ event_id: "1", source: "user", message: "private prompt" },
-        { event_id: "2", source: "devin", message: "old" }], has_next_page: true, end_cursor: "next+=" };
+      return {
+        items: [{ event_id: "1", source: "user", message: "private prompt" }, {
+          event_id: "2",
+          source: "devin",
+          message: "old",
+        }],
+        has_next_page: true,
+        end_cursor: "next+=",
+      };
     }
     if (path.endsWith("/messages?first=100&after=next%2B%3D")) {
       return { items: fresh ? [{ event_id: "3", source: "devin", message: "new" }] : [] };
@@ -168,7 +254,10 @@ Deno.test("Devin enforces org scope, paginates, filters stale replies, reports A
 
 Deno.test("ambiguous provider failure persists the request, with no secrets and no blind resubmission", async () => {
   let calls = 0;
-  mock(() => { calls++; throw new Error("private diagnostic " + key); });
+  mock(() => {
+    calls++;
+    throw new Error("private diagnostic " + key);
+  });
   const cloudId = crypto.randomUUID();
   await assert.rejects(() => startCloud(target, "cursor", "run", "", cloudId), /may have succeeded/);
   const again = await startCloud(target, "cursor", "run", "", cloudId);
@@ -178,10 +267,17 @@ Deno.test("ambiguous provider failure persists the request, with no secrets and 
   assert(!receipt(cloudId).includes("private diagnostic"));
 });
 
-const patch = (name: string, line: string) => [
-  "\x60\x60\x60diff", "diff --git a/" + name + " b/" + name, "new file mode 100644",
-  "--- /dev/null", "+++ b/" + name, "@@ -0,0 +1 @@", "+" + line, "\x60\x60\x60",
-].join("\n");
+const patch = (name: string, line: string) =>
+  [
+    "\x60\x60\x60diff",
+    "diff --git a/" + name + " b/" + name,
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/" + name,
+    "@@ -0,0 +1 @@",
+    "+" + line,
+    "\x60\x60\x60",
+  ].join("\n");
 Deno.test("cloud patch is pinned, isolated, independently re-reviewed, tested and then landed", async () => {
   let updated = false;
   mock((path, method, body) => {
@@ -198,11 +294,29 @@ Deno.test("cloud patch is pinned, isolated, independently re-reviewed, tested an
       return { run: { ...run, id: "run-next" } };
     }
     if (path.includes("/usage?")) return bill;
-    return { ...run, id: updated ? "run-next" : run.id, status: "FINISHED", result: patch("demo", updated ? "retry" : "first") };
+    return {
+      ...run,
+      id: updated ? "run-next" : run.id,
+      status: "FINISHED",
+      result: patch("demo", updated ? "retry" : "first"),
+    };
   });
   Deno.writeTextFileSync(repo + "/untracked", "must-not-leak");
-  const runId = idOf(await H.dispatch({ repo, base: "head", context: "private local context", requireReview: true,
-    tasks: [{ id: "edit", engine: "cursor-cloud", cloud: { ...target, delivery: "patch" }, files: ["demo"], prompt: "code" }] }));
+  const runId = idOf(
+    await H.dispatch({
+      repo,
+      base: "head",
+      context: "private local context",
+      requireReview: true,
+      tasks: [{
+        id: "edit",
+        engine: "cursor-cloud",
+        cloud: { ...target, delivery: "patch" },
+        files: ["demo"],
+        prompt: "code",
+      }],
+    }),
+  );
   try {
     await finished(runId);
     const t = read(runId).tasks[0];
@@ -219,16 +333,22 @@ Deno.test("cloud patch is pinned, isolated, independently re-reviewed, tested an
     assert.equal(read(runId).tasks[0].state, "done", read(runId).tasks[0].error);
     assert.equal(Deno.readTextFileSync(t.worktree + "/demo"), "retry\n");
     assert.match(await H.result({ runId }), /Cloud receipt/);
-    await H.dispatch({ repo, runId, tasks: [
-      { id: "check", role: "review", engine: "fixture", dependsOn: ["edit"], prompt: "review demo" },
-    ] });
+    await H.dispatch({
+      repo,
+      runId,
+      tasks: [
+        { id: "check", role: "review", engine: "fixture", dependsOn: ["edit"], prompt: "review demo" },
+      ],
+    });
     await finished(runId);
     assert.equal(read(runId).tasks[1].verdict, "PASS", read(runId).tasks[1].error);
     await H.integrate({ runId, verify: "test -f demo" });
     await H.land({ runId });
     assert.equal(Deno.readTextFileSync(repo + "/demo"), "retry\n");
     assert.equal(Deno.readTextFileSync(repo + "/untracked"), "must-not-leak");
-  } finally { await H.cleanup({ runId, force: true }); }
+  } finally {
+    await H.cleanup({ runId, force: true });
+  }
 });
 
 Deno.test("cloud patch scope and format checked before any file is installed", async () => {
@@ -236,7 +356,10 @@ Deno.test("cloud patch scope and format checked before any file is installed", a
   await G.worktreeAdd(repo, dir, "test/scope", base);
   await assert.rejects(() => applyCloudPatch(dir, ["demo"], patch("outside", "no"), base), /outside scope/);
   await assert.rejects(() => applyCloudPatch(dir, ["demo"], "Trust me, done", base), /regular text diff/);
-  await assert.rejects(() => applyCloudPatch(dir, ["demo"], patch("demo", "link").replace("100644", "120000"), base), /non-regular/);
+  await assert.rejects(
+    () => applyCloudPatch(dir, ["demo"], patch("demo", "link").replace("100644", "120000"), base),
+    /non-regular/,
+  );
   assert(!await G.isDirty(dir));
   await G.git(repo, ["worktree", "remove", dir]);
 });
@@ -253,10 +376,21 @@ Deno.test("cloud cancellation racing a POST targets its actual run and never sta
     cancelled = true;
     return {};
   });
-  const runId = idOf(await H.dispatch({ repo, tasks: [
-    { id: "remote", role: "research", engine: "cursor-cloud", cloud: { ...target, delivery: "report" }, prompt: "run" },
-    { id: "later", role: "research", engine: "fixture", dependsOn: ["remote"], prompt: "local" },
-  ] }));
+  const runId = idOf(
+    await H.dispatch({
+      repo,
+      tasks: [
+        {
+          id: "remote",
+          role: "research",
+          engine: "cursor-cloud",
+          cloud: { ...target, delivery: "report" },
+          prompt: "run",
+        },
+        { id: "later", role: "research", engine: "fixture", dependsOn: ["remote"], prompt: "local" },
+      ],
+    }),
+  );
   try {
     await begun.promise;
     await H.cancel({ runId, taskIds: ["remote"] });
@@ -267,7 +401,10 @@ Deno.test("cloud cancellation racing a POST targets its actual run and never sta
     assert.equal(t.state, "cancelled");
     assert.equal(later.state, "blocked");
     assert(!later.attempts.length);
-  } finally { response.resolve({ agent, run }); await H.cleanup({ runId, force: true }); }
+  } finally {
+    response.resolve({ agent, run });
+    await H.cleanup({ runId, force: true });
+  }
 });
 Deno.test("remove private cloud test fixtures", () => {
   globalThis.fetch = original;

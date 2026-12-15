@@ -27,33 +27,63 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
   const receiver = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (req) => {
     const body = await req.text();
     const mac = createHmac("sha256", key).update(req.headers.get("x-worker-timestamp") + "." + body).digest("hex");
-    if (!body.includes("secret assignment") && req.headers.get("x-worker-signature") === "sha256=" + mac &&
-      JSON.parse(body).id === req.headers.get("x-worker-event")) received.push(body);
+    if (
+      !body.includes("secret assignment") && req.headers.get("x-worker-signature") === "sha256=" + mac &&
+      JSON.parse(body).id === req.headers.get("x-worker-event")
+    ) received.push(body);
     return new Response(null, { status: received.length === 1 ? 503 : 204 });
   });
   const env = {
-    DS_WORKERS_HOME: scratch, DS_WORKERS_HUB: "required", DS_WORKERS_PANEL: "0", DS_WORKERS_DEPTH: "0",
-    DS_WORKERS_ENGINE: "fixture", DS_WORKERS_MODEL: "", DS_WORKERS_WEBHOOK_SECRET: key,
+    DS_WORKERS_HOME: scratch,
+    DS_WORKERS_HUB: "required",
+    DS_WORKERS_PANEL: "0",
+    DS_WORKERS_DEPTH: "0",
+    DS_WORKERS_ENGINE: "fixture",
+    DS_WORKERS_MODEL: "",
+    DS_WORKERS_WEBHOOK_SECRET: key,
     DS_WORKERS_WEBHOOK_URL: "http://127.0.0.1:" + receiver.addr.port + "/receive",
-    DS_WORKERS_CUSTOM_ENGINES: JSON.stringify([{ id: "fixture", label: "echo", kind: "acp", bin: Deno.execPath(),
-      prefixArgs: ["run", "--no-config", "--allow-read", "--allow-write=.", fileURLToPath(new URL("bridge-agent.ts", import.meta.url))] }]),
+    DS_WORKERS_CUSTOM_ENGINES: JSON.stringify([{
+      id: "fixture",
+      label: "echo",
+      kind: "acp",
+      bin: Deno.execPath(),
+      prefixArgs: [
+        "run",
+        "--no-config",
+        "--allow-read",
+        "--allow-write=.",
+        fileURLToPath(new URL("bridge-agent.ts", import.meta.url)),
+      ],
+    }]),
   };
-  const boot = () => new Deno.Command(Deno.execPath(), {
-    args: [...base, "--hub"], env, stdin: "null", stdout: "null", stderr: "inherit",
-  }).spawn();
+  const boot = () =>
+    new Deno.Command(Deno.execPath(), {
+      args: [...base, "--hub"],
+      env,
+      stdin: "null",
+      stdout: "null",
+      stderr: "inherit",
+    }).spawn();
   const control = (arg: string) => exec(Deno.execPath(), [...base, arg], { env, timeoutMs: 10_000 });
   const record = scratch + "/hub/hub.json";
   const ready = () => {
-    try { return !!JSON.parse(Deno.readTextFileSync(record)).token; } catch { return false; }
+    try {
+      return !!JSON.parse(Deno.readTextFileSync(record)).token;
+    } catch {
+      return false;
+    }
   };
-  const proxy = (name: string, args: Row) => withPeer({ cmd: Deno.execPath(), args: base, env: { ...cleanEnv(), ...env },
-    signal: AbortSignal.timeout(15_000) }, async (peer) => {
-    await peer.request("initialize", { protocolVersion: "2025-06-18" });
-    const answer = await peer.request("tools/call", { name, arguments: args });
-    const text = String(list(answer.content)[0].text);
-    assert(!answer.isError, text);
-    return text;
-  });
+  const proxy = (name: string, args: Row) =>
+    withPeer(
+      { cmd: Deno.execPath(), args: base, env: { ...cleanEnv(), ...env }, signal: AbortSignal.timeout(15_000) },
+      async (peer) => {
+        await peer.request("initialize", { protocolVersion: "2025-06-18" });
+        const answer = await peer.request("tools/call", { name, arguments: args });
+        const text = String(list(answer.content)[0].text);
+        assert(!answer.isError, text);
+        return text;
+      },
+    );
   let child = boot();
   let stopped = false;
   try {
@@ -78,7 +108,11 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
     const stream = await fetch(root + "events", { headers: auth, signal: abort.signal });
     const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
     assert.match((await reader.read()).value!, /ready/);
-    const started = await proxy("dispatch", { repo, engine: "fixture", tasks: [{ id: "test", prompt: "hold turn secret assignment" }] });
+    const started = await proxy("dispatch", {
+      repo,
+      engine: "fixture",
+      tasks: [{ id: "test", prompt: "hold turn secret assignment" }],
+    });
     const runId = started.match(/run (\S+);/)![1];
     const status = await proxy("status", { runId });
     assert.match(status, /running|preparing/);
@@ -95,10 +129,12 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
     await until(() => received.length >= 2);
     assert.equal(received[0], received[1]);
     assert(!received[0].includes(token));
-    const dispatch = (prompt: string) => http("tools/dispatch", {
-      method: "POST", headers: { ...auth, "content-type": "application/json", "idempotency-key": "dedupe" },
-      body: JSON.stringify({ repo, engine: "fixture", tasks: [{ id: "check", prompt }] }),
-    });
+    const dispatch = (prompt: string) =>
+      http("tools/dispatch", {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json", "idempotency-key": "dedupe" },
+        body: JSON.stringify({ repo, engine: "fixture", tasks: [{ id: "check", prompt }] }),
+      });
     const [a, b] = await Promise.all([dispatch("inspect"), dispatch("inspect")]);
     assert.equal(a.status, 200);
     assert.equal(a.body.result, b.body.result);
@@ -108,10 +144,12 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
     const [left, right] = await Promise.all([proxy("wait", query), proxy("wait", query)]);
     for (const report of [left, right]) assert.match(report, /fixture false deny/);
     assert.equal(JSON.parse(await proxy("sessions", {})).total, 2);
-    const review = () => http("tools/wait", {
-      method: "POST", headers: { ...auth, "content-type": "application/json", "x-worker-client": "steady" },
-      body: JSON.stringify(query),
-    });
+    const review = () =>
+      http("tools/wait", {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json", "x-worker-client": "steady" },
+        body: JSON.stringify(query),
+      });
     assert.match((await review()).body.result, /fixture false deny/);
     assert.match((await review()).body.result, /No new results/);
     const stop = await control("--hub-stop");
@@ -130,7 +168,9 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
     stopped = true;
   } finally {
     if (!stopped) {
-      try { child.kill("SIGKILL"); } catch { /* already stopped */ }
+      try {
+        child.kill("SIGKILL");
+      } catch { /* already stopped */ }
       await child.status;
     }
     await receiver.shutdown();
