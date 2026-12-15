@@ -7,7 +7,7 @@
 
 import { allEngines, BUILTIN_ENGINES, type EngineSpec } from "./engines.ts";
 import { panelSnapshot, setPanelWorkerSettings } from "./harness.ts";
-import { EFFORT_TIERS, log, MUSE_MODEL_ALIASES, resolveWorkerModel } from "./util.ts";
+import { cleanEnv, EFFORT_TIERS, log, MUSE_MODEL_ALIASES, resolveWorkerModel } from "./util.ts";
 
 export interface PanelInfo {
   port: number;
@@ -37,7 +37,7 @@ function openBrowser(url: string): boolean {
       : Deno.build.os === "darwin"
       ? ["open", [url]]
       : ["xdg-open", [url]];
-    new Deno.Command(cmd, { args, stdout: "null", stderr: "null", stdin: "null" }).spawn();
+    new Deno.Command(cmd, { args, env: cleanEnv(), clearEnv: true, stdout: "null", stderr: "null", stdin: "null" }).spawn();
     return true;
   } catch {
     return false;

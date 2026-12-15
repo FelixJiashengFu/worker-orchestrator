@@ -1,6 +1,7 @@
 // DeepSeek Harness MCP server (stdio, newline-delimited JSON-RPC, no dependencies).
 
 import { core } from "./core.ts";
+import { quotas } from "./quota.ts";
 import { knownEngineIds, presentEngines } from "./engines.ts";
 import * as H from "./harness.ts";
 import { ensurePanel, shutdownPanel } from "./panel.ts";
@@ -85,6 +86,7 @@ const TOOLS = [
       type: "object",
       properties: {
         ...policyFields,
+        quotaPolicy: { type: "string", enum: ["off", "warn", "block"], description: "Opt in to provider quota probes before launch and retry. Default off. Block only rejects confirmed exhaustion. Unknown never means zero." },
         repo: str("Absolute path inside the git repository to work on."),
         tasks: {
           type: "array",
@@ -126,6 +128,15 @@ const TOOLS = [
       },
       required: ["repo", "tasks"],
     },
+  },
+  {
+    name: "quota",
+    description: "Read remaining allowance, time windows, balances and reset times. Uses provider APIs or signed-in CLIs, never runs a model. Unsupported probes report unknown. No effect on routing.",
+    inputSchema: { type: "object", properties: {
+      engines: strArr("Engine IDs to check. Omit to check all configured engines."),
+      refresh: { type: "boolean", description: "Bypass completed cache entries." },
+      model: str("Optional exact model for a single engine with per-model limits."),
+    }, additionalProperties: false },
   },
   {
     name: "engines",
@@ -282,6 +293,8 @@ async function callTool(name: string, args: any, progressToken: unknown): Promis
       }
       return text;
     }
+    case "quota":
+      return JSON.stringify(await quotas(args), null, 2);
     case "engines":
       return presentEngines().map((e) =>
         `${e.id} — ${e.label} [available: ${e.available ? e.path ?? "installed" : "not found"}] default-model: ${e.defaultModel ?? "(CLI default)"}${e.notes ? ` — ${e.notes}` : ""}`

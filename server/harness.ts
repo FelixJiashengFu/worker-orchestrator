@@ -7,6 +7,7 @@
 
 import { fileURLToPath } from "node:url";
 import { runAcp } from "./acp.ts";
+import { invalidateQuota, preflight, type QuotaPolicy } from "./quota.ts";
 import { type Assignment, core, type Pin, type Plan, type Policy } from "./core.ts";
 import { dirname } from "node:path";
 import {
@@ -177,6 +178,7 @@ interface Integration {
 }
 
 export interface Run extends Policy {
+  quotaPolicy?: QuotaPolicy;
   id: string;
   repo: string;
   createdAt: number;
@@ -934,6 +936,7 @@ async function prepareInputs(run: Run, t: Task) {
 
 async function startTask(run: Run, t: Task) {
   notify();
+  const before = t.attempts.length;
   try {
     await prepareInputs(run, t);
     if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
@@ -957,6 +960,7 @@ async function startTask(run: Run, t: Task) {
     t.error = String((e as Error).message ?? e);
     log("task failed", run.id, t.id, t.error);
   } finally {
+    if (t.attempts.length !== before) invalidateQuota(t.engine);
     t.pid = undefined;
     t.seen = false;
     save(run, true);
@@ -1266,6 +1270,8 @@ async function runWorker(run: Run, t: Task) {
   // its launch, and generic/muse workers need none here.
   const key = kind === "dsh" || kind === "claude" ? await deepseekKey() : "";
   const settingsChanged = applyPanelSettings(run, t);
+  await preflight(run.quotaPolicy, t.engine, t.model);
+  if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
   const wasResuming = !!(t.resume && t.sessionId);
   const resume = wasResuming && !settingsChanged;
   let input = t.pendingInput ?? taskPrompt(t);
@@ -1696,6 +1702,7 @@ export interface TaskSpecInput extends Assignment {
 }
 
 export interface DispatchInput extends Policy {
+  quotaPolicy?: QuotaPolicy;
   repo: string;
   tasks: TaskSpecInput[];
   runId?: string;
@@ -1787,6 +1794,13 @@ async function doDispatch(a: DispatchInput): Promise<string> {
   run.engineLimits = a.engineLimits ?? run.engineLimits;
   run.requireReview = a.requireReview ?? run.requireReview;
   run.strictScope = a.strictScope ?? run.strictScope;
+  if (a.quotaPolicy !== undefined && !["off", "warn", "block"].includes(a.quotaPolicy)) {
+    throw new Error("quotaPolicy must be off, warn or block");
+  }
+  if (run.quotaPolicy === "block" && a.quotaPolicy && a.quotaPolicy !== "block") {
+    throw new Error("A later wave cannot disable quota blocking");
+  }
+  run.quotaPolicy = a.quotaPolicy ?? run.quotaPolicy;
   if (a.permissionMode) {
     if (!["acceptEdits", "bypassPermissions"].includes(a.permissionMode)) throw new Error("permissionMode must be acceptEdits or bypassPermissions");
     run.permissionMode = a.permissionMode;
@@ -1832,6 +1846,10 @@ async function doDispatch(a: DispatchInput): Promise<string> {
   const preview = schedule(run, a.tasks.map((s,i) => ({ ...s, engine: taskEngines[i] })));
   warnings.push(...preview.warnings);
   for (const eng of waveEngines) await probeEngine(eng);
+  if (run.quotaPolicy && run.quotaPolicy !== "off") {
+    const checks = taskEngines.map((engine, i) => preflight(run.quotaPolicy, engine, taskModels[i]));
+    for (const note of new Set(await Promise.all(checks))) if (note) warnings.push(note);
+  }
   run.engine ??= taskEngines[0];
   ensureDir(runDir(run.id));
   if ((a.maxTurns || a.tasks.some((s) => s.maxTurns)) && taskEngines.some((e) => {
@@ -2093,6 +2111,7 @@ async function doRetry(a: { runId: string; taskId: string; feedback: string; eng
   const switched = nextEngine !== t.engine;
   const model = switched || a.model !== undefined ? resolveEngineModel(nextEngine, a.model) : undefined;
   if (switched) await probeEngine(nextEngine);
+  const quotaNote = await preflight(run.quotaPolicy, nextEngine, model ?? pendingPanelSettings(run, t)?.model ?? t.model);
   if (run.tasks.some((x) => x.dependsOn?.includes(t.id) && ACTIVE.has(x.state))) {
     throw new Error("Wait for active downstream tasks before retrying " + t.id);
   }
@@ -2126,7 +2145,8 @@ async function doRetry(a: { runId: string; taskId: string; feedback: string; eng
   run.owner = Deno.pid;
   save(run, true);
   pump();
-  return `Task ${t.id} queued again (${fresh ? "fresh session" : `resuming session ${t.sessionId}`}).\n\n${statusText(run)}`;
+  return (quotaNote ? "Warning: " + quotaNote + "\n" : "") +
+    `Task ${t.id} queued again (${fresh ? "fresh session" : `resuming session ${t.sessionId}`}).\n\n${statusText(run)}`;
 }
 
 export async function cancel(a: { runId: string; taskIds?: string[] }): Promise<string> {

@@ -78,8 +78,8 @@ export async function exec(
   const child = new Deno.Command(cmd, {
     args,
     cwd: o.cwd,
-    env: o.env,
-    clearEnv: o.clearEnv,
+    env: o.clearEnv ? o.env : { ...cleanEnv(), ...o.env },
+    clearEnv: true,
     stdin: o.input !== undefined ? "piped" : "null",
     stdout: "piped",
     stderr: "piped",
