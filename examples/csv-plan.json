@@ -1,0 +1,53 @@
+{
+  "workflow": "adaptive",
+  "maxParallel": 2,
+  "engineLimits": {
+    "codex": 1,
+    "muse": 1
+  },
+  "maxTokens": 120000,
+  "strictScope": true,
+  "requireReview": true,
+  "tasks": [
+    {
+      "id": "edge",
+      "engine": "muse",
+      "model": "muse-ember-1.1",
+      "role": "research",
+      "prompt": "Find the smallest input that demonstrates how quoted commas are handled. Include the expected fields and leave the files unchanged."
+    },
+    {
+      "id": "contract",
+      "engine": "codex",
+      "model": "",
+      "role": "research",
+      "prompt": "Inspect the callers and tests. Report the accepted inputs, return types and compatibility requirements. Leave the files unchanged."
+    },
+    {
+      "id": "patch",
+      "role": "synthesize",
+      "engine": "codex",
+      "model": "",
+      "dependsOn": [
+        "edge",
+        "contract"
+      ],
+      "files": [
+        "src/csv.rs",
+        "tests/csv.rs"
+      ],
+      "prompt": "Reproduce the failing case and add a regression test. Fix the CSV parser without changing its public interface. Cite both reports."
+    },
+    {
+      "id": "audit",
+      "role": "review",
+      "engine": "muse",
+      "model": "muse-ember-1.1",
+      "dependsOn": [
+        "patch"
+      ],
+      "prompt": "Review the actual diff. Check quoted commas, empty fields and escaped quotes. Cite a source line or reproducible result. Request a revision if evidence is missing."
+    }
+  ],
+  "requireAcceptance": true
+}

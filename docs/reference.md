@@ -19,7 +19,12 @@ flowchart TD
     T --> R
     R -->|需要交付代码| I["integrate · 合并并检查"]
     I -->|未通过| T
-    I -->|通过| L["land · 预览后写回未提交的改动"]
+    I -->|通过| G{"需要最终验收？"}
+    G -->|是| E["acceptance · 同一提交的独立复核、CI 和运行验证"]
+    G -->|否| L["land · 预览后写回未提交的改动"]
+    E -->|证据有效且通过| L
+    E -->|缺项或过期| H["补齐证据或重新集成"]
+    H --> E
     L --> C["cleanup · 清理分支与工作树"]
     R -->|只交报告| C
 ```
@@ -36,7 +41,7 @@ flowchart TD
 - **沙箱隔离**（`dsh` 引擎）：每个工人独立的 `DSH_HOME` 和 `workspace-write` 沙箱，只能写自己的 worktree；无人值守时需要人工审批的操作自动拒绝。
 - **多引擎混合派发**（见[模型与档位选择](engines.md)）：9 种本地 CLI、[10 个 ACP 预设与两个云端引擎](bridge.md)，也支持自定义引擎，每个任务可单独指定引擎、模型和推理档位；run 级引擎只是默认，第二波也可以加入别的引擎。派发前先用 `engines` 工具看清这台机器上有什么。
 - **嵌套调度**：跑在 `claude` / `claude-api` / `codex` 引擎上的工人自己也能拿到 harness 工具再分发子工人（深度上限默认 3，`DS_WORKERS_NESTED=off` 可关）；调研和复核任务不注入嵌套工具。
-- **五宿主一套服务**：Claude Code、DSH、Antigravity、Codex、OpenCode 共用 `~/.deepseek-harness`，每个 run 记下驱动它的服务进程，另一个宿主只会提示不会接管。
+- **多窗口协作**。Claude Code、DSH、Antigravity、Codex、OpenCode 默认共用 `~/.deepseek-harness`。本地独立进程保留各自运行的控制权。需要多个客户端管理同一批任务时，请先[启动共享 Hub](bridge.md#本机-hub)。
 
 ## 快速开始
 
@@ -44,7 +49,8 @@ flowchart TD
 2. 调度方先把共享接口/桩/测试写好（不用提交），按**互不重叠的文件**拆成 3–8 个任务，用一次 `dispatch` 分给不同工人；每个任务可单独选引擎、工人模型与推理档位，不同任务可以用不同引擎（见[模型与档位选择](engines.md)）。
 3. 工人跑的时候，调度方自己做没分出去的部分；用 `wait`（`mode: "any"`）边完成边审。
 4. 审不过的用 `retry` 带具体反馈返工；全部合格后 `integrate`（有冲突就地解决并 `continue`）。
-5. `land` 把结果写回工作区（未提交）→ 你在真实工作区跑测试、看 `git diff` → 满意再提交 → `cleanup` 收尾。
+5. 如果 `requireAcceptance` 已开启，按[验收步骤](workflow.md#同一版本上的三项验收)核对集成提交的独立复核、CI 和运行验证。待 `ready` 为真再继续。
+6. 先用 `land` 的 `dryRun: true` 预览，再写回工作区。运行测试并查看 `git diff`，自行决定是否提交。确认无需保留工作树后再 `cleanup`。
 
 下面是混合引擎派工示例（一次 dispatch 调用里，三个任务各用一种引擎，文档任务等待接口实现）：
 
@@ -86,7 +92,15 @@ flowchart TD
 
 ## 工人面板
 
-调度方第一次成功发出 `dispatch` 时，harness 服务会自动在本机弹出工人面板（浏览器打开 `http://127.0.0.1:37421/`；`dispatch` 的回复里也带面板地址，随时可再打开）。面板每秒刷新，逐个 run 展示每名工人的情况。
+默认情况下，首次成功派工时服务会在浏览器打开本机面板。实际地址见 `dispatch` 的返回值。面板每秒刷新，最多显示最近八次未清理的运行。
+
+### 复盘与验收
+
+在运行选择器中切换记录，可查看风险原因、返工率、已验证修复、累计等待和耗时最长的工人。开启最终验收时，面板还显示集成提交、代码复核、CI 与运行验证的状态。旧记录没有流程数据时会隐藏该区域。提交变化或审核者重试后，请通过 `acceptance` 的 `status` 操作重新核对版本和缺项。
+
+[查看 0.11.0 离线回放截图](images/acceptance-panel.png) · [验收操作说明](workflow.md#同一版本上的三项验收)
+
+### 任务状态
 
 - **工作中**（蓝色呼吸点）：上工准备、执行中、收尾检查——并显示它此刻在做的事、已用步数/工具次数/耗时；
 - **休息待命**（灰点）：排队等空位、或已结束停在那里的工人；
@@ -95,7 +109,7 @@ flowchart TD
 
 面板只监听 `127.0.0.1`，数据合并所有共用 `~/.deepseek-harness` 的 harness 服务状态（任一宿主发出的任务都看得到，正在跑任务的那个服务的数据最新鲜）。关闭浏览器页不影响工人继续工作，重新打开地址即可。
 
-五个宿主均调用同一个 MCP 服务，并共用同一套浏览器面板。整块面板都使用 [Liquid Glass UI](https://liquidglass.onemorethink.dev/docs)（上游 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)，MIT © 2026 Bilal Abdullah Gürşen，许可证随插件分发在 `server/panel-assets/liquid-glass-LICENSE.txt`）：顶部的概览卡、每张工人卡片、卡片上的「更换模型和档位」按钮和设置弹窗都是官方玻璃组件，以 WebGL2 真实折射渲染。浏览器不支持 WebGL2 或未加载前端脚本时，自动回退为原生面板样式，状态查看和设置保存不受影响。
+五个宿主共用同一套面板。概览、工人列表和设置弹窗使用 [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass)（MIT © 2026 Bilal Abdullah Gürşen）。前端组件未加载时可以使用原生控件。复盘与验收区域由服务端提供的页面脚本渲染。详见[面板开发说明](../panel-ui/README.md)。
 
 ### 调整下一次执行
 
@@ -146,7 +160,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 2. 按**互不重叠的文件**拆成 3 到 8 个任务，每个任务带完整的提示词和 `verify` 命令；
 3. 工人跑的时候，调度方自己做没分出去的部分；
 4. 逐个审核结果，不合格就带具体反馈 `retry`；
-5. `integrate` 后再 `land`，在真实工作区跑测试，然后交给你决定要不要提交。
+5. `integrate` 后按本轮要求完成[最终验收](workflow.md#同一版本上的三项验收)，用 `land` 预览并写回，在真实工作区复验，再决定是否提交。
 
 ## 分批复核
 
@@ -176,7 +190,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | `plan` | 检查完整任务图、输入依赖与文件重叠。给出最先可启动的任务与关键路径 |
 | `insights` | 查看一个 run 的通过与未测结果、框架记录的重试、报告用量及审核缺口 |
 | `compare` | 对照两组外部验收结果，报告配对通过率差、区间、精确检验与成本覆盖 |
-| `dispatch` | 额外支持 `quotaPolicy`、`dependsOn`、`role`、`priority`、`engineLimits`、`maxTokens`、`requireReview` 与 `strictScope`。[参数和示例](collaboration.md)。启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（run 级默认引擎，内置或自定义 id，如 `codex`；**只是默认**，可用任务内的 `engine` 逐任务覆盖、混合派发，第二波也可加入别的引擎）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](engines.md)，指向别家引擎的限定拒绝）、每个任务可单独带 `engine` / `model` / `effort`、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
+| `dispatch` | 支持 [`workflow` 与 `requireAcceptance`](workflow.md)、`quotaPolicy`、`dependsOn`、`role`、`priority`、`engineLimits`、`maxTokens`、`requireReview` 与 `strictScope`。[参数和示例](collaboration.md)。启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（run 级默认引擎，内置或自定义 id，如 `codex`；**只是默认**，可用任务内的 `engine` 逐任务覆盖、混合派发，第二波也可加入别的引擎）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](engines.md)，指向别家引擎的限定拒绝）、每个任务可单独带 `engine` / `model` / `effort`、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
 | `engines` | 列出内置与自定义引擎、程序路径和云端配置情况。仅在 `includeQuota: true` 时查询服务商额度 |
 | `wait` | [分批复核](#分批复核)可在一次调用中取回新结果。默认阻塞等待，`all` 等全部完成，`any` 等到有新任务完成就返回，方便边跑边审。返回状态表、墙钟时间、工人总耗时和 token 用量 |
 | `status` | 查看某个 run 的状态；省略参数列出最近的运行 |

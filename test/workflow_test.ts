@@ -351,4 +351,15 @@ Deno.test("the shipped example explicitly illustrates dependency order vs shared
   assert.match(plan.waiting[0].reason, /Shared files/);
 });
 
+Deno.test("README CSV plan waits for both reports and explicitly requires final acceptance", () => {
+  const example = JSON.parse(Deno.readTextFileSync(new URL("../examples/csv-plan.json", import.meta.url)));
+  const plan = H.plan(example);
+  assert.deepEqual(plan.waves, [["edge", "contract"], ["patch"], ["audit"]]);
+  assert.deepEqual(example.tasks.find((t: { id: string }) => t.id === "patch").dependsOn, plan.start);
+  assert.equal(example.requireReview, true);
+  assert.equal(plan.risk.level, "normal");
+  assert(plan.risk.strictScope && plan.risk.requireAcceptance);
+  assert.equal(H.plan({ ...example, requireAcceptance: false }).risk.requireAcceptance, false);
+});
+
 Deno.test("clean up workflow test repositories", () => Deno.removeSync(state, { recursive: true }));

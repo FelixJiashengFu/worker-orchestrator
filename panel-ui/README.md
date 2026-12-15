@@ -1,83 +1,56 @@
-# panel-ui — Liquid Glass island for the worker panel
+# Worker panel development
 
-Isolated build-time React 19 island that renders the official Liquid Glass
-UI over the whole worker panel: the `GlassCard` overview, one `GlassCard`
-per worker run, `GlassButton` settings buttons on every task row, and the
-`GlassDialog` settings pane. Only this folder is the source/build package;
-the built browser assets are checked in under `server/panel-assets/` and
-need no runtime Node dependencies, CDN or network.
+[中文使用指南](../docs/reference.md#工人面板) · [Worker Orchestrator](../README.en.md#worker-panel) · [0.11.0 panel screenshot](../docs/images/acceptance-panel.png)
 
-## Upstream provenance (verbatim)
+The panel shows local runs, worker settings and evidence for the selected integration commit. Deno serves the page and the checked-in browser assets. Node is only needed when building or verifying the React components.
 
-The six files in `src/components/liquid-glass/` are copied byte for byte
-from the official shadcn registry entries
-<https://liquidglass.onemorethink.dev/r/card.json>,
-<https://liquidglass.onemorethink.dev/r/button.json> and
-<https://liquidglass.onemorethink.dev/r/dialog.json>
-(`dom-snapshot.ts`, `engine.ts`, `glass-card.tsx`, `glass-button.tsx`,
-`glass-dialog.tsx`, `glass-layer.tsx`; the shared engine files are
-identical in every entry). `GlassButton`/`GlassDialog` behaviour comes
-from UI SDK, pinned exactly as the registry entries specify
-(`@ui-sdk/core` + `@ui-sdk/react` `0.1.0-beta.13`) in `package.json`.
-Do not edit the upstream files: customise the glass only through component
-props, `className` and CSS variables, per the kit's rules. Refresh with:
+## Where to make a change
 
-```bash
-npm run fetch   # rewrites the six files + LICENSE from the registries/GitHub
-git diff        # expect upstream changes only
-```
+| Area | Source | Responsibility |
+|---|---|---|
+| Run data | [server/harness.ts](../server/harness.ts) | `panelSnapshot` returns up to eight recent runs that have not been cleaned up. `panelWorkflow` adds risk, retry metrics and acceptance evidence when available. |
+| Page and workflow | [server/panel.ts](../server/panel.ts) | Fetches `GET /api/status` once a second and renders the native fallback, connection mode and workflow section. |
+| Worker overview | [glass-overview.tsx](src/glass-overview.tsx) | Renders counts in `#glass-stage` from `worker-panel-summary`. |
+| Run list | [glass-runs.tsx](src/glass-runs.tsx) | Renders a card per run in `#glass-runs` from `worker-panel-snapshot`. |
+| Task settings | [glass-settings-dialog.tsx](src/glass-settings-dialog.tsx) | Renders `#glass-dialog` and saves model, effort and sandbox choices for the next attempt. |
 
-MIT License, Copyright (c) 2026 Bilal Abdullah Gürşen — see
-`src/components/liquid-glass/LICENSE` (source) and
-`server/panel-assets/liquid-glass-LICENSE.txt` (shipped with the assets).
-The bundle also carries an attribution banner.
+### Review and acceptance
 
-## Build (reproducible, clean install)
+The native `#workflow` section remains visible with or without the React components. It stays hidden if no run contains workflow data. The selector (`#flow-picker`) keeps the selected run across refreshes while that run remains in the snapshot.
 
-Dependencies are pinned exactly in `package.json`; `package-lock.json` is
-checked in. From a clean checkout:
+- `#flow-metrics` shows the retry rate, verified recoveries, total queue time and slowest worker. An em dash indicates a missing measurement.
+- `#flow-gates` shows the audit, CI and runtime results for runs that require final acceptance. `#flow-state` distinguishes conflicts, failed integration checks, stale evidence, pending work and applied changes.
+- `#flow-guidance` identifies the integration commit and relevant risk signals. Use [the acceptance tool](../docs/workflow.en.md) for the full decision. Selecting a run on the page never starts an audit or a check.
 
-```bash
+### Settings and fallback
+
+The [entry point](src/main.tsx) mounts each React component independently. The overview adds `glass-ready` to `#glass-stage`. The run list adds `glass-runs-ready` to the body after the first snapshot. If the bundle fails to load, the native controls remain available.
+
+1. A task button emits `worker-settings-open` with the run and task IDs.
+2. The page looks up the current settings, pending settings and allowed values, then emits `worker-settings-dialog`.
+3. The dialog sends `PUT /api/runs/{runId}/tasks/{taskId}/settings` and triggers `worker-panel-refresh` on success. Saving leaves the current attempt running. The new values apply on the next start or retry.
+
+## Build and verify
+
+Run these commands in `panel-ui/`. To check the committed assets without rebuilding, run only `npm run verify`.
+
+```sh
 npm ci
-npm run build   # vite IIFE -> ../server/panel-assets/liquid-glass.js
-                # tailwindcss -> ../server/panel-assets/liquid-glass.css
 npm run typecheck
+npm run build
 npm run verify
 ```
 
-`node_modules/` is gitignored and never tracked. The Vite library build is
-a standalone IIFE (React 19 included); Tailwind v4 precompiles the utility
-classes the upstream components use plus the island styles in
-`src/glass.css`, so the page needs no Tailwind runtime. `glass.css`
-imports `tailwindcss/theme` as well as `tailwindcss/utilities`: the theme
-layer provides the spacing scale, and with utilities alone every
-spacing-derived utility (`inset-0`, `h-8`, `gap-*`, `px-*`) is silently
-dropped — the dialog pane then sits in the top-left corner instead of the
-middle of the screen. No preflight is imported, so page styles are
-untouched.
+Vite bundles React 19 and the components into [liquid-glass.js](../server/panel-assets/liquid-glass.js). Tailwind v4 compiles [glass.css](src/glass.css) into [liquid-glass.css](../server/panel-assets/liquid-glass.css). Deno serves both under `/assets/`. The page needs no CDN or runtime Tailwind installation.
 
-## Page contract
+Keep both the theme and utilities imports in `glass.css`. The theme supplies the spacing scale used by the dialog. Without it, spacing utilities disappear and the dialog can open in the top-left corner. The stylesheet omits preflight to preserve the native page styles.
 
-The panel page provides the mount point and the asset routes:
+For a manual check, open a panel with an existing run, switch runs, and verify that the selection survives a refresh. Check the native page again with the JS bundle blocked. The [offline screenshot](../docs/images/acceptance-panel.png) shows a test fixture with one retried task and three passing checks.
 
-- `<div id="glass-stage"></div>` where the overview should appear,
-  `<div id="glass-runs"></div>` for the glass run board and
-  `<div id="glass-dialog"></div>` for the glass settings dialog.
-- `GET /assets/liquid-glass.js` and `GET /assets/liquid-glass.css` serving
-  the two checked-in files from `server/panel-assets/`.
-- Live counts: the page dispatches
-  `document.dispatchEvent(new CustomEvent('worker-panel-summary', { detail: { working, resting, done, failed } }))`;
-  the island re-renders the single `GlassCard` (labels 工作中 / 待命 /
-  已完工 / 异常) and starts at zeros before the first event.
-  The page also dispatches `worker-panel-snapshot` with the full status
-  snapshot; the glass board renders one `GlassCard` per run and dispatches
-  `worker-settings-open` from its `GlassButton`s, which the page enriches
-  (current/next values + model and effort options) into
-  `worker-settings-dialog` for the glass dialog; saving there PUTs to the
-  same settings endpoint as the native dialog and fires
-  `worker-panel-refresh`.
-- On mount the island adds the `glass-ready` class to `#glass-stage` so
-  page CSS can suppress the duplicate native summary, and
-  `glass-runs-ready` to `<body>` on the first snapshot so page CSS swaps
-  the native board/dialog for the glass ones. Without the containers (or
-  without this script) the native UI stays as fallback.
+## Upstream code and license
+
+The [Liquid Glass source directory](src/components/liquid-glass/) contains six files from the [card](https://liquidglass.onemorethink.dev/r/card.json), [button](https://liquidglass.onemorethink.dev/r/button.json) and [dialog](https://liquidglass.onemorethink.dev/r/dialog.json) registries. The shared files are `dom-snapshot.ts`, `engine.ts` and `glass-layer.tsx`. The components are `glass-card.tsx`, `glass-button.tsx` and `glass-dialog.tsx`. The [manifest](package.json) pins `@ui-sdk/core` and `@ui-sdk/react` to `0.1.0-beta.13`.
+
+Keep the upstream files unchanged. Customize through props, `className` and CSS variables. For an intentional upstream refresh, `npm run fetch` downloads and replaces the six files and the license. Review `git diff`, rebuild and verify the assets.
+
+MIT License, copyright © 2026 Bilal Abdullah Gürşen. Retain the [source license](src/components/liquid-glass/LICENSE), the [distributed license](../server/panel-assets/liquid-glass-LICENSE.txt) and the attribution banner in the bundle.

@@ -16,6 +16,8 @@
     "server/",
     "deno.json",
     "docs/*.md",
+    "docs/images/",
+    "panel-ui/README.md",
     "examples/",
     "skills/",
     "locale/*.json",

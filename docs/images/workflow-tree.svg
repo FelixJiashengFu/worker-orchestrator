@@ -1,165 +1,99 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="800" height="888" viewBox="0 0 800 888" role="img" lang="zh-CN" aria-labelledby="title desc">
-  <title id="title">调度与工人 · CSV 解析器修复流程</title>
-  <desc id="desc">Codex 核对接口，Muse 找反例。两份报告齐备后，Codex 写补丁，Muse 独立复核。复核和集成检查通过后才能预览并写回。需要修改时由调度方显式重试，产生新版本后重新复核。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 510" width="840" height="510" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">CSV 解析器修复的任务依赖与验收</title>
+  <desc id="desc">edge 和 contract 并行。patch 等两份报告，audit 复核改动。要求返工时显式重试。集成提交通过独立复核、CI 和运行验证后才能预览和写回。</desc>
   <style>
     :root {
       color-scheme: light dark;
-      --bg:#f6f9ff; --frame:#d2ddf4; --dot:#dce5f4; --surface:#fff; --shadow:#172f65;
-      --ink:#172d4e; --muted:#435d82; --rail:#637da8; --junction:#465ed5;
-      --codex:#006e6a; --codexLine:#70bdb6; --codexPale:#dff6f3;
-      --muse:#7435aa; --museLine:#be9be4; --musePale:#f1e7ff;
-      --go:#067150; --goLine:#158361; --goPale:#e3f7ee;
-      --back:#ad3458; --backLine:#be4769; --backPale:#ffedf0;
-      --haze:.14; --shade:.065;
+      --paper: #ffffff;
+      --fill: #f6f8fa;
+      --ink: #1f2328;
+      --sub: #44515f;
+      --line: #afb8c1;
+      --wire: #576675;
+      --accent: #075da9;
+      --error: #a63831;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg:#0d162b; --frame:#2e4066; --dot:#233557; --surface:#152341; --shadow:#000;
-        --ink:#f1f6ff; --muted:#b8c9e4; --rail:#899fc8; --junction:#a8baff;
-        --codex:#6ce2d3; --codexLine:#357e7b; --codexPale:#123f48;
-        --muse:#d9adff; --museLine:#7854a4; --musePale:#382953;
-        --go:#6ee9b5; --goLine:#46c696; --goPale:#103a36;
-        --back:#ff9fb4; --backLine:#f884a0; --backPale:#401f37;
-        --haze:.22; --shade:.23;
+        --paper: #0d1117;
+        --fill: #151b23;
+        --ink: #e6edf3;
+        --sub: #b1bdcb;
+        --line: #465360;
+        --wire: #94a3b2;
+        --accent: #80bbff;
+        --error: #f49489;
       }
     }
-    text {font-family:'Avenir Next','Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;font-size:24px;font-weight:600;fill:var(--ink)}
-    .name {font-size:27px;font-weight:700;fill:currentColor}
-    .code {font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:20px;font-weight:600;fill:var(--muted)}
-    .tag {font-size:20px;fill:currentColor;font-weight:700;text-anchor:middle}
-    .route {fill:none;stroke:currentColor;stroke-width:3.2;stroke-linejoin:round;stroke-linecap:round}
-    .return {color:var(--backLine);stroke-dasharray:7 8}
-    .icon {stroke:currentColor;stroke-width:2.8;stroke-linejoin:round;stroke-linecap:round;fill:none}
-    .panel {fill:var(--surface);stroke-width:1.8}
-    .card-shadow {fill:var(--shadow);opacity:var(--shade)}
+    text { font: 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; fill: var(--ink); }
+    .code, .id { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 18px; }
+    .id { fill: var(--accent); font-weight: 600; }
+    .note { fill: var(--sub); font-size: 16px; }
+    .box, .rule { shape-rendering: crispEdges; }
+    .box { fill: var(--fill); stroke: var(--line); }
+    .rule { fill: none; stroke: var(--line); }
+    .wire { fill: none; stroke: var(--wire); stroke-width: 1.5; }
   </style>
   <defs>
-    <clipPath id="bounds"><rect width="800" height="888" rx="24"/></clipPath>
-    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="12" cy="12" r="1.15" fill="var(--dot)"/>
-    </pattern>
-    <radialGradient id="sky"><stop stop-color="#688eff"/><stop offset="1" stop-color="#688eff" stop-opacity="0"/></radialGradient>
-    <linearGradient id="root" x1="0" x2="1" y1="0" y2=".9">
-      <stop stop-color="#314cc7"/><stop offset="1" stop-color="#5444cb"/>
-    </linearGradient>
-    <path id="tip" d="M-7-10L0 1 7-10Z" fill="currentColor"/>
-    <g id="task"><rect class="card-shadow" y="5" width="336" height="104" rx="19"/><rect class="panel" width="336" height="104" rx="19"/></g>
-    <g id="stage"><rect class="card-shadow" y="5" width="384" height="104" rx="19"/><rect class="panel" width="384" height="104" rx="19"/></g>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0 0L8 4.5 0 9Z" fill="var(--wire)"/>
+    </marker>
   </defs>
-
-  <g clip-path="url(#bounds)">
-    <rect width="800" height="888" fill="var(--bg)"/>
-    <rect width="800" height="888" fill="url(#grid)"/>
-    <ellipse cx="400" cy="0" rx="520" ry="270" fill="url(#sky)" opacity="var(--haze)"/>
+  <rect width="840" height="510" fill="var(--paper)"/>
+  <text class="code" text-anchor="middle" x="420" y="25">plan → dispatch</text>
+  <g class="wire">
+    <path d="M420 35V47M216 47H624"/>
+    <path d="M216 47V64" marker-end="url(#arrow)"/>
+    <path d="M624 47V64" marker-end="url(#arrow)"/>
+    <path d="M216 132V149H624V132"/>
+    <path d="M420 149V165" marker-end="url(#arrow)"/>
   </g>
-  <rect x="1" y="1" width="798" height="886" rx="23" fill="none" stroke="var(--frame)" stroke-width="2"/>
-
-  <!-- Split and join. Both research tasks start from the same snapshot. -->
-  <g color="var(--rail)">
-    <path class="route" d="M400 116V142M200 163V156Q200 142 214 142H586Q600 142 600 156V163"/>
-    <use href="#tip" x="200" y="171"/><use href="#tip" x="600" y="171"/>
-    <path class="route" d="M200 278V291Q200 305 214 305H586Q600 305 600 291V278M400 305V325"/>
-    <use href="#tip" x="400" y="333"/>
-    <path class="route" d="M400 440V482"/>
-    <use href="#tip" x="400" y="490"/>
-    <g color="var(--junction)">
-      <rect x="330" y="125" width="140" height="34" rx="17" fill="var(--surface)" stroke="var(--frame)"/>
-      <text class="tag" x="400" y="149">并行调研</text>
-      <rect x="330" y="288" width="140" height="34" rx="17" fill="var(--surface)" stroke="var(--frame)"/>
-      <text class="tag" x="400" y="312">汇合报告</text>
-    </g>
-    <text x="422" y="473" class="code">Git 提交</text>
+  <g id="edge">
+    <rect class="box" x="18" y="66" width="396" height="66"/>
+    <text class="id" x="36" y="92">edge</text>
+    <text class="note" x="396" y="92" text-anchor="end">Muse</text>
+    <text x="36" y="117">验证 "a,b" 能否解析成一个字段</text>
   </g>
-
-  <!-- One pass route, with explicit feedback to the writer from either check. -->
-  <g color="var(--goLine)">
-    <path class="route" d="M400 596V627H214Q200 627 200 641V657M200 772V802"/>
-    <use href="#tip" x="200" y="665"/><use href="#tip" x="200" y="810"/>
+  <g id="contract">
+    <rect class="box" x="426" y="66" width="396" height="66"/>
+    <text class="id" x="444" y="92">contract</text>
+    <text class="note" x="804" y="92" text-anchor="end">Codex</text>
+    <text x="444" y="117">核对现有接口、调用方和返回类型</text>
   </g>
-  <g color="var(--backLine)">
-    <path class="route return" d="M400 627H586Q600 627 600 641V657M368 720H451M676 666V401Q676 387 662 387H605"/>
-    <use href="#tip" x="600" y="665"/>
-    <use href="#tip" transform="translate(458 720) rotate(-90)"/>
-    <use href="#tip" transform="translate(596 387) rotate(90)"/>
-    <text x="414" y="708" class="tag">失败</text>
-    <rect x="608" y="489" width="136" height="40" rx="20" fill="var(--backPale)"/>
-    <text x="676" y="516" class="tag" style="fill:var(--back)">反馈问题</text>
+  <g id="patch">
+    <rect class="box" x="102" y="167" width="636" height="46"/>
+    <path class="rule" d="M244 167v46"/>
+    <text class="id" x="120" y="196">patch</text>
+    <text x="262" y="196">Codex 修复解析器，补充回归测试</text>
+    <path class="wire" d="M420 213v22" marker-end="url(#arrow)"/>
   </g>
-  <g color="var(--go)">
-    <rect x="254" y="610" width="91" height="34" rx="17" fill="var(--goPale)"/>
-    <text class="tag" x="299.5" y="634">PASS</text>
-    <text x="238" y="797" class="tag">通过</text>
+  <g id="audit">
+    <rect class="box" x="102" y="237" width="636" height="46"/>
+    <path class="rule" d="M244 237v46"/>
+    <text class="id" x="120" y="266">audit</text>
+    <text x="262" y="266">Muse 复核补丁，检查引号和空字段</text>
+    <path class="wire" d="M420 283v22" marker-end="url(#arrow)"/>
   </g>
-  <g color="var(--back)">
-    <rect x="447" y="610" width="111" height="34" rx="17" fill="var(--backPale)"/>
-    <text class="tag" x="502.5" y="634">REVISE</text>
+  <g id="integrate">
+    <rect class="box" x="102" y="307" width="636" height="46"/>
+    <path class="rule" d="M244 307v46"/>
+    <text class="id" x="120" y="336">integrate</text>
+    <text x="262" y="336">合并已批准的改动，生成集成提交</text>
+    <path class="wire" d="M420 353v22" marker-end="url(#arrow)"/>
   </g>
-  <circle cx="400" cy="627" r="6" fill="var(--junction)" stroke="var(--bg)" stroke-width="3"/>
-
-  <g transform="translate(168 24)">
-    <rect class="card-shadow" y="5" width="464" height="92" rx="20"/>
-    <rect width="464" height="92" rx="20" fill="url(#root)"/>
-    <g transform="translate(52 46)" color="#fff">
-      <circle r="29" fill="#fff" opacity=".14"/>
-      <path class="icon" d="M-13 0H13M-6 0C2 0-1-12 8-12H13M-6 0C2 0-1 12 8 12H13"/>
-      <g fill="currentColor"><circle cx="-13" r="4"/><circle cx="13" cy="-12" r="3.5"/><circle cx="13" r="3.5"/><circle cx="13" cy="12" r="3.5"/></g>
-    </g>
-    <text x="100" y="40" style="fill:white;font-size:28px;font-weight:700">调度器 · 修复 CSV 解析器</text>
-    <text x="100" y="70" class="code" style="fill:#e7edff">compose → plan → dispatch</text>
+  <g id="acceptance">
+    <rect class="box" x="102" y="377" width="636" height="46"/>
+    <path class="rule" d="M244 377v46"/>
+    <text class="id" x="120" y="406">acceptance</text>
+    <text x="262" y="406">对同一提交做独立复核、CI 和运行验证</text>
+    <path class="wire" d="M420 423v22" marker-end="url(#arrow)"/>
   </g>
-  <g id="contract" transform="translate(32 173)" color="var(--codex)">
-    <use href="#task" stroke="var(--codexLine)"/>
-    <circle cx="44" cy="36" r="21" fill="var(--codexPale)"/>
-    <path class="icon" d="M35 24H47L53 30V48H35ZM47 24V30H53M40 36H48M40 42H46"/>
-    <text class="name" x="80" y="45">Codex</text>
-    <text class="code" x="312" y="44" text-anchor="end">contract</text>
-    <text x="25" y="84">核对接口与返回类型</text>
+  <g id="land">
+    <rect class="box" x="102" y="447" width="636" height="46"/>
+    <path class="rule" d="M244 447v46"/>
+    <text class="id" x="120" y="476">land</text>
+    <text x="262" y="476">预览差异，写回工作区，暂不提交</text>
   </g>
-  <g id="edge" transform="translate(432 173)" color="var(--muse)">
-    <use href="#task" stroke="var(--museLine)"/>
-    <circle cx="44" cy="36" r="21" fill="var(--musePale)"/>
-    <g class="icon"><circle cx="41" cy="33" r="8.5"/><path d="M47 39L55 47"/></g>
-    <text class="name" x="80" y="45">Muse</text>
-    <text class="code" x="312" y="44" text-anchor="end">edge</text>
-    <text x="25" y="84">验证 "a,b" 是单个字段</text>
-  </g>
-  <g id="patch" transform="translate(208 335)" color="var(--codex)">
-    <use href="#stage" stroke="var(--codexLine)"/>
-    <circle cx="44" cy="36" r="21" fill="var(--codexPale)"/>
-    <path class="icon" d="M38 29L31 36 38 43M50 29L57 36 50 43M47 26L41 46"/>
-    <text class="name" x="80" y="45">Codex</text>
-    <text class="code" x="359" y="44" text-anchor="end">patch</text>
-    <text x="25" y="84">修复解析器，补回归测试</text>
-  </g>
-  <g id="audit" transform="translate(208 492)" color="var(--muse)">
-    <use href="#stage" stroke="var(--museLine)"/>
-    <circle cx="44" cy="36" r="21" fill="var(--musePale)"/>
-    <path class="icon" d="M44 24L54 28V36Q54 43 44 48Q34 43 34 36V28ZM39 35L43 39 49 32"/>
-    <text class="name" x="80" y="45">Muse</text>
-    <text class="code" x="359" y="44" text-anchor="end">audit</text>
-    <text x="25" y="84">独立复核补丁与测试证据</text>
-  </g>
-
-  <g transform="translate(32 667)" color="var(--go)">
-    <use href="#task" stroke="var(--goLine)"/>
-    <circle cx="44" cy="36" r="21" fill="var(--goPale)"/>
-    <g class="icon"><path d="M36 28V35Q36 43 44 43M52 28V35Q52 43 44 43V48"/><circle cx="36" cy="26" r="3"/><circle cx="52" cy="26" r="3"/></g>
-    <text class="name" x="80" y="45">集成后运行测试</text>
-    <text class="code" x="25" y="83">integrate + verify</text>
-  </g>
-  <g transform="translate(460 667)" color="var(--back)">
-    <rect class="card-shadow" y="5" width="308" height="104" rx="19"/>
-    <rect width="308" height="104" rx="19" fill="var(--backPale)" stroke="var(--backLine)" stroke-width="1.8"/>
-    <path class="icon" d="M37 28H26V17M26 28A14 14 0 1 1 26 43"/>
-    <text x="67" y="45" class="name">调度方发起返工</text>
-    <text class="code" x="25" y="83" style="fill:currentColor">retry</text>
-  </g>
-
-  <g transform="translate(32 812)" color="var(--go)">
-    <rect width="736" height="56" rx="16" fill="var(--goPale)" stroke="var(--goLine)" stroke-width="1.8"/>
-    <circle cx="34" cy="28" r="15" fill="currentColor"/>
-    <path d="M26 28L32 34 42 22" fill="none" stroke="var(--goPale)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="65" y="37" style="fill:currentColor">预览后写回工作区，复验后清理</text>
-    <text x="710" y="36" class="code" text-anchor="end" style="fill:currentColor">land → cleanup</text>
-  </g>
+  <path class="wire" d="M738 260H803V190H740" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text class="note code" x="789" y="230" text-anchor="end">retry</text>
 </svg>

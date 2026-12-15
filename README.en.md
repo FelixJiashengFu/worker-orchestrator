@@ -1,112 +1,113 @@
-<h1 align="center">
-  <img src="docs/images/orchestration.svg" width="1200" alt="Worker Orchestrator · 调度与工人">
-</h1>
+# Worker Orchestrator
 
-<p align="center">
-  <a href="README.md">中文</a> · <a href="#quick-start">Setup</a> · <a href="#workflow-tree">Diagram</a> · <a href="#a-real-run">Example</a> · <a href="CHANGELOG.md">v0.11.0</a>
-</p>
+[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.11.0](CHANGELOG.md)
 
-**Worker Orchestrator** coordinates coding agents in separate Git worktrees. Ask Codex to patch a parser and Muse to challenge it with counterexamples. Reviewers inspect the actual commits. Retrying an author invalidates approvals for the previous attempt.
-
-Five hosts share one MCP server with 20 tools. Rust handles scheduling, handoffs, approvals and statistics through a bundled Wasm module. Deno runs the CLI and ACP adapters, Git operations, optional multi-client Hub and local dashboard. See the [connection guide](docs/bridge.en.md) for quota checks, Windows setup and opt-in Cursor Cloud and Devin sessions.
-
-## Adaptive workflow in 0.11.0
-
-Try [an offline plan](examples/adaptive.json) with `plan`. Overlapping writers wait, and sensitive changes require a final code audit, CI and runtime checks against one integrated commit. Use `retrospective` to identify recurring failures and `lessons` to inspect project-specific experience. The [workflow guide](docs/workflow.en.md) explains the retry rules and the advisory compatibility option.
+Worker Orchestrator coordinates coding agents in one Git project. Each local worker gets a separate worktree. Muse can look for a minimal failing input while Codex checks the API. The author waits for both reports before changing the parser, and a reviewer checks the resulting commit.
 
 ## Quick start
 
-You can try the [offline ACP plan](examples/acp-plan.json) with `plan`, or ask for `sessions` to list local work. The `quota` tool checks signed-in providers without model turns. Run `deno task hub` before opening multiple clients to share live work. Cloud calls require explicit opt-in and can incur fees.
-
-For Codex, install Git and [Deno 2](https://deno.com/) and make sure you have read access to this repository. Merging multiple upstream snapshots requires Git 2.38 or newer. The plugin needs no local Rust compiler.
+For a new Codex installation, you need Git 2.38+, [Deno 2](https://deno.com/) and read access to this repository. The plugin includes the Wasm module. Run each command in PowerShell or Bash.
 
 ```sh
-codex plugin marketplace add \
-  FelixJiashengFu/worker-orchestrator
-codex plugin add \
-  deepseek-harness@deepseek-harness
+codex plugin marketplace add FelixJiashengFu/worker-orchestrator
+codex plugin add deepseek-harness@deepseek-harness
 codex mcp get harness
 ```
 
-Other hosts have [separate setup instructions](docs/installation.md) for DeepSeek Harness, Claude Code, Antigravity and OpenCode. Open a fresh session in your project, then try a planning request.
+[Upgrade an existing installation](docs/installation.md#更新与验收) · [Claude Code](docs/installation.md#claude-code) · [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) · [Antigravity](docs/installation.md#antigravity) · [OpenCode](docs/installation.md#opencode)
 
-> Use harness-design to plan a CSV parser fix. Have Codex inspect the API while Muse looks for counterexamples. Then have Codex implement the fix and Muse review the diff. Use only compose and plan. Show dependencies, file ownership and acceptance criteria. Do not start workers.
+Open a new session in the plugin repository. Try the [offline plan](examples/csv-plan.json) before connecting a worker account. This step makes no model calls.
 
-[See the full example →](docs/collaboration.md)
+> Read examples/csv-plan.json and pass the JSON unchanged to the harness plan tool. Which tasks run in parallel? Which task needs both reports? What evidence is required before landing? Do not dispatch any workers.
 
-> [!IMPORTANT]
-> Check `engines`, account access, budget and data permissions before calling `dispatch`. Workers may send code, prompts and upstream reports to their providers. The default snapshot includes uncommitted edits. A Git worktree alone cannot enforce process isolation.
+<a id="workflow-tree"></a>
 
-## Review work as it finishes
+## Workflow
 
-> After dispatch, use `wait` with `mode: "any"` and `format: "review"`. Read up to three new results per call. Fix failed dependencies first. Inspect full patches when previews are truncated and verify the changes before integration.
+The parser should treat `"a,b"` as a single field. In this example, `edge` and `contract` start together, `patch` waits for both, and `audit` reviews the actual diff. The dashed arrow shows an explicit retry.
 
-One call returns worker reports, scope violations, check results and patch previews. For large changes, set `maxDiffChars: 0` to triage checks first, then inspect the patch for each task.
+<a href="docs/images/workflow-tree.en.svg">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/images/workflow-compact.svg">
+    <img src="docs/images/workflow-tree.en.svg" alt="Two investigations feed a patch and a review. The integrated commit must pass an independent audit, CI and runtime checks before preview and application.">
+  </picture>
+</a>
 
-## Workflow tree
+[Full-size diagram](docs/images/workflow-tree.en.svg) · [Complete plan](examples/csv-plan.json) · [Dispatch guide](docs/collaboration.md#用同一份计划派工)
 
-Each task runs in a separate Git worktree. In this CSV parser example, Codex traces the API while Muse looks for an edge case. The patch task waits for **both reports**. Muse then reviews the actual commit.
+This example enables two checks. The three waves returned by `plan` cover research, implementation and patch review. The coordinator then requests integration, final acceptance and landing separately.
 
-![Parallel investigations feed a patch and an independent review. A rejected patch or failed integration test goes back to the author for an explicit retry. Passing changes can be previewed and applied.](docs/images/workflow-tree.en.svg)
+| Setting | Scope | What must pass |
+|---|---|---|
+| `requireReview` | The author's current patch | Every direct reviewer must approve it. Retrying the author invalidates the approval. |
+| `requireAcceptance` | The integrated commit | The independent audit, CI and runtime checks must all have current evidence for the same commit. |
 
-This example enables `requireReview` and sets a trusted `verify` command. **Dashed paths show rework.** If review or testing fails, the orchestrator explicitly calls `retry`. A new author attempt invalidates the previous approval and needs a fresh review.
+Before calling `dispatch`, use `engines` to check the local tools and confirm provider access, budget and data permissions. The default snapshot includes uncommitted edits. Providers may receive code, prompts and upstream reports. Worktrees do not isolate operating system permissions. Run only trusted checks.
 
-[Full size](docs/images/workflow-tree.en.svg) · [Task graph](docs/collaboration.md#先做离线规划) · [Retry rules](docs/collaboration.md#怎样避免用旧结果放行)
+## Scheduling and retries
 
-## A real run
+- **Schedule work.** The default `adaptive` mode staggers writers whose file scopes overlap. Set `dependsOn` to pass changes downstream. High-risk changes automatically require final acceptance. Try the [permissions example](examples/adaptive.json).
+- **Review results as they arrive.** Pass the `runId` with `mode: "any"`, `format: "review"` and `batchSize: 3` to `wait` to collect up to three new results at a time. For large patches, set `maxDiffChars: 0` to read checks first. Use `result` to locate the full diff.
+- **Recover from repeated failures.** After two matching failures on one task, supply new evidence in `recovery.evidence` and a testable adjustment in `recovery.change`. You can also explicitly select another authorized engine or model.
+- **Apply and learn.** Once the checks pass, preview with `land` and `dryRun: true`. Applying the diff leaves it uncommitted. Use `retrospective` for timings and retries, and `lessons` for local project history. Plans include manual notes only on request.
 
-We gave Codex and Muse the same synthetic absorbance data. Each estimated the original concentration independently. A local Python program then checked both reports against an exact rational result.
+[Risk and acceptance guide](docs/workflow.en.md) · [Review and retry rules](docs/collaboration.md#怎样避免用旧结果放行) · [Templates](docs/recipes.md)
 
-[![Replay of the local dashboard with two independent calculations and a downstream numerical check.](docs/images/calibration-panel.png)](docs/live-calibration.md)
+## Worker panel
 
-| Worker | Method | Concentration |
-|---|---|---:|
-| Codex | Centered sums | 7.62755102 mg/L |
-| Muse Ember 1.1 | Normal equations | 7.62755102 mg/L |
-| Python | Exact fractions | 1495/196 mg/L |
-
-The account rejected the first Codex model request. The checker stayed blocked until we retried with the CLI default and explicitly restarted the check. Codex did not report the model name. Both estimates were within 0.000001 mg/L of the reference.
+Open the local address returned by `dispatch`. Select a run in the review and acceptance section (复盘与验收) to see risk factors, the retry rate, verified fixes and checks for the integrated commit. Closing the page leaves workers running.
 
 <details>
-<summary><b>See the 54.3-second timeline</b></summary>
+<summary>View the 0.11.0 panel and interpret its metrics</summary>
 
-![The first Codex call failed after 8.24 s. Its retry took 14.72 s after a 31.11 s gap. Muse ran for 15.57 s. Python checked both outputs in 127 ms.](docs/images/calibration-timeline.svg)
+![An offline replay shows one retried task out of two, one verified recovery and three passing checks.](docs/images/acceptance-panel.png)
 
-Dashed lines show waiting time. The dashboard's 0.7× is cumulative worker time divided by elapsed time, including the retry gap. This run demonstrates recovery and handoff. Use [paired experiments](docs/experiments.md) to compare quality, speed and cost.
+This screenshot replays a local test fixture. The `fix` task passed on its third attempt. The auditor finished on the first attempt. One of the two tasks needed a retry, giving a 50% retry rate. These timings do not measure model speed.
 
 </details>
 
-To test the [checker](examples/check-calibration.py) offline with eight synthetic cases, run this in the repository root with Deno and Python 3 installed.
+[Change settings for the next attempt](docs/reference.md#调整下一次执行) · [Panel development](panel-ui/README.md)
 
-```sh
-deno task calibration
-```
-
-[Reproduction notes](docs/live-calibration.md) include a separate opt-in test that calls real providers and can incur charges.
+<a id="a-real-run"></a>
 
 ## Workflows
 
-| Pattern | How work moves |
-|---|---|
-| `jury` | Compare proposals, implement one fix and require independent review. |
-| `replicate` | Repeat a calculation independently, then compare units, methods and differences. |
-| `specialists` | Split the investigation by specialty. One worker writes the patch. Review is optional. |
+| Goal | Template | Division of work |
+|---|---|---|
+| Compare fixes | [`jury`](docs/recipes.md) | Compare proposals, select one implementer and get an independent review. |
+| Verify a calculation | [`replicate`](docs/recipes.md#换成复算任务) | Compute independently and compare methods, units and discrepancies. Return reports only. |
+| Investigate several modules | [`specialists`](docs/recipes.md#按专长拆分) | Split the investigation by specialty. One worker writes the patch. |
 
-For parallel writers, set `files` and `dependsOn` per task. Set `strictScope` to reject recorded edits outside declared scopes. Enable `requireReview` for at least one direct review per changed task. All direct reviewers must approve the current revision. Set a trusted `verify` command for the combined result. Preview with `land` and `dryRun: true` before applying uncommitted changes.
+In a [real calibration run](docs/live-calibration.md), Codex and Muse fit the same synthetic absorbance data independently. The first Codex request failed, so the checker had to wait for a retry. Both estimates were 7.62755102 mg/L. A local Python program verified them against the exact fraction 1495/196 mg/L. The [54.3-second timeline](docs/images/calibration-timeline.svg) includes the retry gap.
 
-Use `maxParallel` and `engineLimits` to control concurrency. The `maxTokens` threshold stops new launches using reported token counts. In-flight requests, missing usage and nested runs can exceed it.
+## Connections and development
 
-## Developer resources
+Five hosts share [20 MCP tools](docs/reference.md#工具). Choose from [nine local CLIs](docs/engines.md), [ten ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
 
-The [native Rust CLI](src/main.rs) also runs without a model account. These commands compile it, turn the [sample team](examples/compose.json) into a plan, and compare [synthetic paired outcomes](examples/paired.json). The first build may download Cargo dependencies.
+- Use `sessions` to find local work. The `quota` tool can contact signed-in providers. A result of `unknown` means no reliable measurement was available.
+- To share runs across windows, start `deno task hub` in the plugin directory before opening new sessions. Hub and cloud sessions need Deno 2.7+. Try the [offline ACP plan](examples/acp-plan.json).
+- Run `deno task calibration` in the repository root with Deno and Python 3 to test the [checker](examples/check-calibration.py) on eight offline cases.
+
+<details>
+<summary>Architecture and native CLI examples</summary>
+
+![Five hosts connect to Deno over MCP. Rust policy runs as Wasm. Deno manages worker adapters, Git worktrees and the local panel.](docs/images/orchestration.svg)
+
+The [native Rust CLI](src/main.rs) needs no model account. Run these commands in Bash at the repository root. The first build may download Cargo dependencies.
 
 ```sh
 cargo build --locked
 cd examples
 cli=../target/debug/worker-orchestrator
-"$cli" compose < compose.json |
-  "$cli" plan
+"$cli" plan < csv-plan.json
+"$cli" compose < compose.json | "$cli" plan
 "$cli" compare < paired.json
 ```
 
-[Skills](skills/) · [MCP tools](docs/reference.md#工具) · [Engine registry](server/engines.ts) · [Design sources](docs/references.md) · [Build and test](docs/reference.md#开发与测试) · [MIT](LICENSE)
+The native `plan` command reports checks inferred from risk alone. The MCP plugin also applies explicit `requireAcceptance` and `strictScope` settings. Use the plugin’s `risk` and `warnings` fields to verify the CSV example’s effective requirements.
+
+[Engine registry](server/engines.ts) · [Build and test](docs/reference.md#开发与测试) · [Windows and Ubuntu CI](.github/workflows/ci.yml)
+
+</details>
+
+[Connections](docs/bridge.en.md) · [Five skills](docs/skills.md) · [Troubleshooting](docs/reference.md#排查问题) · [Paired experiments](docs/experiments.md) · [Design references](docs/references.md) · [MIT license](LICENSE)

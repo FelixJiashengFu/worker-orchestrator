@@ -2,13 +2,19 @@
 
 **2026-12-12 · 合成数据，真实模型调用。** Codex 和 Muse 各自给出原液浓度 **7.62755102 mg/L**。第三个任务是本地 Python 程序，用精确分数独立验算。第一轮中 Codex 失败，调度器拦住了依赖两份结果的验算任务。修正模型选择后显式重试，三项任务最终都完成了，没有检测到文件改动。
 
-[返回首页](../README.md) · [查看工人面板](../README.md#工人面板) · [复现步骤](#如何复现)
+[返回首页](../README.md) · [查看本次面板记录](#执行记录) · [查看新版面板](../README.md#工人面板) · [复现步骤](#如何复现)
 
 ## 谁在等谁
 
 ![Codex 首次失败后等待 31.11 秒重试，Muse 先完成。Python 在两份报告到齐后用了 127 毫秒做独立验算。](images/calibration-timeline.svg)
 
 图中以首次任务启动为零点。红色段是被拒的请求，虚线表示等待。Muse 在第 15.618 秒完成。Codex 在第 39.345 秒开始重试，第 54.069 秒完成。验算器从第 54.178 秒开始工作，在第 54.305 秒结束。
+
+## 执行记录
+
+![历史记录回放。Codex 在第二次尝试时完成，Muse 一次完成，本地 Python 收到两份报告后验算。](images/calibration-panel.png)
+
+上图是当时的面板回放。工人累计用时约 39 秒，除以包含重试间隔的 54.3 秒，平均并发度约为 0.7。这个数值不能代替同一任务的单工人基准。
 
 ## 复算内容
 
@@ -27,10 +33,10 @@
 
 ## 如何复现
 
-从仓库根目录先跑离线检查。需要 Deno 和 Python 3。脚本测试 Rust/Wasm 交接格式与[验算器](../examples/check-calibration.py)，包含正确答案、单位错误、越界数值、重复来源等八组输入。省略参数时脚本跳过，两个模式都不会调用模型。
+从仓库根目录先跑离线检查。需要 Deno 和 Python 3。脚本测试 Rust/Wasm 交接格式与[验算器](../examples/check-calibration.py)，包含正确答案、单位错误、越界数值、重复来源等八组输入。下列任务已经传入 `--self-test`，不会调用模型。
 
 ```sh
-deno run --no-config --allow-read=server --allow-run=python3 test/live-calibration.ts --self-test
+deno task calibration
 ```
 
 **以下命令会调用真实模型，可能计费。** 仅在 macOS 或 Linux 上，已安装并登录 Codex 和 Muse、可调用 Git 且接受向模型提供方发送合成任务时运行。Codex CLI 必须支持 `--ignore-user-config` 和 `--ephemeral`。
