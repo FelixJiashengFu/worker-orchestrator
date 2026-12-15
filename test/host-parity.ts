@@ -104,7 +104,7 @@ Deno.test("all five host command templates start the shared MCP", async () => {
         const tools = (replies.get(2) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
         assert(
           tools.join() ===
-            "cancel,cleanup,compare,compose,dispatch,engines,insights,integrate,land,plan,quota,result,retry,status,wait",
+            "cancel,cleanup,compare,compose,dispatch,engines,insights,integrate,land,plan,quota,result,retry,sessions,status,wait",
           name + " exposes different tools",
         );
       } finally {

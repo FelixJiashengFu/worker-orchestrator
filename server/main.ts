@@ -2,12 +2,16 @@
 
 import { core } from "./core.ts";
 import { quotas } from "./quota.ts";
+import { hubControl, type Progress, proxy, serveHub, useHub } from "./hub.ts";
+import { readJson } from "./http.ts";
+import { object } from "./rpc.ts";
 import { knownEngineIds, presentEngines } from "./engines.ts";
 import * as H from "./harness.ts";
 import { ensurePanel, shutdownPanel } from "./panel.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
 const VERSION = "0.9.0";
+let connected = false;
 
 const INSTRUCTIONS = `调度与工人 (DeepSeek Harness) runs several coding agents in parallel, each in its own git worktree, to deliver large tasks faster. Worker engines are per-task and can mix in one run: dsh/claude (DeepSeek), muse (Meta, muse exec), the codex/gemini/opencode/zcode/kimi generic CLIs, minimax via the Claude Code binary against MiniMax's Anthropic-compatible endpoint, plus custom engines registered with DS_WORKERS_CUSTOM_ENGINES. Call the engines tool to list what this machine has. Use it when a task splits into independent parts (3+ parts of several minutes each); for small or tightly coupled work, do it yourself. Offline compose turns goals into editable teams. Use plan to validate dependencies without starting workers. For dependent tasks dispatch with dependsOn, strictScope and requireReview. Use insights for observed checks, missing telemetry and stale reviews, compare for matched external benchmarks. Flow: plan -> dispatch -> wait (mode any, format review) -> result for missing details -> retry where needed -> integrate -> land -> cleanup. Workers cannot ask questions, so every task prompt must be complete. Workers on some engines receive these same tools and may dispatch sub-workers of their own for sub-parts that split further (depth-guarded). Their output is unverified: review diffs and run checks before landing. Code and prompts go to each engine's provider. The deliver skill has the full workflow.`;
 
@@ -163,6 +167,14 @@ const TOOLS = [
     },
   },
   {
+    name: "sessions",
+    description: "List recent task sessions without prompts, text or paths. In Hub mode all clients share the same live runs. Use retry to continue a finished task by runId and taskId.",
+    inputSchema: { type: "object", properties: {
+      runId: str("Optional run filter."), limit: { type: "integer", minimum: 1, maximum: 200 },
+      offset: { type: "integer", minimum: 0 },
+    }, additionalProperties: false },
+  },
+  {
     name: "status",
     description: "Show a run's status table without waiting. Without runId, list recent runs.",
     inputSchema: { type: "object", properties: { runId: str("Run id; omit to list runs.") } },
@@ -273,6 +285,12 @@ async function callTool(name: string, args: any, progressToken: unknown): Promis
     ? (done: number, total: number, message: string) =>
       send({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: done, total, message } })
     : undefined;
+  if (!TOOLS.some((tool) => tool.name === name)) throw new Error("Unknown tool");
+  return connected ? await proxy(VERSION, name, args, progress) : await localTool(name, args, progress);
+}
+
+// deno-lint-ignore no-explicit-any
+async function localTool(name: string, args: any, progress?: Progress, client?: string, signal?: AbortSignal): Promise<string> {
   switch (name) {
     case "compose":
     case "compare":
@@ -300,11 +318,13 @@ async function callTool(name: string, args: any, progressToken: unknown): Promis
         `${e.id} — ${e.label} [available: ${e.available ? e.path ?? "installed" : "not found"}] default-model: ${e.defaultModel ?? "(CLI default)"}${e.notes ? ` — ${e.notes}` : ""}`
       ).join("\n");
     case "wait":
-      return await H.wait(args, progress);
+      return await H.wait(args, progress, client, signal);
+    case "sessions":
+      return JSON.stringify(await H.sessions(args), null, 2);
     case "status":
       return await H.status(args ?? {});
     case "result":
-      return await H.result(args);
+      return await H.result(args, client);
     case "retry":
       return await H.retry(args);
     case "cancel":
@@ -357,7 +377,27 @@ async function handle(msg: any) {
 
 async function main() {
   ensureDir(STATE_HOME);
-  await H.loadRuns();
+  const [mode, name] = Deno.args;
+  if (mode === "--hub") {
+    await serveHub(VERSION, TOOLS.map((t) => t.name), localTool, async () => {
+      await shutdownPanel().catch(() => {});
+      await H.shutdown();
+    });
+    return;
+  }
+  if (mode === "--hub-status" || mode === "--hub-stop") {
+    console.log(await hubControl(mode === "--hub-stop"));
+    return;
+  }
+  if (mode === "--call") {
+    if (!TOOLS.some((t) => t.name === name)) throw new Error("Specify a tool name and send a JSON object on stdin");
+    const args = await readJson(Deno.stdin.readable, 8 * 1024 * 1024);
+    if (args !== object(args)) throw new Error("Expected a JSON object");
+    console.log(await proxy(VERSION, name, object(args)));
+    return;
+  }
+  connected = useHub();
+  if (!connected) await H.loadRuns();
   log(`调度与工人 deepseek-harness ${VERSION} started (pid ${Deno.pid}, home ${STATE_HOME})`);
   for (const sig of ["SIGINT", "SIGTERM", "SIGBREAK"] as const) {
     try {
@@ -386,7 +426,7 @@ async function main() {
       for (const m of Array.isArray(msg) ? msg : [msg]) handle(m);
     }
   }
-  // The client closed stdin: stop workers so nothing keeps billing in the background.
+  // A proxy only owns its stdio connection. Hub tasks outlive any one client.
   log("stdin closed; shutting down");
   await shutdownPanel().catch(() => {});
   await H.shutdown();
@@ -394,4 +434,7 @@ async function main() {
   Deno.exit(0);
 }
 
-main();
+main().catch((e) => {
+  console.error((e as Error).message);
+  Deno.exit(1);
+});

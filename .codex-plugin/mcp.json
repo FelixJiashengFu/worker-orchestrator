@@ -24,6 +24,7 @@
         "DS_WORKERS_MUSE",
         "DS_WORKERS_MUSE_PROVIDER",
         "DS_WORKERS_HOME",
+        "DS_WORKERS_HUB",
         "DS_WORKERS_PANEL",
         "DS_WORKERS_PANEL_OPEN",
         "DS_WORKERS_PANEL_PORT",

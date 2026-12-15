@@ -210,6 +210,45 @@ const inFlight = new Set<Promise<void>>();
 const repoLocks = new Map<string, Mutex>();
 const listeners = new Set<() => void>();
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+export interface TaskEvent {
+  id: string;
+  at: string;
+  runId: string;
+  taskId: string;
+  attempt: number;
+  engine: string;
+  state: TaskState;
+}
+const observers = new Set<(event: TaskEvent) => void>();
+export function onTaskEvent(observer: (event: TaskEvent) => void) {
+  observers.add(observer);
+  return () => observers.delete(observer);
+}
+function publish(run: Run, task: Task) {
+  if (!observers.size) return;
+  const event = { id: crypto.randomUUID(), at: new Date().toISOString(), runId: run.id, taskId: task.id,
+    attempt: task.attempts.length, engine: task.engine, state: task.state };
+  for (const observer of observers) {
+    try { observer(event); } catch { log("Task notification failed", run.id, task.id); }
+  }
+}
+export function hasActiveRuns() {
+  return inFlight.size > 0 || [...runs.values()].some((r) => r.tasks.some((t) => !TERMINAL.has(t.state)));
+}
+
+// Each connected MCP client has an independent cursor. Keep it in memory only,
+// bounded per task. A reconnect can always recover an earlier result by id.
+const readers = new WeakMap<Task, Set<string>>();
+function hasRead(t: Task, client?: string) {
+  return client ? readers.get(t)?.has(client) : t.seen;
+}
+function acknowledge(t: Task, client?: string) {
+  if (!client) { t.seen = true; return; }
+  const ids = readers.get(t) ?? new Set<string>();
+  if (ids.size >= 128) ids.delete(ids.values().next().value!);
+  ids.add(client);
+  readers.set(t, ids);
+}
 
 const runDir = (id: string) => join(STATE_HOME, "runs", id);
 const wtDir = (id: string) => join(STATE_HOME, "wt", id);
@@ -268,6 +307,7 @@ async function adopt(run: Run): Promise<boolean> {
   for (const t of run.tasks) {
     if (!TERMINAL.has(t.state)) {
       t.state = "interrupted";
+      publish(run, t);
       t.error = "The harness restarted while this task was queued or running. Use retry to continue it.";
       t.pid = undefined;
       changed = true;
@@ -301,6 +341,7 @@ export async function shutdown() {
     if (run.owner === Deno.pid && (saveTimers.has(run.id) || run.tasks.some((t) => !TERMINAL.has(t.state)))) save(run, true);
   }
   await Promise.allSettled(inFlight);
+  notify();
 }
 
 async function getRun(id: string): Promise<Run> {
@@ -888,7 +929,11 @@ function pump() {
     for (const {id, reason} of plan.blocked) {
       Object.assign(getTask(run, id), { state: "blocked", error: reason, seen: false });
     }
-    if (plan.blocked.length) { save(run, true); notify(); }
+    if (plan.blocked.length) {
+      save(run, true);
+      for (const { id } of plan.blocked) publish(run, getTask(run, id));
+      notify();
+    }
     for (const id of plan.start) {
       if (slots <= 0) break;
       const t = getTask(run, id);
@@ -964,6 +1009,7 @@ async function startTask(run: Run, t: Task) {
     t.pid = undefined;
     t.seen = false;
     save(run, true);
+    publish(run, t);
     notify();
     pump();
   }
@@ -1309,7 +1355,7 @@ async function runWorker(run: Run, t: Task) {
   const child = new Deno.Command(cmd, {
     args,
     cwd: t.worktree,
-    env: launch.env,
+    env: { ...launch.env, DS_WORKERS_HUB: "off", DS_WORKERS_DEPTH: String(workerDepth() + 1) },
     clearEnv: true,
     stdin: launch.feedStdin === false ? "null" : "piped",
     stdout: "piped",
@@ -1968,6 +2014,8 @@ async function doDispatch(a: DispatchInput): Promise<string> {
 export async function wait(
   a: { runId: string; taskIds?: string[]; mode?: string; timeoutSec?: number; format?: "table" | "review"; batchSize?: number; maxDiffChars?: number },
   progress?: (done: number, total: number, msg: string) => void,
+  client?: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const run = await getRun(a.runId);
   const tasks = a.taskIds?.length ? [...new Set(a.taskIds)].map((id) => getTask(run, id)) : run.tasks;
@@ -1979,21 +2027,24 @@ export async function wait(
   const mode = a.mode === "any" ? "any" : "all";
   const deadline = Date.now() + Math.max(1, Math.min(3600, a.timeoutSec ?? 240)) * 1000;
   const allDone = () => tasks.every((t) => TERMINAL.has(t.state));
-  const cond = () => allDone() || (mode === "any" && tasks.some((t) => TERMINAL.has(t.state) && !t.seen));
-  while (!cond() && Date.now() < deadline) {
+  const cond = () => allDone() || (mode === "any" && tasks.some((t) => TERMINAL.has(t.state) && !hasRead(t, client)));
+  while (!cond() && !stopping && !signal?.aborted && Date.now() < deadline) {
     await new Promise<void>((res) => {
       const tm = setTimeout(() => l(), Math.max(1, Math.min(15_000, deadline - Date.now())));
       const l = () => {
         listeners.delete(l);
+        signal?.removeEventListener("abort", l);
         clearTimeout(tm);
         res();
       };
       listeners.add(l);
+      signal?.addEventListener("abort", l, { once: true });
     });
     const done = tasks.filter((t) => TERMINAL.has(t.state)).length;
     progress?.(done, tasks.length, `${done}/${tasks.length} tasks finished`);
   }
-  const fresh = tasks.filter((t) => TERMINAL.has(t.state) && !t.seen);
+  signal?.throwIfAborted();
+  const fresh = tasks.filter((t) => TERMINAL.has(t.state) && !hasRead(t, client));
   if (a.format === "review") {
     const done = tasks.filter((t) => TERMINAL.has(t.state)).length;
     const selected = fresh.slice(0, batch);
@@ -2003,7 +2054,7 @@ export async function wait(
       done < tasks.length ? "Call wait again for pending tasks." : "All selected tasks finished.";
     // Render synchronously before acknowledging. A concurrent retry must not
     // replace the attempt between selecting the batch and reading its patch.
-    const body = selected.length ? renderResults(run, selected, limit > 0, limit) : "No new results.";
+    const body = selected.length ? renderResults(run, selected, limit > 0, limit, client) : "No new results.";
     return [heading, body, next].join("\n");
   }
   const note = cond()
@@ -2012,7 +2063,7 @@ export async function wait(
       : `Newly finished: ${fresh.map((t) => `${t.id} (${t.state})`).join(", ")}. Others are still running.`) +
       " Next: result for these tasks; retry with feedback where needed."
     : `Still running after ${a.timeoutSec ?? 240}s. Call wait again, or do other work meanwhile.`;
-  for (const t of fresh) t.seen = true;
+  for (const t of fresh) acknowledge(t, client);
   return statusText(run, note);
 }
 
@@ -2020,11 +2071,24 @@ export async function status(a: { runId?: string }): Promise<string> {
   return a.runId ? statusText(await getRun(a.runId)) : listRunsText();
 }
 
-export async function result(a: { runId: string; taskIds?: string[]; includeDiff?: boolean; maxDiffChars?: number }): Promise<string> {
+export async function sessions(a: { runId?: string; limit?: number; offset?: number } = {}) {
+  const limit = a.limit ?? 50, offset = a.offset ?? 0;
+  if (!Number.isSafeInteger(limit) || !Number.isSafeInteger(offset) || limit < 1 || limit > 200 || offset < 0) {
+    throw new Error("Expected limit 1..200 and nonnegative offset");
+  }
+  const source = a.runId ? [await getRun(a.runId)] : [...runs.values()].sort((l, r) => r.createdAt - l.createdAt);
+  const all = source.flatMap((r) => r.tasks.map((t) => ({
+    runId: r.id, taskId: t.id, engine: t.engine, sessionId: t.sessionId, state: t.state, attempts: t.attempts.length,
+    createdAt: r.createdAt, cleaned: r.cleaned ?? false, model: t.attempts.at(-1)?.model ?? t.model,
+  })));
+  return { total: all.length, items: all.slice(offset, offset + limit) };
+}
+
+export async function result(a: { runId: string; taskIds?: string[]; includeDiff?: boolean; maxDiffChars?: number }, client?: string): Promise<string> {
   const run = await getRun(a.runId);
   const tasks = a.taskIds?.length ? a.taskIds.map((id) => getTask(run, id)) : run.tasks.filter((t) => TERMINAL.has(t.state));
   if (!tasks.length) return "No finished tasks yet.";
-  return renderResults(run, tasks, a.includeDiff !== false, a.maxDiffChars ?? 12000) +
+  return renderResults(run, tasks, a.includeDiff !== false, a.maxDiffChars ?? 12000, client) +
     "\nNext: retry tasks that need fixes (with specific feedback), then integrate.";
 }
 
@@ -2046,7 +2110,7 @@ function patchPreview(path: string, max: number): string {
   return text.slice(0, end) + "\n… [truncated, see full patch above]";
 }
 
-function renderResults(run: Run, tasks: Task[], includeDiff: boolean, max: number): string {
+function renderResults(run: Run, tasks: Task[], includeDiff: boolean, max: number, client?: string): string {
   const out: string[] = [];
   for (const t of tasks) {
     const last = t.attempts.at(-1);
@@ -2082,7 +2146,7 @@ function renderResults(run: Run, tasks: Task[], includeDiff: boolean, max: numbe
     }
     out.push("");
   }
-  for (const t of tasks) if (TERMINAL.has(t.state)) t.seen = true;
+  for (const t of tasks) if (TERMINAL.has(t.state)) acknowledge(t, client);
   return out.join("\n");
 }
 
@@ -2138,6 +2202,7 @@ async function doRetry(a: { runId: string; taskId: string; feedback: string; eng
   if (a.sandbox !== undefined) t.sandbox = a.sandbox as SandboxSetting;
   if (a.timeoutMin) t.timeoutMin = a.timeoutMin;
   t.state = "queued";
+  readers.delete(t);
   t.error = undefined;
   t.verifyResult = undefined;
   t.seen = false;
@@ -2156,6 +2221,7 @@ export async function cancel(a: { runId: string; taskIds?: string[] }): Promise<
   for (const t of tasks) {
     if (t.state === "queued") {
       t.state = "cancelled";
+      publish(run, t);
       hit.push(t.id);
     } else if (ACTIVE.has(t.state)) {
       t.cancelRequested = true;

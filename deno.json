@@ -1,5 +1,9 @@
 {
   "tasks": {
+    "hub": "deno run -A --no-config server/main.ts --hub",
+    "hub:status": "deno run -A --no-config server/main.ts --hub-status",
+    "hub:stop": "deno run -A --no-config server/main.ts --hub-stop",
+    "call": "deno run -A --no-config server/main.ts --call",
     "check": "deno check --no-config server/main.ts test/*.ts scripts/*.ts skills/harness-review/scripts/*.ts",
     "lint": "deno lint --no-config server/*.ts test/collaboration.ts test/live-calibration.ts test/bridge*.ts scripts/*.ts skills/harness-review/scripts/*.ts",
     "test": "deno test -A --no-config test/unit.ts test/host-parity.ts test/collaboration.ts test/bridge*_test.ts skills/harness-review/scripts/attach-review_test.ts",
