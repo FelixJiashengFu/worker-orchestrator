@@ -6,6 +6,7 @@
 // the Claude Code binary against another provider. Tasks in one run may mix engines.
 
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { runAcp } from "./acp.ts";
 import { cancelCloud, type CloudTask, cloudProvider, followCloud, pollCloud, startCloud, validateCloud, type Ticket } from "./cloud.ts";
 import { applyCloudPatch, checkPatchBase, cloudPrompt, destination } from "./cloud-task.ts";
@@ -179,6 +180,7 @@ interface Integration {
   merged: string[];
   headSha?: string;
   checkedSha?: string;
+  checkedInputs?: string;
   conflict?: { taskId: string; files: string[] };
   verifyResult?: CheckResult;
 }
@@ -2390,6 +2392,22 @@ async function ensureIntegration(run: Run): Promise<Integration> {
   return I;
 }
 
+// Identical file content can come from a later attempt. Include reviewers
+// and the full dependency chain, even when Git does not create a new commit.
+function integrationInputs(run: Run, integration: Integration) {
+  const ids = new Set(integration.merged);
+  const byId = new Map(run.tasks.map((t) => [t.id, t]));
+  for (const id of ids) for (const dep of byId.get(id)?.dependsOn ?? []) ids.add(dep);
+  for (const t of run.tasks) {
+    if (t.role === "review" && t.dependsOn?.some((id) => ids.has(id))) ids.add(t.id);
+  }
+  const records = [...ids].sort().map((id) => {
+    const t = getTask(run, id);
+    return [id, t.state, t.attempts.length, t.headSha, t.verdict, t.verifyResult?.ok];
+  });
+  return createHash("sha256").update(JSON.stringify([integration.headSha, records])).digest("hex");
+}
+
 async function checkSnapshot(i: Pick<Integration, "worktree" | "headSha">, links: string[]) {
   const exclusions = links.map((p) => ":(exclude,literal)" + p);
   const dirty = await G.git(i.worktree, ["status", "--porcelain", "--", ".", ...exclusions]);
@@ -2478,6 +2496,7 @@ async function doIntegrate(a: { runId: string; taskIds?: string[]; verify?: stri
     await checkSnapshot(I, run.link);
     I.verifyResult = result;
     I.checkedSha = I.headSha;
+    I.checkedInputs = integrationInputs(run, I);
   }
   save(run, true);
   const out = [...notes, "", `Integration branch ${I.branch} (${I.worktree}), changes not yet landed:`, stat || "(none)"];
@@ -2504,7 +2523,7 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
     if (I.conflict) throw new Error(`The integration merge of ${I.conflict.taskId} is unresolved.`);
     await checkSnapshot(I, run.link);
     gate(run, I.merged);
-    if (I.verifyResult?.ok === false || (I.checkedSha && I.checkedSha !== I.headSha)) {
+    if (I.verifyResult && (!I.verifyResult.ok || I.checkedSha !== I.headSha || I.checkedInputs !== integrationInputs(run, I))) {
       throw new Error("Integration check failed or is stale. Re-run integrate with taskIds: [] and verify.");
     }
     if (I.merged.some((id) => !getTask(run, id).merged)) throw new Error("Task updated since integration; integrate again.");
