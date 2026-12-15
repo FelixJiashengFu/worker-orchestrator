@@ -31,7 +31,7 @@
 import { isAbsolute } from "node:path";
 import { cleanEnv, EFFORT_TIERS, exists, findClaudeOpt, findDsh, findOnPath, resolveWorkerModel, type Engine } from "./util.ts";
 
-export type EngineKind = "dsh" | "claude" | "muse" | "claude-api" | "generic" | "acp";
+export type EngineKind = "dsh" | "claude" | "muse" | "claude-api" | "generic" | "acp" | "cloud";
 
 /** How the task prompt reaches the worker process. */
 export type PromptDelivery = "stdin" | "arg" | "prompt-arg" | "prompt-file";
@@ -109,6 +109,10 @@ function acp(id: string, bin: string, ...prefixArgs: string[]): EngineSpec {
 }
 
 export const BUILTIN_ENGINES: EngineSpec[] = [
+  { id: "cursor-cloud", label: "Cursor Cloud v1", kind: "cloud", eventFormat: "plain", promptDelivery: "stdin",
+    notes: "Remote repository only. Requires DS_WORKERS_CLOUD=on, CURSOR_API_KEY and per-task authorization. Billable." },
+  { id: "devin-cloud", label: "Devin Cloud v3", kind: "cloud", eventFormat: "plain", promptDelivery: "stdin",
+    notes: "Remote repository only. Requires DS_WORKERS_CLOUD=on, DEVIN_API_KEY, DEVIN_ORG_ID and per-task authorization. Billable." },
   acp("claude", "claude-agent-acp"),
   acp("opencode", "opencode", "acp"),
   acp("kimi", "kimi", "acp"),
@@ -464,7 +468,11 @@ export function presentEngines(): PresentEngine[] {
     let available = false;
     let path: string | undefined;
     try {
-      if (spec.kind === "dsh") {
+      if (spec.kind === "cloud") {
+        available = workerDepth() === 0 && Deno.env.get("DS_WORKERS_CLOUD") === "on" &&
+          (spec.id === "cursor-cloud" ? !!Deno.env.get("CURSOR_API_KEY") :
+            !!Deno.env.get("DEVIN_API_KEY") && !!Deno.env.get("DEVIN_ORG_ID"));
+      } else if (spec.kind === "dsh") {
         available = findDsh() !== null;
       } else if (spec.kind === "muse") {
         path = findOnPath("DS_WORKERS_MUSE", "muse") ?? undefined;

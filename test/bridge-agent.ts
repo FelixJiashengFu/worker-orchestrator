@@ -71,7 +71,7 @@ for await (const line of createInterface({ input: stdin, crlfDelay: Infinity }))
       message("fixture ");
       message([resumed, result.outcome.optionId, ...options.map((o) => o.currentValue)].join(" "));
       if (input.includes("review demo")) {
-        assert.equal(Deno.readTextFileSync("demo"), "retry");
+        assert.equal(Deno.readTextFileSync("demo").trimEnd(), "retry");
         message("\nVERDICT: PASS");
       }
       send({ id: promptId, result: { stopReason: input.includes("refuse task") ? "refusal" : "end_turn",

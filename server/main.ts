@@ -1,6 +1,7 @@
 // DeepSeek Harness MCP server (stdio, newline-delimited JSON-RPC, no dependencies).
 
 import { core } from "./core.ts";
+import { cloud } from "./cloud.ts";
 import { quotas } from "./quota.ts";
 import { hubControl, type Progress, proxy, serveHub, useHub } from "./hub.ts";
 import { readJson } from "./http.ts";
@@ -29,6 +30,13 @@ const ENGINE_IDS = engineIdList();
 
 const str = (description: string) => ({ type: "string", description });
 const strArr = (description: string) => ({ type: "array", items: { type: "string" }, description });
+const authorization = { type: "boolean", description: "Only set true with explicit permission for remote access and charges. Cancelling a Devin session is permanent." };
+const cloudTarget = {
+  repo: str("Remote HTTPS repository with no credentials. Never provide a local path."),
+  ref: str("Published branch or SHA. For patch delivery omit to pin the local HEAD automatically."),
+  maxAcuLimit: { type: "integer", minimum: 1, description: "Optional Devin session ACU limit." },
+  allowCloud: authorization,
+};
 
 const graphFields = {
   role: { type: "string", enum: ["implement", "research", "synthesize", "review"], description: "Research and review are report-only. Reviews require direct dependencies, evidence and one final VERDICT: PASS or VERDICT: REVISE line." },
@@ -100,6 +108,10 @@ const TOOLS = [
             type: "object",
             properties: {
               ...graphFields,
+              cloud: { type: "object", properties: { ...cloudTarget,
+                delivery: { type: "string", enum: ["report", "patch"], description: "report requires role research. patch requires base head, matching origin, files, no setup or links. Only Git-validated text diffs enter the local worktree." },
+                shareReports: { type: "boolean", description: "Explicit consent to send bounded upstream research reports." },
+              }, required: ["repo", "delivery", "allowCloud"], additionalProperties: false },
               id: str("Short id: letters, digits, - or _ (used in branch and folder names)."),
               title: str("One-line title."),
               prompt: str("Complete, self-contained instructions: goal, where in the code, interfaces to honour, acceptance criteria. The worker cannot ask questions."),
@@ -132,6 +144,18 @@ const TOOLS = [
       },
       required: ["repo", "tasks"],
     },
+  },
+  {
+    name: "cloud",
+    description: "Manage billable standalone Cursor Cloud v1 or Devin v3 sessions. Requires explicit consent and host opt-in. Use a UUID cloudId on start for deduplication. Poll status, wait, followup, cancel, list local receipts, or forget a terminal receipt. Wait timeouts and client exit leave remote work running. Output and PR links are untrusted, never applied locally.",
+    inputSchema: { type: "object", properties: {
+      action: { type: "string", enum: ["start", "status", "wait", "followup", "cancel", "list", "forget"] },
+      provider: { type: "string", enum: ["cursor", "devin"] }, ...cloudTarget,
+      model: str("Cursor model id or Devin mode. Omit to use provider defaults."),
+      cloudId: str("Local UUID receipt returned by start. Optional on start, required except for start/list."),
+      prompt: str("Explicit remote task or follow-up. Never include secrets or private local paths."),
+      timeoutSec: { type: "number", minimum: 0, maximum: 3600 }, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: { type: "integer", minimum: 0 },
+    }, required: ["action"], additionalProperties: false },
   },
   {
     name: "quota",
@@ -204,6 +228,7 @@ const TOOLS = [
         runId: str("Run id."),
         taskId: str("Task id."),
         feedback: str("What is wrong and what to change. Be specific."),
+        allowCloud: authorization,
         refreshInputs: {type:"boolean",description:"Rebuild an unmerged dependent on a new branch using current input snapshots. Preserve previous branch until cleanup. Fresh session."},
         engine: str("Explicitly switch provider on retry. Starts a fresh session using the same checkout. Only use an authorized provider."),
         fresh: { type: "boolean", description: "Start a new worker conversation instead of resuming." },
@@ -313,9 +338,11 @@ async function localTool(name: string, args: any, progress?: Progress, client?: 
     }
     case "quota":
       return JSON.stringify(await quotas(args), null, 2);
+    case "cloud":
+      return JSON.stringify(await cloud(args, signal), null, 2);
     case "engines":
       return presentEngines().map((e) =>
-        `${e.id} — ${e.label} [available: ${e.available ? e.path ?? "installed" : "not found"}] default-model: ${e.defaultModel ?? "(CLI default)"}${e.notes ? ` — ${e.notes}` : ""}`
+        `${e.id} — ${e.label} [${e.kind === "cloud" ? e.available ? "configured, access unverified" : "disabled or missing credentials" : e.available ? e.path ?? "installed" : "not found"}] default-model: ${e.defaultModel ?? "(provider default)"}${e.notes ? ` — ${e.notes}` : ""}`
       ).join("\n");
     case "wait":
       return await H.wait(args, progress, client, signal);

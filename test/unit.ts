@@ -181,7 +181,7 @@ Deno.test("worker model resolution across engines", () => {
 Deno.test("engine registry: builtin ids, lookup and families", () => {
   eq(
     E.BUILTIN_ENGINES.map((e) => e.id).sort(),
-    ["claude", "claude-acp", "codex", "cursor-acp", "devin-acp", "dsh", "dsh-acp", "gemini", "grok-acp",
+    ["claude", "claude-acp", "codex", "cursor-acp", "cursor-cloud", "devin-acp", "devin-cloud", "dsh", "dsh-acp", "gemini", "grok-acp",
       "kimi", "kimi-acp", "minimax", "minimax-acp", "muse", "muse-acp", "opencode", "opencode-acp", "zcode", "zcode-acp"],
   );
   eq(E.getEngine("codex")?.label, "Codex CLI");

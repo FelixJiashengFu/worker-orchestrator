@@ -7,6 +7,8 @@
 
 import { fileURLToPath } from "node:url";
 import { runAcp } from "./acp.ts";
+import { cancelCloud, type CloudTask, cloudProvider, followCloud, pollCloud, startCloud, validateCloud, type Ticket } from "./cloud.ts";
+import { applyCloudPatch, checkPatchBase, cloudPrompt, destination } from "./cloud-task.ts";
 import { invalidateQuota, preflight, type QuotaPolicy } from "./quota.ts";
 import { type Assignment, core, type Pin, type Plan, type Policy } from "./core.ts";
 import { dirname } from "node:path";
@@ -82,6 +84,7 @@ interface Usage {
 }
 
 interface Attempt {
+  remote?: Omit<Ticket, "output">;
   observedEffort?: string;
   permissionsDenied?: number;
   resumed?: boolean;
@@ -121,6 +124,8 @@ interface PanelSettings extends WorkerSettings {
 }
 
 export interface Task extends Assignment {
+  cloud?: CloudTask;
+  cloudFeedback?: string;
   originalBase?: string;
   pins?: Pin[];
   verdict?: string;
@@ -1259,6 +1264,75 @@ function museLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: 
   return { cmd: findMuse(), args, env: cleanEnv(), onLine: (l) => onMuseEvent(t, a, l), feedStdin: false };
 }
 
+async function cloudWorker(run: Run, t: Task, a: Attempt, resume: boolean) {
+  const provider = cloudProvider(t.engine)!;
+  const config = t.cloud!;
+  validateCloud(provider, config, t.model);
+  if (config.delivery === "patch") {
+    if (run.link.length || run.setup || config.ref !== t.baseSha || await G.headSha(t.worktree) !== t.baseSha ||
+      await G.isDirty(t.worktree)) throw new Error("Cloud patch checkout changed. Start a clean task at a published commit.");
+  }
+  const reports = config.shareReports ? (t.dependsOn ?? []).map((id) => {
+    const parent = getTask(run, id);
+    if (parent.role !== "research") throw new Error("Cloud workers only accept authorized research reports");
+    return parent.attempts.at(-1)?.resultText?.slice(0, 4000) ?? "";
+  }) : [];
+  const prompt = cloudPrompt({ ...t, cloud: config }, reports, t.cloudFeedback);
+  t.cloudFeedback = undefined;
+  const controller = new AbortController();
+  controllers.set(t, controller);
+  const deadline = Date.now() + t.timeoutMin * 60_000;
+  const timer = setTimeout(() => { t.timedOut = true; controller.abort(); }, t.timeoutMin * 60_000);
+  const handle = resume && t.sessionId ? t.sessionId : crypto.randomUUID();
+  t.state = "running";
+  t.sessionId = a.sessionId = handle;
+  save(run, true);
+  const record = (ticket: Ticket) => {
+    const { output: _output, ...metadata } = ticket;
+    a.remote = metadata;
+    a.usage = ticket.usage;
+    t.progress.last = provider + " · " + (ticket.detail ?? ticket.state);
+    t.progress.at = Date.now();
+    save(run, true);
+    notify();
+  };
+  try {
+    // Never abort a creation request halfway. Obtain its remote id first so
+    // cancellation can address the exact run even if it raced a slow POST.
+    controller.signal.throwIfAborted();
+    const active = resume ? await followCloud(handle, prompt, t.model, true)
+      : await startCloud(config, provider, prompt, t.model, handle, true);
+    record(active);
+    controller.signal.throwIfAborted();
+    const result = await pollCloud(handle, deadline, controller.signal, record);
+    if (result.state === "running" && Date.now() >= deadline) t.timedOut = true;
+    controller.signal.throwIfAborted();
+    if (result.state !== "finished") throw new Error("Remote state: " + result.state + " (" + result.detail + ")");
+    a.resultText = result.output ?? "";
+    if (config.delivery === "patch") {
+      await applyCloudPatch(t.worktree, t.files, a.resultText, t.baseSha);
+    }
+    a.turns = t.progress.turns = 1;
+    a.exitCode = 0;
+  } catch (e) {
+    a.isError = true;
+    a.exitCode = 1;
+    a.subtype = t.engine;
+    a.resultText = (e as Error).message + " (cloudId " + handle + ")";
+    if (t.cancelRequested || t.timedOut) {
+      try { record(await cancelCloud(handle)); }
+      catch { t.error = "Remote cancellation unconfirmed. Check cloudId " + handle + " for billable work."; }
+    }
+  } finally {
+    clearTimeout(timer);
+    controllers.delete(t);
+    a.endedAt = Date.now();
+  }
+  t.state = t.cancelRequested ? "cancelled" : t.timedOut ? "timeout" : "finishing";
+  if (t.timedOut) t.error ??= "Timed out. Requested remote cancellation for " + handle;
+  await finish(run, t, a);
+}
+
 async function acpWorker(run: Run, t: Task, a: Attempt, spec: EngineSpec, prompt: string, resume: boolean) {
   const controller = new AbortController();
   controllers.set(t, controller);
@@ -1331,6 +1405,7 @@ async function runWorker(run: Run, t: Task) {
   t.resume = false;
   t.timedOut = false;
   t.progress = { turns: 0, tools: 0, at: Date.now() };
+  if (spec?.kind === "cloud") return await cloudWorker(run, t, a, resume);
   if (spec?.kind === "acp") {
     // A worker without session/load receives the complete assignment again on retry.
     const context = resume ? taskPrompt(t) + "\n\n" + input : input;
@@ -1735,6 +1810,7 @@ export function panelSnapshot(): PanelSnapshot {
 // ---------- tool implementations ----------
 
 export interface TaskSpecInput extends Assignment {
+  cloud?: CloudTask;
   id: string;
   title?: string;
   prompt: string;
@@ -1778,6 +1854,7 @@ function ambientModel(engine: string) {
 async function probeEngine(eng: string) {
   const spec = getEngine(eng);
   if (!spec) throw new Error("Unknown engine " + eng);
+  if (spec.kind === "cloud") return; // destination() validates authorization, keys and provider.
   if (spec.kind === "dsh") {
     if (!findDsh()) throw new Error("DeepSeek Harness (DSH) is not installed. Set DS_WORKERS_DSH or use another engine.");
   } else if (spec.kind === "claude") findClaude();
@@ -1881,6 +1958,14 @@ async function doDispatch(a: DispatchInput): Promise<string> {
   // key, so a mismatched model (e.g. a run-level model meant for another engine) fails the same
   // way everywhere, with that engine's guidance.
   const taskModels = a.tasks.map((s, i) => resolveEngineModel(taskEngines[i], s.model ?? a.model ?? ambientModel(taskEngines[i])));
+  const destinations = a.tasks.map((s, i) => destination(taskEngines[i], taskModels[i], s, [...run.tasks, ...a.tasks]));
+  for (const d of destinations) {
+    if (!d) continue;
+    if (d.delivery === "patch" && (a.base !== "head" || run.link.length || run.setup)) {
+      throw new Error("Cloud patches require base: head without setup or shared links. Use a remote-visible commit.");
+    }
+    warnings.push("Billable cloud task on " + d.repo + ". Local files are never uploaded. Timeout/cancel requests remote cancellation.");
+  }
   const envEffort = envDefaultEffort();
   const defaultEffort = envEffort && EFFORTS.has(envEffort) ? envEffort : "max";
   if (envEffort && !EFFORTS.has(envEffort)) {
@@ -1953,6 +2038,7 @@ async function doDispatch(a: DispatchInput): Promise<string> {
     run.baseSha = baseSha;
     run.baseLabel = baseLabel;
   }
+  for (const d of destinations) if (d) await checkPatchBase(repo, baseSha, d);
 
   for (const d of ["node_modules", ".venv", "venv", "vendor"]) {
     if (exists(join(repo, d)) && !run.link.includes(d)) {
@@ -1974,6 +2060,7 @@ async function doDispatch(a: DispatchInput): Promise<string> {
       verify: s.verify ?? run.verify,
       context: run.context,
       engine: taskEngines[i],
+      cloud: destinations[i],
       model: taskModels[i],
       effort: s.effort ?? a.effort ?? defaultEffort,
       sandbox: (s.sandbox ?? run.sandbox) as SandboxSetting | undefined,
@@ -2124,6 +2211,7 @@ function renderResults(run: Run, tasks: Task[], includeDiff: boolean, max: numbe
     if (last?.permissionsDenied !== undefined) {
       out.push(`ACP: ${last.resumed ? "resumed" : "new session"} · model ${last.model ?? "unreported"} · effort ${last.observedEffort ?? "unreported"} · permissions declined ${last.permissionsDenied}`);
     }
+    if (last?.remote) out.push("Cloud receipt: " + JSON.stringify(last.remote));
     if (t.error) out.push(`Problem: ${t.error}`);
     if (!TERMINAL.has(t.state)) {
       out.push(`Still ${t.state}: ${nowText(t)}`, "");
@@ -2150,11 +2238,15 @@ function renderResults(run: Run, tasks: Task[], includeDiff: boolean, max: numbe
   return out.join("\n");
 }
 
-export async function retry(a: { runId: string; taskId: string; feedback: string; engine?: string; fresh?: boolean; refreshInputs?: boolean; model?: string; effort?: string; sandbox?: string; timeoutMin?: number }): Promise<string> {
+interface RetryInput {
+  runId: string; taskId: string; feedback: string; engine?: string; fresh?: boolean; refreshInputs?: boolean;
+  model?: string; effort?: string; sandbox?: string; timeoutMin?: number; allowCloud?: boolean;
+}
+export async function retry(a: RetryInput): Promise<string> {
   return await mutations.run(() => doRetry(a));
 }
 
-async function doRetry(a: { runId: string; taskId: string; feedback: string; engine?: string; fresh?: boolean; refreshInputs?: boolean; model?: string; effort?: string; sandbox?: string; timeoutMin?: number }): Promise<string> {
+async function doRetry(a: RetryInput): Promise<string> {
   const run = await getRun(a.runId);
   const t = getTask(run, a.taskId);
   if (run.cleaned) throw new Error("This run was cleaned up.");
@@ -2173,6 +2265,13 @@ async function doRetry(a: { runId: string; taskId: string; feedback: string; eng
   }
   const nextEngine = a.engine ?? t.engine;
   const switched = nextEngine !== t.engine;
+  const provider = cloudProvider(nextEngine);
+  if (switched && (provider || t.cloud)) throw new Error("Start a new task to change cloud boundaries");
+  if (provider) {
+    if (a.allowCloud !== true) throw new Error("A billable retry requires allowCloud: true");
+    validateCloud(provider, t.cloud!, a.model ?? t.model);
+    if (t.merged || t.landed) throw new Error("Start a new cloud task after integration");
+  }
   const model = switched || a.model !== undefined ? resolveEngineModel(nextEngine, a.model) : undefined;
   if (switched) await probeEngine(nextEngine);
   const quotaNote = await preflight(run.quotaPolicy, nextEngine, model ?? pendingPanelSettings(run, t)?.model ?? t.model);
@@ -2183,10 +2282,22 @@ async function doRetry(a: { runId: string; taskId: string; feedback: string; eng
     throw new Error("maxTokens reached. Increase the run budget in a new dispatch wave before retry.");
   }
   // Explicit retry parameters override an earlier panel selection for the same fields.
+  if (provider && t.cloud?.delivery === "patch" && t.changed?.length && !a.refreshInputs) {
+    if (await G.isDirty(t.worktree) || await G.headSha(t.worktree) !== t.headSha) {
+      throw new Error("Cloud task has local edits. Preserve them and use a new task.");
+    }
+    const branch = "dsh/" + run.id + "/_refresh-" + t.id + "-" + crypto.randomUUID().slice(0, 8);
+    await G.git(t.worktree, ["switch", "-c", branch, t.baseSha]);
+    t.branch = branch;
+    t.headSha = t.patchFile = t.diffStat = undefined;
+    t.changed = t.outOfScope = undefined;
+  }
   const panelChanged = applyPanelSettings(run, t);
   const sandboxChanged = a.sandbox !== undefined && (a.sandbox as SandboxSetting) !== t.sandbox;
   t.refreshInputs = !!a.refreshInputs;
-  const fresh = a.fresh || t.refreshInputs || switched || reportOnly(t) || !t.sessionId || panelChanged || sandboxChanged;
+  const fresh = a.fresh || t.refreshInputs || switched || reportOnly(t) || !t.sessionId || panelChanged || sandboxChanged ||
+    (provider && (!t.attempts.at(-1)?.remote?.remoteId || t.attempts.at(-1)?.remote?.state === "cancelled"));
+  if (provider) t.cloudFeedback = a.feedback.trim();
   if (fresh) t.sessionId = undefined;
   t.engine = nextEngine;
   t.verdict = undefined;
