@@ -209,6 +209,14 @@ export function findBash(): string | null {
   return null;
 }
 
+// Windows does not interpret shebangs. Use argv (never shell -c) for an explicitly configured script.
+export function workerCommand(cmd: string, args: string[]): [string, string[]] {
+  if (!IS_WIN || !/\.sh$/i.test(cmd)) return [cmd, args];
+  const bash = findBash();
+  if (!bash) throw new Error("A .sh worker on Windows requires Git Bash. Set CLAUDE_CODE_GIT_BASH_PATH.");
+  return [bash, ["--noprofile", "--norc", "--", cmd.replaceAll("\\", "/"), ...args]];
+}
+
 // Setup and verify commands run in Git Bash when it exists (the same shell Claude Code's Bash tool uses).
 export function shellArgs(cmd: string): [string, string[]] {
   const bash = findBash();

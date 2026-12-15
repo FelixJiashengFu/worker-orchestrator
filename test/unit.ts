@@ -53,6 +53,7 @@ async function sh(args: string[], cwd: string): Promise<string> {
 const repo = `${scratch}/repo`;
 Deno.mkdirSync(`${repo}/src`, { recursive: true });
 await sh(["init", "-q"], repo);
+await sh(["config", "core.autocrlf", "false"], repo);
 Deno.writeTextFileSync(`${repo}/src/a.ts`, "export const a = 1;\n");
 await sh(["add", "-A"], repo);
 await sh(["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "init"], repo);
@@ -439,7 +440,6 @@ Deno.test("dispatch rejects models from the other family", async () => {
 });
 
 Deno.test("engine dispatch: mixed codex+gemini run, second wave, guards", async () => {
-  if (Deno.build.os === "windows") return; // the fake-CLI stand-in is a POSIX shell script
   // Needs the core multi-engine harness (per-task engine, exported parsers, depth guard).
   // Fail loudly without it instead of dispatching against the old fixed-per-run harness.
   for (const name of ["onCodexEvent", "onGeminiEvent", "onPlainEvent"]) parser(name);
@@ -455,9 +455,9 @@ Deno.test("engine dispatch: mixed codex+gemini run, second wave, guards", async 
   };
   let runId = "";
   // A silent exit-0 stand-in binary ("/bin/true" does not exist on macOS).
-  const fakeBin = `${scratch}/fake-cli`;
+  const fakeBin = `${scratch}/fake-cli.sh`;
   Deno.writeTextFileSync(fakeBin, "#!/bin/sh\nexit 0\n");
-  Deno.chmodSync(fakeBin, 0o755);
+  if (!U.IS_WIN) Deno.chmodSync(fakeBin, 0o755);
   Deno.env.set("DS_WORKERS_CODEX", fakeBin);
   Deno.env.set("DS_WORKERS_GEMINI", fakeBin);
   Deno.env.delete("DS_WORKERS_DEPTH");
@@ -512,7 +512,6 @@ Deno.test("engine dispatch: mixed codex+gemini run, second wave, guards", async 
 
 Deno.test({
   name: "muse engine runs a fake muse binary and lands new files",
-  ignore: U.IS_WIN,
   fn: async () => {
     const script = `${scratch}/fake-muse.sh`;
     Deno.writeTextFileSync(script, `#!/bin/sh
@@ -548,7 +547,7 @@ emit '{"payload_type":"tool.result","stream":{"kind":"session","id":"fake-sessio
 emit '{"payload_type":"run.usage","stream":{"kind":"session","id":"fake-session-1"},"payload":{"models":[{"model":"muse-spark-1.3","input_tokens":100,"output_tokens":20,"cached_tokens":30}]}}'
 emit '{"payload_type":"run.terminal.completed","stream":{"kind":"session","id":"fake-session-1"},"payload":{"terminal":"completed","text":"fake report done"}}'
 `);
-    Deno.chmodSync(script, 0o755);
+    if (!U.IS_WIN) Deno.chmodSync(script, 0o755);
     const savedKey = Deno.env.get("DEEPSEEK_API_KEY");
     const P = await import("../server/panel.ts");
     Deno.env.set("DS_WORKERS_MUSE", script);

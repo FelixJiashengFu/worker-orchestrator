@@ -6,7 +6,7 @@ Deno.env.set("DS_WORKERS_HOME", scratch);
 Deno.env.set("DS_WORKERS_ENGINE", "muse");
 Deno.env.set("DS_WORKERS_MODEL", "ember");
 Deno.env.set("DS_WORKERS_NESTED", "off");
-const fixture = scratch + "/fixture";
+const fixture = scratch + "/fixture.sh";
 Deno.env.set("WORKER_FIXTURE", fixture);
 Deno.env.set(
   "DS_WORKERS_CUSTOM_ENGINES",
@@ -25,6 +25,7 @@ const G = await import("../server/git.ts");
 const repo = scratch + "/repo";
 Deno.mkdirSync(repo);
 await G.git(repo, ["init", "-q"]);
+await G.git(repo, ["config", "core.autocrlf", "false"]);
 Deno.writeTextFileSync(repo + "/seed", "clean\n");
 await G.git(repo, ["add", "seed"]);
 await G.git(repo, ["commit", "-qm", "initial"], { env: G.IDENTITY });
@@ -219,7 +220,7 @@ Deno.test("retry can rebuild a dependent on new inputs without losing old branch
   }
 });
 Deno.test("Codex nested config uses installed entry without auth copies; resumed launch retains restrictions; budget blocks children", async () => {
-  const fake = scratch + "/codex-test";
+  const fake = scratch + "/codex-test.sh";
   Deno.writeTextFileSync(
     fake,
     `#!/bin/sh
@@ -242,7 +243,7 @@ printf '%s\\n' '{"type":"thread.started","thread_id":"fake42"}' '{"type":"item.c
     assert.equal(args.match(/--json/g)?.length, 2);
     assert.equal(args.match(/workspace-write/g)?.length, 2);
     assert.match(args, /resume\nfake42/);
-    assert.match(args, /mcp_servers.harness=.*server\/main.ts/);
+    assert.match(args, /mcp_servers.harness=.*server[\\/]+main\.ts/);
     assert(!args.includes(repo + "/server/main.ts"));
     await H.dispatch({ repo, runId, tasks: [{ ...spec("leaf", ["cx"]), engine: "writer" }] });
     const blocked = snapshot(runId).tasks[1];

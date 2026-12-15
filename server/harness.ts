@@ -62,6 +62,7 @@ import {
   toLF,
   withEol,
   workerEnv,
+  workerCommand,
 } from "./util.ts";
 
 const MCP_ENTRY = fileURLToPath(new URL("./main.ts", import.meta.url));
@@ -1231,8 +1232,9 @@ async function runWorker(run: Run, t: Task) {
     : kind === "generic"
     ? genericLaunch(run, t, a, resume, genericInput)
     : claudeLaunch(run, t, a, key, resume);
-  const child = new Deno.Command(launch.cmd, {
-    args: launch.args,
+  const [cmd, args] = workerCommand(launch.cmd, launch.args);
+  const child = new Deno.Command(cmd, {
+    args,
     cwd: t.worktree,
     env: launch.env,
     clearEnv: true,

@@ -24,7 +24,7 @@ async function selfTest() {
       role: "research",
       parents: [{ id, report }, { id: second, report: text }],
     });
-    const child = new Deno.Command("python3", {
+    const child = new Deno.Command(Deno.build.os === "windows" ? "python" : "python3", {
       clearEnv: true,
       args: ["-I", script],
       stdin: "piped",
