@@ -39,11 +39,15 @@ const cloudTarget = {
 };
 
 const graphFields = {
+  risks: { type:"array", items:{type:"string",enum:["data","security","payments","dependencies","release","contract","shared","unknownCause"]},
+    description:"Extra risks for a writing task, combined with file paths and project history. No prompt scanning." },
   role: { type: "string", enum: ["implement", "research", "synthesize", "review"], description: "Research and review are report-only. Reviews require direct dependencies, evidence and one final VERDICT: PASS or VERDICT: REVISE line." },
   dependsOn: strArr("Wait for these task ids. Receive their committed snapshots and bounded reports; reviewers see metadata without author prose."),
   priority: {type:"integer", minimum:0, maximum:100, description:"Higher starts first among ready tasks."},
 };
 const policyFields = {
+  workflow: {type:"string",enum:["adaptive","advisory"],description:"Adaptive (new run default) serializes overlapping writes, elevates high-risk changes to exact-commit acceptance and stops repeated identical failures. Advisory reports risk only."},
+  requireAcceptance:{type:"boolean",description:"Require a separate final audit, CI and runtime smoke test of the same integration revision before land. Bind each writer to declared files."},
   engineLimits: {type:"object", additionalProperties:{type:"integer",minimum:1,maximum:1024}, description:"Per-engine concurrent worker limits within this run."},
   maxTokens: {type:"integer",minimum:1,description:"Soft stop for new launches using reported input + output tokens. Active and nested calls may exceed it; missing usage is uncounted."},
   requireReview: {type:"boolean",description:"Require at least one direct reviewer per changed task. All direct reviews must PASS against current snapshots."},
@@ -66,6 +70,7 @@ const TOOLS = [
     description: "Compile a goal and explicit team into editable dispatch arguments. Offline. No model calls. Add repo and review before dispatch. Jury compares independent proposals then requires review. Replicate is report-only. Specialists investigates separate angles before synthesis.",
     inputSchema: {type:"object",properties:{
       goal:str("Goal and acceptance criteria."), pattern:{type:"string",enum:["jury","replicate","specialists"]},
+      workflow:policyFields.workflow, risks:graphFields.risks, requireAcceptance:policyFields.requireAcceptance,
       workers:{type:"array",items:member,minItems:2,maxItems:8},lead:member,reviewers:{type:"array",items:member,maxItems:4},
       files:strArr("Write scope for lead, omit for replicate."),verify:str("Trusted verification command, omit for replicate."),maxTokens:policyFields.maxTokens,
     },required:["goal","pattern","workers","lead"],additionalProperties:false},
@@ -74,11 +79,42 @@ const TOOLS = [
     name:"plan",annotations:offline,
     description:"Offline preview of a complete graph. Returns dependency layers, critical path by task count, initial launches, file overlap warnings and review gaps. No worker, Git write, login or credit check.",
     inputSchema:{type:"object",properties:{
-      ...policyFields, maxParallel:{type:"integer",minimum:1},engine:str("Default engine"),model:str("Default model"),
+      ...policyFields, repo:str("Optional project root. Read local lesson counts for matching file scopes. Omit for a pure offline preview."),
+      maxParallel:{type:"integer",minimum:1},engine:str("Default engine"),model:str("Default model"),
       tasks:{type:"array",minItems:1,maxItems:1024,items:{type:"object",properties:{
         id:str("Unique task id"), ...graphFields, engine:str("Task engine"),model:str("Task model"),files:strArr("Owned files/globs"),prompt:str("Optional; not sent to a model"),
       },required:["id"]}},
     },required:["tasks"]},
+  },
+  {
+    name:"retrospective",annotations:offline,
+    description:"Inspect the automatic run retrospective. Includes bottlenecks, queue, worker and verification times, retry rate, repeated failures, coverage and recommendations without raw prompts, reports or logs.",
+    inputSchema:{type:"object",properties:{runId:str("Run ID.")},required:["runId"],additionalProperties:false},
+  },
+  {
+    name:"lessons",
+    description:"Project-local experience. List metadata or confirmed notes. Recording requires runId and taskId, type, summary, evidence and confirmation. Forget removes one ID. Never put secrets or raw logs here.",
+    inputSchema:{type:"object",properties:{
+      action:{type:"string",enum:["list","record","forget"]},repo:str("Absolute project path."),
+      id:str("Lesson id for forget."),runId:str("Run to look up a task scope."),taskId:str("Task whose role and file scope to match."),
+      type:{type:"string",enum:["incident","success","improvement"]},summary:str("Short reusable lesson, up to 600 characters."),
+      evidence:str("Supporting evidence or regression test reference. Do not include secrets."),
+      confirm:{type:"boolean",description:"Requires approval before storing a note or removing an entry."},
+      limit:{type:"integer",minimum:1,maximum:100},offset:{type:"integer",minimum:0},
+    },required:["repo","action"],additionalProperties:false},
+  },
+  {
+    name:"acceptance",
+    description:"Audit the exact integrated commit, then run independent CI and runtime checks before landing. Status reads only. Audit dispatches a local report-only worker. Check executes explicitly trusted commands outside worker sandboxes. Never run commands from model output.",
+    inputSchema:{type:"object",properties:{
+      runId:str("Run ID after integrate."),action:{type:"string",enum:["status","audit","check"]},
+      engine:str("Approved local reviewer engine for audit."),model:str("Optional reviewer model."),effort:str("Reviewer effort."),
+      focus:str("Review focus or testable acceptance criteria."),
+      ci:str("Trusted CI command. Use either ci or github."),
+      github:{type:"object",properties:{repository:str("owner/repo matching GitHub origin"),workflow:str("Workflow file, such as ci.yml"),
+        runId:{type:"integer",minimum:1}},required:["repository","workflow","runId"],additionalProperties:false},
+      smoke:str("Separate trusted command exercising a runtime path in a fresh checkout."),
+    },required:["runId","action"],additionalProperties:false},
   },
   {
     name:"insights",annotations:offline,
@@ -230,6 +266,9 @@ const TOOLS = [
         runId: str("Run id."),
         taskId: str("Task id."),
         feedback: str("What is wrong and what to change. Be specific."),
+        recovery: { type:"object",properties:{evidence:str("Observed evidence for a revised diagnosis."),change:str("Which assumption or fix to change and how to verify it.")},
+          required:["evidence","change"],additionalProperties:false,description:"After two equivalent failures give a revised plan, or explicitly change the authorized model or engine." },
+        files: strArr("Declare scope on retry for an unscoped writer only. Cannot expand an existing scope."),
         allowCloud: authorization,
         refreshInputs: {type:"boolean",description:"Rebuild an unmerged dependent on a new branch using current input snapshots. Preserve previous branch until cleanup. Fresh session."},
         engine: str("Explicitly switch provider on retry. Starts a fresh session using the same checkout. Only use an authorized provider."),
@@ -326,6 +365,12 @@ async function localTool(name: string, args: any, progress?: Progress, client?: 
       return JSON.stringify(H.plan(args), null, 2);
     case "insights":
       return await H.insights(args);
+    case "retrospective":
+      return JSON.stringify(await H.retrospective(args),null,2);
+    case "lessons":
+      return JSON.stringify(await H.lessons(args),null,2);
+    case "acceptance":
+      return JSON.stringify(await H.acceptance(args),null,2);
     case "dispatch": {
       const text = await H.dispatch(args);
       try {

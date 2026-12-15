@@ -84,6 +84,9 @@ Deno.test("all five host command templates start the shared MCP", async () => {
           { id: 8, method: "tools/call", params: { name: "sessions", arguments: {} } },
           { id: 9, method: "tools/call", params: { name: "cloud", arguments: { action: "list" } } },
           { id: 10, method: "tools/call", params: { name: "quota", arguments: { engines: ["cursor-cloud"] } } },
+          { id: 11, method: "tools/call", params: { name: "plan", arguments: {
+            workflow:"adaptive",tasks:[{id:"payment",engine:"codex",risks:["payments"],files:["src/api.js"]}]
+          } } },
         ];
         for (const request of requests) {
           await writer.write(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", ...request }) + "\n"));
@@ -108,13 +111,16 @@ Deno.test("all five host command templates start the shared MCP", async () => {
         assert(read(7).start.length === 2 && read(7).waves[1][0] === "compare", name + " ACP plan failed");
         assert(read(8).total === 0 && read(9).total === 0, name + " session inventory failed");
         assert(read(10)[0].status === "unknown", name + " quota fallback failed");
+        assert(read(11).risk.requireAcceptance, name + " adaptive plan failed");
         const schemas = (replies.get(2) as { tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[] }).tools;
         const wait = schemas.find((t) => t.name === "wait")?.inputSchema.properties;
+        assert(schemas.find((t) => t.name === "dispatch")?.inputSchema.properties.workflow, name + " missing workflow schema");
+        assert(schemas.find((t) => t.name === "retry")?.inputSchema.properties.recovery, name + " missing recovery schema");
         assert(wait?.format.enum?.includes("review") && wait.batchSize && wait.maxDiffChars, name + " missing batch review");
         const tools = (replies.get(2) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
         assert(
           tools.join() ===
-            "cancel,cleanup,cloud,compare,compose,dispatch,engines,insights,integrate,land,plan,quota,result,retry,sessions,status,wait",
+            "acceptance,cancel,cleanup,cloud,compare,compose,dispatch,engines,insights,integrate,land,lessons,plan,quota,result,retrospective,retry,sessions,status,wait",
           name + " exposes different tools",
         );
       } finally {

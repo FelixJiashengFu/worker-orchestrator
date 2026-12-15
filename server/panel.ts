@@ -212,6 +212,21 @@ const HTML = `<!doctype html>
 </div>
 <div class="overview"><div id="summary"></div><div id="glass-stage"></div></div>
 </header>
+<section id="workflow" aria-labelledby="flow-title" hidden>
+<div class="flow-top">
+<h2 id="flow-title">复盘与验收</h2>
+<select id="flow-picker" aria-label="查看运行记录"></select>
+<span id="flow-level"></span>
+<span id="flow-state" role="status"></span>
+</div>
+<div class="flow-body">
+<dl id="flow-metrics"></dl>
+<div class="flow-evidence">
+<div id="flow-gates"></div>
+<div id="flow-guidance"></div>
+</div>
+</div>
+</section>
 <main id="runs"></main>
 <div id="glass-runs"></div>
 <div id="glass-dialog"></div>
@@ -251,8 +266,65 @@ effortOptions.forEach(function(e){effortField.add(new Option(e,e));});
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function fmtMs(ms){if(!ms)return '0s';var s=Math.round(ms/1000);if(s<60)return s+'s';var m=Math.floor(s/60);if(m<60)return m+'m'+String(s%60).padStart(2,'0')+'s';return Math.floor(m/60)+'h'+String(m%60).padStart(2,'0')+'m';}
 function verifyLabel(v){return v==='passed'?' <span class="vok">检查通过</span>':v==='failed'?' <span class="vbad">检查失败</span>':v==='skipped'?' <span class="vskip">检查跳过</span>':'';}
+var picker=document.getElementById('flow-picker');
+var flowSignature='',pickerSignature='';
+var reasonNames={security:'权限与凭据',release:'发布',contract:'接口契约',dependencies:'依赖变更',
+  payments:'支付',data:'数据变更',shared:'文件重叠',unknownCause:'原因未明',repeatedFailure:'重复失败',
+  projectHistory:'历史问题',broadScope:'宽泛范围'};
+function renderWorkflow(snap){
+  var rows=snap.runs.filter(function(r){return r.workflow;});
+  document.getElementById('workflow').hidden=!rows.length;
+  if(!rows.length)return;
+  var options=rows.map(function(r){return r.id;}).join('|');
+  if(options!==pickerSignature){
+    var old=picker.value;
+    picker.replaceChildren();
+    rows.forEach(function(r){picker.add(new Option(r.id,r.id));});
+    picker.value=rows.some(function(r){return r.id===old;})?old:rows[0].id;
+    pickerSignature=options;
+  }
+  var r=rows.find(function(row){return row.id===picker.value;})||rows[0];
+  var v=r.workflow;
+  var signature=JSON.stringify([r.id,v,r.landed]);
+  if(signature===flowSignature)return;
+  flowSignature=signature;
+  var level=document.getElementById('flow-level');
+  level.textContent=({high:'高风险',normal:'常规',low:'低风险'})[v.level]||'待评估';
+  level.dataset.risk=v.level;
+  var status=document.getElementById('flow-state');
+  status.textContent=v.conflict?'合并冲突':v.failedCheck?'集成检查失败':v.stale?'证据已过期':
+    !v.finished?'执行中':v.required&&v.missing.length?'待验收':r.landed?'已写回':v.required?'三项通过':'本轮结束';
+  var metrics=document.getElementById('flow-metrics');
+  metrics.replaceChildren();
+  function metric(name,value){
+    var item=document.createElement('div'),term=document.createElement('dt'),val=document.createElement('dd');
+    term.textContent=name;val.textContent=value;
+    item.append(term,val);metrics.append(item);
+  }
+  metric('返工率',v.retryRate==null?'—':Math.round(v.retryRate*100)+'%');
+  metric('已验证修复',v.recovered==null?'—':String(v.recovered));
+  metric('累计等待',v.queueMs==null?'—':fmtMs(v.queueMs));
+  metric('耗时最长',v.slowest?v.slowest.taskId+' · '+fmtMs(v.slowest.workerMs):'—');
+  var gates=document.getElementById('flow-gates');
+  gates.replaceChildren();
+  if(v.required){
+    [['audit','代码复核'],['ci','CI'],['smoke','运行验证']].forEach(function(it){
+      var item=document.createElement('span'),ok=!v.missing.includes(it[0]);
+      item.textContent=(ok?'✓ ':'○ ')+it[1];
+      item.className=ok?'passed':'pending';gates.append(item);
+    });
+  } else gates.textContent='按当前任务的检查要求验收';
+  var text=(v.reasons||[]).map(function(k){return reasonNames[k]||k;});
+  if(v.head)text.unshift(v.head);
+  if(v.lessonCount)text.push(v.lessonCount+' 个任务匹配经验');
+  if(v.blocked)text.push(v.blocked+' 个任务阻塞');
+  if(v.repeated&&v.repeated.length)text.push('需调整方案：'+v.repeated.join('、'));
+  document.getElementById('flow-guidance').textContent=text.join(' · ')||'暂无额外风险信号';
+}
+picker.addEventListener('change',function(){if(latest)renderWorkflow(latest);});
 function render(snap){
   latest=snap;
+  renderWorkflow(snap);
   document.getElementById('connection-mode').textContent=snap.hub?'共享 Hub':'本地会话';
   var totals={working:0,resting:0,done:0,failed:0};
   (snap.runs||[]).forEach(function(r){['working','resting','done','failed'].forEach(function(k){totals[k]+=r.counts[k]||0;});});

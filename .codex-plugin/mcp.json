@@ -25,6 +25,7 @@
         "DS_WORKERS_MUSE_PROVIDER",
         "DS_WORKERS_HOME",
         "DS_WORKERS_HUB",
+        "DS_WORKERS_LESSONS",
         "DS_WORKERS_CLOUD",
         "CURSOR_API_KEY",
         "DEVIN_API_KEY",

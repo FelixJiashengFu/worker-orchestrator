@@ -247,6 +247,59 @@ body.glass-runs-ready #runs {
 
 /* ---------- Run cards ---------- */
 
+#workflow {
+  max-width: calc(var(--content-max) - 40px);
+  width: calc(100% - 40px);
+  margin: 18px auto 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  background: var(--surface);
+  padding: 14px 18px;
+}
+.flow-top, #flow-gates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+#flow-title { font-size: 16px; color: var(--ink); margin: 0; }
+#flow-picker {
+  font: 13px ui-monospace, Consolas, monospace;
+  min-height: 34px;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: white;
+  color: var(--ink-soft);
+}
+#flow-picker:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+#flow-state { margin-left: auto; font-weight: 600; color: var(--ink-soft); font-size: 14px; }
+#flow-level { font-size: 12px; font-weight: 600; border-radius: 6px; color: var(--blue-strong); background: var(--blue-bg); padding: 3px 8px; }
+#flow-level[data-risk="high"] { background: #fff1d8; color: #864304; }
+.flow-body {
+  display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px;
+  border-top: 1px solid var(--row-border); margin-top: 10px; padding-top: 14px;
+}
+#flow-metrics { display: grid; grid-template-columns: 1fr 1.1fr 1fr 1.7fr; gap: 10px; margin: 0; }
+#flow-metrics dt, #flow-guidance { color: var(--muted); font-size: 12.5px; }
+#flow-metrics dd { font-size: 17px; margin: 5px 0 0; font-variant-numeric: tabular-nums; font-weight: 600; overflow-wrap: anywhere; }
+#flow-metrics div:last-child dd { font-size: 14px; line-height: 22px; }
+.flow-evidence { border-left: 1px solid var(--row-border); padding-left: 20px; }
+#flow-gates { color: var(--ink-soft); font-size: 14px; font-weight: 600; }
+#flow-gates .passed { color: var(--green); }
+#flow-guidance { margin-top: 6px; overflow-wrap: anywhere; line-height: 1.5; }
+@media (max-width: 840px) {
+  .flow-body { grid-template-columns: 1fr; }
+  .flow-evidence { border-left: 0; border-top: 1px solid var(--row-border); padding: 12px 0 0; }
+}
+@media (max-width: 525px) {
+  #flow-metrics { grid-template-columns: 1fr 1fr; }
+  #workflow { width: calc(100% - 24px); padding: 12px; }
+  #flow-picker { font-size: 12px; }
+}
+
 main {
   max-width: var(--content-max);
   margin: 0 auto;
