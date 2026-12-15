@@ -34,6 +34,10 @@ struct Recipe {
     files: Vec<String>,
     verify: Option<String>,
     max_tokens: Option<u64>,
+    workflow: Option<String>,
+    #[serde(default)]
+    risks: Vec<String>,
+    require_acceptance: Option<bool>,
 }
 
 fn validate_text(name: &str, s: &str, limit: usize) -> Result<(), String> {
@@ -55,7 +59,11 @@ impl Recipe {
             return Err("jury requires at least one explicit reviewer".into());
         }
         if self.pattern == Pattern::Replicate
-            && (!self.files.is_empty() || self.verify.is_some() || !self.reviewers.is_empty())
+            && (!self.files.is_empty()
+                || self.verify.is_some()
+                || !self.reviewers.is_empty()
+                || self.require_acceptance == Some(true)
+                || !self.risks.is_empty())
         {
             return Err("replicate is report-only. Omit files, verify and reviewers".into());
         }
@@ -195,6 +203,9 @@ pub fn compose(input: Value) -> Result<Value, String> {
         "Address the full goal.",
     );
     lead["dependsOn"] = json!(parents);
+    if !recipe.risks.is_empty() {
+        lead["risks"] = json!(recipe.risks);
+    }
     if !recipe.files.is_empty() {
         lead["files"] = json!(recipe.files);
     }
@@ -220,6 +231,12 @@ pub fn compose(input: Value) -> Result<Value, String> {
     }
     if let Some(tokens) = recipe.max_tokens {
         out["maxTokens"] = json!(tokens);
+    }
+    if let Some(mode) = recipe.workflow {
+        out["workflow"] = json!(mode);
+    }
+    if let Some(required) = recipe.require_acceptance {
+        out["requireAcceptance"] = json!(required);
     }
     // Apply the same ID, graph and token bounds as actual scheduling.
     crate::plan::plan(out.clone())?;

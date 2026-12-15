@@ -25,12 +25,15 @@ export function core<T>(op: string, input: unknown): T {
 }
 
 export interface Policy {
+  workflow?: "adaptive" | "advisory";
+  requireAcceptance?: boolean;
   maxTokens?: number;
   engineLimits?: Record<string, number>;
   requireReview?: boolean;
   strictScope?: boolean;
 }
 export interface Assignment {
+  risks?: string[];
   role?: "implement" | "research" | "review" | "synthesize";
   dependsOn?: string[];
   priority?: number;
@@ -41,6 +44,8 @@ export interface Pin {
   attempt: number;
 }
 export interface Plan {
+  risk: Risk;
+  lessons?: { taskId: string; advice: string; count: number }[];
   start: string[];
   waves: string[][];
   criticalPath: string[];
@@ -48,4 +53,14 @@ export interface Plan {
   warnings: string[];
   waiting: { id: string; reason: string }[];
   blocked: { id: string; reason: string }[];
+}
+
+export interface Risk {
+  level: "low" | "normal" | "high";
+  reasons: string[];
+  writers: number;
+  unscopedWriters: number;
+  requireAcceptance: boolean;
+  strictScope: boolean;
+  recommendation: string;
 }

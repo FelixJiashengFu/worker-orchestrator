@@ -1,5 +1,6 @@
 //! Pure scheduling over a snapshot. The host must mark all selected workers
 //! preparing before computing another plan for the same run.
+use crate::workflow::{Assessment, Mode, Signals};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cmp::Reverse;
@@ -11,6 +12,8 @@ const JS_SAFE_INTEGER: u64 = (1 << 53) - 1;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Request {
+    #[serde(default)]
+    workflow: Mode,
     tasks: Vec<Task>,
     max_parallel: usize,
     #[serde(default)]
@@ -21,6 +24,8 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Task {
+    #[serde(flatten)]
+    signals: Signals,
     id: String,
     role: Option<String>,
     #[serde(default)]
@@ -207,10 +212,23 @@ impl Graph {
 }
 
 // Use literal prefixes up to the first wildcard, conservatively folding
-// case for worktrees on case-insensitive volumes. Overlap is advisory only.
-fn overlap_warnings(tasks: &[Task]) -> Vec<String> {
+// case for worktrees on case-insensitive volumes. Broad overlaps saturate
+// the pair budget and switch to one writer at a time, not unbounded matching.
+#[derive(Default)]
+struct Overlaps {
+    pairs: HashSet<(usize, usize)>,
+    saturated: bool,
+    warnings: Vec<String>,
+}
+fn writer(t: &Task) -> bool {
+    !matches!(t.role.as_deref(), Some("research" | "review"))
+}
+fn overlaps(tasks: &[Task]) -> Overlaps {
     let mut entries = Vec::new();
     for (i, t) in tasks.iter().enumerate() {
+        if !writer(t) {
+            continue;
+        }
         for file in &t.files {
             let path = file.replace('\\', "/").to_lowercase();
             let path = path.trim_start_matches("./").trim_end_matches('/');
@@ -221,8 +239,7 @@ fn overlap_warnings(tasks: &[Task]) -> Vec<String> {
     }
     entries.sort_unstable();
     entries.dedup();
-    let mut seen = HashSet::new();
-    let mut warnings = vec![];
+    let mut result = Overlaps::default();
     for (pos, (prefix, wild, i)) in entries.iter().enumerate() {
         for (other, _, j) in &entries[pos + 1..] {
             let Some(rest) = other.strip_prefix(prefix) else {
@@ -231,19 +248,27 @@ fn overlap_warnings(tasks: &[Task]) -> Vec<String> {
             if i == j || (!wild && !rest.is_empty() && !rest.starts_with('/')) {
                 continue;
             }
-            if seen.insert((i.min(j), i.max(j))) {
-                if warnings.len() >= 32 {
-                    warnings.push("Additional file overlaps omitted.".into());
-                    return warnings;
+            if result.pairs.insert(((*i).min(*j), (*i).max(*j))) {
+                if result.pairs.len() > 4096 {
+                    result.saturated = true;
+                    return result;
                 }
-                warnings.push(format!(
+                if result.warnings.len() >= 32 {
+                    if result.warnings.len() == 32 {
+                        result
+                            .warnings
+                            .push("Additional file overlaps omitted.".into());
+                    }
+                    continue;
+                }
+                result.warnings.push(format!(
                     "Possible file overlap: {} and {}. Check ownership or order the edits.",
                     tasks[*i].id, tasks[*j].id
                 ));
             }
         }
     }
-    warnings
+    result
 }
 
 pub fn plan(input: Value) -> Result<Value, String> {
@@ -259,6 +284,15 @@ pub fn plan(input: Value) -> Result<Value, String> {
     let used = request.validate()?;
     let tasks = &request.tasks;
     let graph = Graph::build(tasks)?;
+    let overlaps = overlaps(tasks);
+    let mut assessment = Assessment::default();
+    for t in tasks {
+        assessment.inspect(&t.signals, &t.files, writer(t))?;
+    }
+    if !overlaps.pairs.is_empty() {
+        assessment.reasons.insert("shared".into());
+    }
+    let mut writing = vec![];
     let exhausted = request.max_tokens.is_some_and(|limit| used >= limit);
 
     let mut slots = request.max_parallel;
@@ -273,6 +307,9 @@ pub fn plan(input: Value) -> Result<Value, String> {
         let t = &tasks[i];
         match t.state {
             State::Preparing | State::Running | State::Finishing => {
+                if writer(t) {
+                    writing.push(i);
+                }
                 slots = slots.saturating_sub(1);
                 *busy.entry(&t.engine).or_default() += 1;
             }
@@ -306,6 +343,14 @@ pub fn plan(input: Value) -> Result<Value, String> {
         let active = busy.entry(&t.engine).or_default();
         if slots == 0 {
             waiting.push(json!({"id":t.id,"reason":"maxParallel reached"}));
+        } else if request.workflow == Mode::Adaptive
+            && writer(t)
+            && let Some(&other) = writing
+                .iter()
+                .find(|&&j| overlaps.saturated || overlaps.pairs.contains(&(i.min(j), i.max(j))))
+        {
+            waiting
+                .push(json!({"id":t.id,"reason":format!("Shared files with {}", tasks[other].id)}));
         } else if request
             .engine_limits
             .get(&t.engine)
@@ -315,6 +360,9 @@ pub fn plan(input: Value) -> Result<Value, String> {
                 .push(json!({"id":t.id,"reason":format!("Engine limit reached for {}",t.engine)}));
         } else {
             slots -= 1;
+            if writer(t) {
+                writing.push(i);
+            }
             *active += 1;
             start.push(&t.id);
         }
@@ -324,7 +372,7 @@ pub fn plan(input: Value) -> Result<Value, String> {
     Ok(json!({
         "waves":waves, "criticalPath":ids(&graph.critical_path),
         "start":start, "blocked":blocked, "waiting":waiting,
-        "warnings":overlap_warnings(tasks), "usedTokens":used
+        "warnings":overlaps.warnings, "usedTokens":used,"risk":assessment.report(request.workflow)
     }))
 }
 
@@ -536,11 +584,11 @@ mod tests {
 
     #[test]
     fn overlap_is_advisory_and_respects_folder_boundaries() {
-        let output = schedule(json!([
+        let output = plan(json!({"workflow":"advisory","maxParallel":2,"tasks":[
             {"id":"api","files":["./src/API/**","lib"]},
             {"id":"tests","files":["src\\api\\tests.ts"]},
             {"id":"lib2","files":["lib2/a.js","src/api2/**"]}
-        ]))
+        ]}))
         .unwrap();
         assert_eq!(output["warnings"].as_array().unwrap().len(), 1);
         assert_eq!(output["start"], json!(["api", "tests"]));
