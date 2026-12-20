@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { type AcceptanceInput, type Evidence, assertUnchanged, decision, runChecks, validateChecks } from "./acceptance.ts";
 import { runAcp } from "./acp.ts";
+import { mathActive, shutdownMath } from "./mathematics.ts";
 import { cancelCloud, type CloudTask, cloudProvider, followCloud, pollCloud, startCloud, validateCloud, type Ticket } from "./cloud.ts";
 import { applyCloudPatch, checkPatchBase, cloudPrompt, destination } from "./cloud-task.ts";
 import { invalidateQuota, preflight, quotaFor, type QuotaPolicy } from "./quota.ts";
@@ -32,6 +33,8 @@ import {
   workerDepth,
 } from "./engines.ts";
 import * as G from "./git.ts";
+import { canArchive, checkStudyBase, checkStudyTree, exportStudy, progress as studyProgress, recordStudyStage,
+  type Study, studyContext, studyTargets, type Summary, validateStudyBatch } from "./study.ts";
 import {
   cleanEnv,
   clip,
@@ -129,6 +132,7 @@ interface PanelSettings extends WorkerSettings {
 }
 
 export interface Task extends Assignment {
+  measurement?: Summary;
   queuedAt?: number;
   finishedAt?: number;
   outcomes?: Outcome[];
@@ -197,6 +201,7 @@ interface Integration {
 }
 
 export interface Run extends Policy {
+  study?: Study;
   risk?: Risk;
   retrospective?: Retrospective;
   lessonVersion?: string;
@@ -255,7 +260,7 @@ function publish(run: Run, task: Task) {
   }
 }
 export function hasActiveRuns() {
-  return inFlight.size > 0 || [...runs.values()].some((r) => r.tasks.some((t) => !TERMINAL.has(t.state)));
+  return mathActive() || inFlight.size > 0 || [...runs.values()].some((r) => r.tasks.some((t) => !TERMINAL.has(t.state)));
 }
 
 // Each connected MCP client has an independent cursor. Keep it in memory only,
@@ -374,6 +379,7 @@ export async function shutdown() {
     if (run.owner === Deno.pid && (saveTimers.has(run.id) || run.tasks.some((t) => !TERMINAL.has(t.state)))) save(run, true);
   }
   await Promise.allSettled(inFlight);
+  await shutdownMath();
   notify();
 }
 
@@ -462,7 +468,8 @@ export function setPanelWorkerSettings(
   if (settings.sandbox !== undefined && settings.sandbox !== null && settings.sandbox !== "on" && settings.sandbox !== "off") {
     return { status: 400, error: "沙箱设置无效，请选择跟随默认、开启或关闭。" };
   }
-  const normalized: WorkerSettings = { model, effort: settings.effort, sandbox: settings.sandbox ?? null };
+  if (run.study && settings.sandbox === "off") return { status: 400, error: "研究任务需要开启沙箱。" };
+  const normalized: WorkerSettings = { model, effort: settings.effort, sandbox: run.study ? "on" : settings.sandbox ?? null };
   const current = pendingPanelSettings(run, task) ?? task;
   const currentSandbox = "sandbox" in current ? sandboxVocab(current.sandbox) : sandboxVocab(task.sandbox);
   if (current.model === model && current.effort === settings.effort && currentSandbox === sandboxVocab(normalized.sandbox)) return { settings: normalized };
@@ -938,7 +945,8 @@ export function plan(a: Omit<DispatchInput,"repo"> & {repo?:string;includePracti
     resolveEngineModel(engine, model ?? a.model ?? ambientModel(engine));
     return {id,engine,dependsOn,priority,role,files,risks,priorFailures:previous[i]?.failures};
   });
-  const result = core<Plan>("plan", { ...limits(a), tasks, maxParallel: Math.min(GLOBAL_MAX, a.maxParallel ?? 6) });
+  const result = core<Plan>("plan", { ...limits(a), tasks, study:a.study, strictScope:a.strictScope, requireReview:a.requireReview,
+    maxParallel: Math.min(GLOBAL_MAX, a.maxParallel ?? 6) });
   result.lessons = previous.flatMap((v,i)=>v ? [{taskId:tasks[i].id,advice:v.advice,count:v.count,references:v.references,practices:v.practices}]:[]);
   if (a.requireAcceptance) result.risk.requireAcceptance = true;
   if (result.risk.requireAcceptance || a.strictScope) result.risk.strictScope = true;
@@ -1123,7 +1131,7 @@ function claudeLaunch(
   // Nested dispatch: when allowed, this worker gets the harness MCP server (see engines.ts) and
   // may dispatch sub-workers. The flag is set before systemPrompt() runs so its prompt says so.
   let mcpFile: string | null = null;
-  if (nestedAllowed() && !reportOnly(t)) {
+  if (!run.study && nestedAllowed() && !reportOnly(t)) {
     mcpFile = join(runDir(run.id), `${t.id}.mcp.json`);
     ensureDir(runDir(run.id));
     Deno.writeTextFileSync(mcpFile, JSON.stringify({
@@ -1230,6 +1238,13 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
   let stdinText: string | undefined;
   switch (spec.promptDelivery) {
     case "arg":
+      // Codex exec reads "-" from stdin. Avoid exposing source notes on the
+      // command line or exhausting Windows' argv limit on long study handoffs.
+      if (run.study && t.engine === "codex") {
+        args.push("-");
+        stdinText = promptText;
+        break;
+      }
       args.push(promptText);
       feedStdin = false;
       break;
@@ -1472,6 +1487,7 @@ async function runWorker(run: Run, t: Task) {
     input = `${taskPrompt(t)}\n\nThe previous attempt's changes are already in this worktree. Continue from them.\n\n${t.pendingInput}`;
   }
   if (t.role || t.dependsOn?.length) input += "\n\n## Collaboration contract\n" + handoff(run, t);
+  if (run.study) input += "\n" + studyContext(run,t);
   const a: Attempt = { engine: t.engine, requestedModel: t.model, n: t.attempts.length + 1, startedAt: Date.now() };
   if (run.quotaPolicy && run.quotaPolicy !== "off") {
     const q = await quotaFor(t.engine, t.model);
@@ -1491,7 +1507,7 @@ async function runWorker(run: Run, t: Task) {
     return await acpWorker(run, t, a, spec, systemPrompt(run, t) + "\n\n" + context, resume);
   }
   // Codex nesting is prepared before the prompt is built so a successful setup is announced in it.
-  if (kind === "generic") t.nestedHarness = t.engine === "codex" && nestedAllowed() && !reportOnly(t);
+  if (kind === "generic") t.nestedHarness = !run.study && t.engine === "codex" && nestedAllowed() && !reportOnly(t);
   // Muse and generic CLIs have no system-prompt channel, so the worker rules ride at the top of
   // the prompt text for every delivery mode (file for muse, spec delivery for generic).
   const museInput = kind === "muse" ? `${systemPrompt(run, t)}\n\n---\n\n${input}` : input;
@@ -1635,6 +1651,7 @@ async function finish(run: Run, t: Task, a: Attempt) {
     t.state = "failed";
     t.error = `Check \`${t.verify}\` failed (exit ${t.verifyResult.code}).`;
   } else {
+    if (run.study) await recordStudyStage(run,t);
     if (t.role === "review") {
       t.verdict = core<string>("verdict", {report: a.resultText});
       if (t.verdict !== "PASS") {
@@ -1938,6 +1955,7 @@ export interface TaskSpecInput extends Assignment {
 }
 
 export interface DispatchInput extends Policy {
+  study?: Study;
   quotaPolicy?: QuotaPolicy;
   repo: string;
   tasks: TaskSpecInput[];
@@ -1980,6 +1998,90 @@ async function probeEngine(eng: string) {
 
 export async function dispatch(a: DispatchInput): Promise<string> {
   return await mutations.run(() => doDispatch(a));
+}
+
+export async function studyStatus(runId: string) {
+  return studyProgress(await getRun(runId));
+}
+
+export function studyRuns() {
+  return [...runs.values()].filter((r) => r.study && !r.cleaned).sort((a, b) => b.createdAt - a.createdAt).slice(0, 40)
+    .map((r) => ({ id: r.id, createdAt: r.createdAt, rounds: r.study!.rounds, ready: studyProgress(r).ready }));
+}
+
+export async function studyReport(runId: string) {
+  return await mutations.run(async () => {
+    const run = await getRun(runId);
+    gate(run, studyTargets(run));
+    return await exportStudy(run);
+  });
+}
+
+// Only the local workbench can request a ZIP. Never expose an arbitrary
+// repository or worktree through this endpoint. https://git-scm.com/docs/git-archive
+export async function studyArchive(runId: string, head: string) {
+  return await mutations.run(async () => {
+    const run = await getRun(runId);
+    gate(run, studyTargets(run));
+    if (
+      !run.study?.rounds || !canArchive(run) ||
+      run.tasks.find((t) => t.id === "manuscript")?.headSha !== head
+    ) {
+      throw new Error("Stale view or study outside the local workbench");
+    }
+    const { stdout } = await G.git(run.repo, ["ls-tree", "-rlz", head]);
+    const paths = stdout.split("\0").filter(Boolean);
+    let size = 0;
+    if (paths.length > 256) throw new Error("At most 256 study files per archive");
+    for (const row of paths) {
+      const match = /^100(?:644|755) blob [0-9a-f]+\s+(\d+)\t(.+)$/.exec(row);
+      if (!match || (size += Number(match[1])) > 16 * 1024 * 1024) {
+        throw new Error("Archive requires regular files up to 16 MiB total");
+      }
+      const name = match[2];
+      if (
+        !(name === "question.md" || name === "sources.json" || name.startsWith("inputs/") ||
+          name.startsWith(run.study.outputDir + "/")) ||
+        name.split("/").some((p) => p.startsWith(".") || /[\\:\p{Cc}]/u.test(p))
+      ) throw new Error("Unexpected study archive path");
+    }
+    return (await G.git(run.repo, ["archive", "--format=zip", head])).bytes;
+  });
+}
+
+// Retry is intentionally separate. Only previously unstarted tasks may be
+// requeued together, after the coordinator explicitly addresses the failure.
+export async function resumeStudy(runId: string, confirm: boolean) {
+  if (workerDepth() || confirm !== true) throw new Error("Coordinator confirmation required to resume a study.");
+  return await mutations.run(async () => {
+    const run = await getRun(runId);
+    if (!run.study || run.cleaned) throw new Error("Select an active study.");
+    const pending = run.tasks.filter((t) =>
+      !t.auditFor && (t.state === "blocked" || t.state === "interrupted") && t.attempts.length === 0
+    );
+    if (
+      !pending.length || studyProgress(run).stale.length ||
+      run.tasks.some((t) => !t.auditFor && t.state !== "done" && !pending.includes(t))
+    ) {
+      throw new Error("Repair failed or stale stages with retry and wait for them before resuming untouched stages.");
+    }
+    if (run.maxTokens && schedule(run).usedTokens >= run.maxTokens) throw new Error("Study token budget exhausted.");
+    for (const t of pending) {
+      t.state = "queued";
+      t.queuedAt = Date.now();
+      t.finishedAt =
+        t.error =
+        t.cancelRequested =
+        t.waitingFor =
+          undefined;
+      t.seen = false;
+      readers.delete(t);
+    }
+    run.owner = Deno.pid;
+    save(run, true);
+    pump();
+    return { runId, queued: pending.map((t) => t.id) };
+  });
 }
 
 async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise<string> {
@@ -2025,6 +2127,12 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
   }
 
   limits(a);
+  if (run.study && !auditFor) throw new Error("A study has a fixed graph. Retry or resume its stages instead.");
+  if (a.study !== undefined) {
+    plan(a);
+    validateStudyBatch(a);
+    run.study = a.study;
+  }
   if (run.workflow === "adaptive" && a.workflow === "advisory") throw new Error("Cannot weaken workflow after dispatch");
   if (run.requireAcceptance && a.requireAcceptance === false) throw new Error("Cannot disable acceptance after dispatch");
   run.workflow = a.workflow ?? run.workflow ?? (original ? "advisory" : "adaptive");
@@ -2162,6 +2270,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
     baseSha = await G.resolveCommit(repo, base);
     baseLabel = base;
   }
+  if (a.study) await checkStudyBase(repo,baseSha,a.study);
   if (!run.baseSha) {
     run.baseSha = baseSha;
     run.baseLabel = baseLabel;
@@ -2395,6 +2504,7 @@ async function doRetry(a: RetryInput): Promise<string> {
     throw new Error("refreshInputs requires dependencies and an unmerged, unlanded task.");
   }
   const nextEngine = a.engine ?? t.engine;
+  if(run.study && a.sandbox==="off") throw new Error("Keep study sandboxes on.");
   if(t.auditFor) {
     if(a.sandbox==="off" || a.refreshInputs)throw new Error("A final audit must retain its original inputs and sandbox.");
     const i=run.integration;
@@ -2451,6 +2561,7 @@ async function doRetry(a: RetryInput): Promise<string> {
   if (fresh) t.sessionId = undefined;
   t.engine = nextEngine;
   t.verdict = undefined;
+  t.measurement = undefined;
   t.nestedHarness = false;
   t.pendingInput = t.refreshInputs
     ? `${taskPrompt(t)}\n\n## Rebuild from current dependencies\nPrevious branch ${t.branch} is retained for review. Reapply only relevant changes.\n${a.feedback.trim()}`
@@ -2547,6 +2658,13 @@ export async function integrate(a: { runId: string; taskIds?: string[]; verify?:
 async function doIntegrate(a: { runId: string; taskIds?: string[]; verify?: string; continue?: boolean; abort?: boolean }): Promise<string> {
   const run = await getRun(a.runId);
   if (run.cleaned) throw new Error("This run was cleaned up.");
+  if (run.study && !a.abort) {
+    if (!run.study.rounds) throw new Error("A proposal has no changes to integrate.");
+    gate(run, studyTargets(run));
+    if (a.taskIds && run.tasks.some(t=>!reportOnly(t) && !t.merged && !a.taskIds!.includes(t.id))) {
+      throw new Error("Integrate all study writers together.");
+    }
+  }
   const targets = a.taskIds ?? run.tasks.filter((t) => t.state === "done" && !t.merged && !reportOnly(t)).map((t) => t.id);
   const pending = run.integration?.conflict?.taskId;
   const ids = a.abort ? [] : gate(run, [...(run.integration?.merged ?? []), ...(pending ? [pending] : []), ...targets]);
@@ -2620,6 +2738,7 @@ async function doIntegrate(a: { runId: string; taskIds?: string[]; verify?: stri
     }
   }
   const stat = await G.diffStat(run.repo, from, I.headSha);
+  await checkStudyTree(run,I.headSha);
   const check = a.verify?.trim() || run.verify?.trim() || I.verifyResult?.command;
   if (check) {
     I.checkedSha = undefined;
@@ -2699,6 +2818,11 @@ export async function land(a: { runId: string; source?: string; dryRun?: boolean
 
 async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): Promise<string> {
   const run = await getRun(a.runId);
+  if (run.study) {
+    if (!run.study.rounds || (a.source && a.source!=="integration")) throw new Error("Only a complete integrated study can land.");
+    gate(run,studyTargets(run));
+    if (run.integration?.headSha) await checkStudyTree(run,run.integration.headSha);
+  }
   const root = run.repo;
   let from: string, to: string, label: string;
   let task: Task | undefined;

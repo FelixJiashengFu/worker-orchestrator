@@ -1,0 +1,17 @@
+{
+  "pattern": "research",
+  "goal": "用 examples/paired.json 的六组模拟记录检查协作是否降低平均耗时。按 caseId 配对，使用 wallMs，保留未通过的任务。只解释这份样例，不能推断真实模型的速度。实验阶段写一个可重跑的脚本并实际执行，稿件使用中文。",
+  "workers": [
+    {"engine": "codex", "focus": "核对配对关系与缺失值。"},
+    {"engine": "muse", "focus": "检查单位、失败成本与样本选择偏差。"}
+  ],
+  "lead": {"engine": "codex"},
+  "reviewers": [{"engine": "muse"}],
+  "study": {
+    "sources": [{"kind": "dataset", "ref": "repo:examples/paired.json", "title": "Six synthetic task pairs"}],
+    "hypothesis": "在这六组模拟记录中，协作组平均耗时更短。",
+    "rounds": 1,
+    "outputDir": "studies/timing"
+  },
+  "maxTokens": 120000
+}

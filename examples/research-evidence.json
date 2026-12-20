@@ -1,0 +1,30 @@
+{
+  "study": {
+    "sources": [{"kind":"dataset","ref":"repo:examples/paired.json","title":"Six synthetic task pairs"}],
+    "rounds": 1
+  },
+  "protocol": {
+    "hypothesis":"The mean time is lower in the collaboration arm of this synthetic sample.",
+    "baseline":"Single worker",
+    "method":"Match by caseId. Include failures and compare total wall time per task.",
+    "metric":"Wall time",
+    "unit":"ms",
+    "direction":"minimize",
+    "cases":["demo-1","demo-2","demo-3","demo-4","demo-5","demo-6"],
+    "sources":["S1"]
+  },
+  "rounds":[{
+    "method":"Collaboration",
+    "command":"deno task study:demo",
+    "environment":"Six synthetic pairs from examples/paired.json",
+    "unit":"ms",
+    "observations":[
+      {"caseId":"demo-1","baseline":10000,"candidate":8000},
+      {"caseId":"demo-2","baseline":14000,"candidate":12000},
+      {"caseId":"demo-3","baseline":12000,"candidate":14000},
+      {"caseId":"demo-4","baseline":18000,"candidate":13000},
+      {"caseId":"demo-5","baseline":15000,"candidate":11000},
+      {"caseId":"demo-6","baseline":21000,"candidate":14000}
+    ]
+  }]
+}

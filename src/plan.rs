@@ -279,6 +279,7 @@ pub fn plan(input: Value) -> Result<Value, String> {
     {
         return Err("A plan must be an object containing task objects".into());
     }
+    let study = crate::compose::inspect_study(&input)?;
     let request: Request =
         serde_json::from_value(input).map_err(|e| format!("Invalid plan: {e}"))?;
     let used = request.validate()?;
@@ -369,11 +370,15 @@ pub fn plan(input: Value) -> Result<Value, String> {
     }
     let ids = |indices: &[usize]| indices.iter().map(|&i| &tasks[i].id).collect::<Vec<_>>();
     let waves: Vec<_> = graph.waves.iter().map(|wave| ids(wave)).collect();
-    Ok(json!({
+    let mut result = json!({
         "waves":waves, "criticalPath":ids(&graph.critical_path),
         "start":start, "blocked":blocked, "waiting":waiting,
         "warnings":overlaps.warnings, "usedTokens":used,"risk":assessment.report(request.workflow)
-    }))
+    });
+    if let Some(study) = study {
+        result["study"] = study;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 {
   "name": "deepseek-harness",
-  "description": "DeepSeek Harness: parallel multi-engine workers (DeepSeek, Muse, Codex, Gemini, OpenCode, ZCode, Kimi, MiniMax, custom engines) for faster delivery.",
+  "description": "Worker Orchestrator coordinates coding, experiments and mathematical research with independent review.",
   "owner": {
     "name": "Jiasheng Fu"
   },
@@ -8,7 +8,7 @@
     {
       "name": "deepseek-harness",
       "source": "./",
-      "description": "Parallel multi-engine workers in git worktrees for faster delivery of large tasks."
+      "description": "Plan scoped Git work, investigate mathematical questions and compare paired experiments in a local workbench."
     }
   ]
 }

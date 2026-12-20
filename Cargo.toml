@@ -1,10 +1,10 @@
 [package]
 name = "worker-orchestrator"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Scheduling, evidence gates and measurement for multi-engine coding workers"
+description = "Scheduling, paired experiments and evidence checks for coding and research teams"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

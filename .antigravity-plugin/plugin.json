@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "deepseek-harness",
   "displayName": "调度与工人",
-  "version": "0.11.0",
-  "description": "按风险分配多模型任务，记录项目经验，复盘返工，并在写回前核对同一提交的审核、CI 和运行结果。",
+  "version": "0.12.0",
+  "description": "用多个引擎协作编程和研究。检索资料、比较实验、复核论文，写回前核对同一提交上的证据。",
   "logo": "icon.svg",
   "author": {
     "name": "Jiasheng Fu",
@@ -31,7 +31,7 @@
     "./skills"
   ],
   "suggestedPrompts": [
-    "用 DeepSeek 并行把这个大任务拆开完成",
+    "用 research 打开研究工作台，先预览方案，不派工",
     "把这个任务拆给多个 DeepSeek 工人并行做，然后集成落地"
   ]
 }

@@ -6,6 +6,8 @@
 
 ## 需要什么
 
+0.12.0 内置[研究工作台](research.md)和[数学研究](mathematics.md)。研究设计与配对计算使用 Deno 和随包提供的 Wasm。数学页按需启动 Node.js 22.19+（22.x）或 24+。实际启动数学成员还需要已登录的 Codex CLI。数学内核随插件交付，无需另装数学插件。
+
 0.11.0 新增[风险调度、经验库与最终验收](workflow.md)。[连接指南](bridge.md)介绍 Hub、额度和云端使用。Hub 和云端会话需要 Deno 2.7+。额度检测按需启用。
 
 - Git、[Deno 2](https://deno.com/) 和目标仓库的访问权限。合并多个上游快照需要 Git 2.38+。插件已经包含 Rust/Wasm。
@@ -33,11 +35,11 @@
 | [Antigravity](#antigravity) | 安装本地插件目录或单独配置 MCP |
 | [OpenCode](#opencode) | 项目级 `opencode.json` 或全局配置 |
 
-每个宿主连接同一套 [20 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。Antigravity 可以调度工人，Codex 和 OpenCode 还可以充当工人。
+每个宿主连接同一套 [23 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。Antigravity 可以调度工人，Codex 和 OpenCode 还可以充当工人。
 
 ### Codex
 
-Codex（CLI / App / IDE 扩展）同样以插件形式接入：`.codex-plugin/plugin.json` 指向包含五个技能的 `skills/` 目录，`.codex-plugin/mcp.json` 声明 harness 服务器（Codex 方言：相对路径 + `cwd` + `env_vars` 转发 + 62 分钟工具超时；与 Claude Code 的 `.claude-plugin/mcp.json` 是两份独立文件、互不干扰），插件市场清单在 `.agents/plugins/marketplace.json`。
+Codex（CLI / App / IDE 扩展）同样以插件形式接入：`.codex-plugin/plugin.json` 指向包含六个技能的 `skills/` 目录，`.codex-plugin/mcp.json` 声明 harness 服务器（Codex 方言：相对路径 + `cwd` + `env_vars` 转发 + 62 分钟工具超时；与 Claude Code 的 `.claude-plugin/mcp.json` 是两份独立文件、互不干扰），插件市场清单在 `.agents/plugins/marketplace.json`。
 
 ```bash
 codex plugin marketplace add FelixJiashengFu/worker-orchestrator
@@ -92,7 +94,7 @@ dsh plugin --profile desktop add github:FelixJiashengFu/worker-orchestrator
 
 - `lib/index.js` 是一个很小的 cordis 宿主插件，用 DSH 自带的 `@deepseek-ai/dsh-mcp-client` 启动 harness 服务（`server/main.ts`）。工具名是 `mcp__harness__dispatch`、`mcp__harness__wait` 等。它还负责"并行"开关背后的 `/parallel` 命令、会话状态和系统提示段。
 - `lib/client.js` 是浏览器端，把"并行"按钮放进输入栏右侧的 `conversation.input.right` 座位。
-- 同时用 `@deepseek-ai/dsh-skill-filesystem` 从 `skills/` 发现全部五个技能。
+- 同时用 `@deepseek-ai/dsh-skill-filesystem` 从 `skills/` 发现全部六个技能。
 - DSH 的 MCP 工具默认 60 秒超时，插件把它调到 62 分钟，所以 `wait` 可以长时间阻塞。
 - 插件配置里有 `deno`（deno 不在 PATH 上时填完整路径）、`toolCallTimeoutMinutes`，以及工人默认项 `defaultEngine` / `defaultModel` / `defaultEffort`（留空即引擎默认；逐任务参数仍可覆盖，见[模型与档位选择](engines.md)）。
 
@@ -151,9 +153,9 @@ codex plugin list --marketplace deepseek-harness
 codex mcp get harness
 ```
 
-若已显示 `0.11.0`、`installed, enabled`，且 `harness` 的工作目录为新版缓存，更新就已完成。只在仍未安装或仍指向旧版时使用 `codex plugin add deepseek-harness@deepseek-harness`。Windows 下重复安装同一版本可能因运行中的目录被占用而报缓存备份失败，先核对实际版本与路径。
+若已显示 `0.12.0`、`installed, enabled`，且 `harness` 的工作目录为新版缓存，更新就已完成。只在仍未安装或仍指向旧版时使用 `codex plugin add deepseek-harness@deepseek-harness`。Windows 下重复安装同一版本可能因运行中的目录被占用而报缓存备份失败，先核对实际版本与路径。
 
-其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.11.0 started`。确认 `retrospective`、`lessons` 和 `acceptance` 都能列出。使用 [Hub](bridge.md#本机-hub) 时，一并重启同版本的服务。
+其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.12.0 started`。确认 `math`、`sources` 和 `research` 都能列出。使用 [Hub](bridge.md#本机-hub) 时，一并重启同版本的服务。
 
 以下提示仅做预演，预期先显示两个并行任务，再由一名负责人汇总。
 

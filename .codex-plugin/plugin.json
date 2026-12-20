@@ -1,7 +1,7 @@
 {
   "name": "deepseek-harness",
-  "version": "0.11.0",
-  "description": "Plan risk-aware multi-agent work, recover from repeated failures, reuse project lessons and require independent review, CI and runtime evidence on the same integration commit.",
+  "version": "0.12.0",
+  "description": "Coordinate coding and research in Git worktrees. Compare paired experiments, draft reviewed papers and verify integration commits with CI and runtime checks.",
   "author": {
     "name": "Jiasheng Fu",
     "url": "https://github.com/FelixJiashengFu"
@@ -28,8 +28,8 @@
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
     "displayName": "调度与工人",
-    "shortDescription": "按风险调度，复盘返工，并核对同一提交的复核、CI 和运行证据。",
-    "longDescription": "在独立 Git 工作树中使用 CLI、ACP 和可选云端工人协作。先预览风险和依赖，错开有文件重叠的工人。用 retrospective 看耗时、返工与修复证据，用 lessons 查询项目经验。高风险改动需要 acceptance 对同一个集成提交执行代码复核、CI 和运行验证。",
+    "shortDescription": "协作编程与科研，复算实验，复核稿件和集成提交。",
+    "longDescription": "在研究工作台整理文献与数据，比较配对实验，导出复核后的稿件。在独立 Git 工作树中使用 CLI、ACP 和可选云端工人协作。先预览风险和依赖，错开有文件重叠的工人。用 retrospective 看耗时、返工与修复证据，用 lessons 查询项目经验。高风险改动需要 acceptance 对同一个集成提交执行代码复核、CI 和运行验证。",
     "developerName": "Jiasheng Fu",
     "category": "Developer Tools",
     "capabilities": [
@@ -41,7 +41,7 @@
     "defaultPrompt": [
       "用 Codex 和 Muse 做一次离线协作规划，只用 compose 和 plan。",
       "让 Codex 实现，让 Muse 独立复核，整体测试通过后再预览写回。",
-      "用 retrospective 复盘最近一次任务，说明哪一步最慢、为什么返工，以及还有什么验收证据缺失。"
+      "打开研究工作台，先用模拟数据比较两种方案，不调用模型。"
     ],
     "logo": "./icon.svg",
     "composerIcon": "./icon.svg",

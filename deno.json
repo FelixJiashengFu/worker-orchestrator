@@ -1,11 +1,13 @@
 {
   "tasks": {
+    "studio": "deno run -A --no-config server/main.ts --studio",
+    "study:demo": "deno run --no-config --allow-read=server,examples scripts/study-demo.ts",
     "hub": "deno run -A --no-config server/main.ts --hub",
     "hub:status": "deno run -A --no-config server/main.ts --hub-status",
     "hub:stop": "deno run -A --no-config server/main.ts --hub-stop",
     "call": "deno run -A --no-config server/main.ts --call",
     "check": "deno check --no-config server/main.ts test/*.ts scripts/*.ts skills/harness-review/scripts/*.ts",
-    "lint": "deno lint --no-config server/*.ts test/collaboration.ts test/live-calibration.ts test/bridge*.ts test/*_test.ts scripts/*.ts skills/harness-review/scripts/*.ts",
+    "lint": "deno lint --no-config server/*.ts server/studio/*.js test/study-worker.ts test/collaboration.ts test/live-calibration.ts test/bridge*.ts test/*_test.ts scripts/*.ts skills/harness-review/scripts/*.ts",
     "test": "deno test -A --no-config test/unit.ts test/host-parity.ts test/collaboration.ts test/*_test.ts skills/harness-review/scripts/attach-review_test.ts",
     "wasm": "deno run -A --no-config scripts/build-core.ts",
     "calibration": "deno run --no-config --allow-read=server --allow-run=python3,python test/live-calibration.ts --self-test"

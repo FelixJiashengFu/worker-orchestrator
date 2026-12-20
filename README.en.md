@@ -1,8 +1,8 @@
 # Worker Orchestrator
 
-[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.11.0](CHANGELOG.md)
+[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.12.0](CHANGELOG.md)
 
-Worker Orchestrator coordinates coding agents in one Git project. Each local worker gets a separate worktree. Muse can look for a minimal failing input while Codex checks the API. The author waits for both reports before changing the parser, and a reviewer checks the resulting commit.
+Worker Orchestrator coordinates coding and research in a local workbench. Start with a question, a paired dataset or an existing Git project. Local workers use separate worktrees and reviews are tied to specific revisions and attempts.
 
 ## Quick start
 
@@ -19,6 +19,21 @@ codex mcp get harness
 Open a new session in the plugin repository. Try the [offline plan](examples/csv-plan.json) before connecting a worker account. This step makes no model calls.
 
 > Read examples/csv-plan.json and pass the JSON unchanged to the harness plan tool. Which tasks run in parallel? Which task needs both reports? What evidence is required before landing? Do not dispatch any workers.
+
+## Research workbench
+
+Ask the plugin to open the research workbench without starting workers, or run `deno task studio --open` from the repository root. Keep the private loopback link to yourself. The interface is in Chinese. The [English guide](docs/research.en.md) maps the controls and includes tool examples.
+
+| Area | What you can do |
+|---|---|
+| Study design | Preview a proposal or up to three experimental rounds using papers, code and datasets. |
+| Mathematics | Work with problems, lemmas, independent reviewers and voting. Attach a specific proof to a study. Requires Node 22.19+ on 22.x or Node 24+. |
+| Paired analysis | Paste a table or import CSV/TSV, compare up to three candidates, and inspect individual changes. |
+| Runs and manuscripts | Check for missing or stale evidence and export the reviewed draft, measurements and local reproduction archive. |
+
+![The workbench compares six synthetic timing pairs. Five improved and one regressed.](docs/images/paired-workbench.png)
+
+Run `deno task study:demo` to reproduce the three-second mean improvement in this [synthetic example](examples/paired.json). This comparison makes no model calls. [Mathematics](docs/mathematics.md) starts with zero member turns.
 
 <a id="workflow-tree"></a>
 
@@ -75,6 +90,7 @@ This screenshot replays a local test fixture. The `fix` task passed on its third
 | Goal | Template | Division of work |
 |---|---|---|
 | Compare fixes | [`jury`](docs/recipes.md) | Compare proposals, select one implementer and get an independent review. |
+| Run a study | [`research`](docs/research.en.md) | Survey evidence, register a protocol, measure paired outcomes, review and write a manuscript. |
 | Verify a calculation | [`replicate`](docs/recipes.md#换成复算任务) | Compute independently and compare methods, units and discrepancies. Return reports only. |
 | Investigate several modules | [`specialists`](docs/recipes.md#按专长拆分) | Split the investigation by specialty. One worker writes the patch. |
 
@@ -82,7 +98,7 @@ In a [real calibration run](docs/live-calibration.md), Codex and Muse fit the sa
 
 ## Connections and development
 
-Five hosts share [20 MCP tools](docs/reference.md#工具). Choose from [nine local CLIs](docs/engines.md), [ten ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
+Five hosts share [23 MCP tools](docs/reference.md#工具). Choose from [nine local CLIs](docs/engines.md), [ten ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
 
 - Use `sessions` to find local work. The `quota` tool can contact signed-in providers. A result of `unknown` means no reliable measurement was available.
 - To share runs across windows, start `deno task hub` in the plugin directory before opening new sessions. Hub and cloud sessions need Deno 2.7+. Try the [offline ACP plan](examples/acp-plan.json).
@@ -110,4 +126,4 @@ The native `plan` command reports checks inferred from risk alone. The MCP plugi
 
 </details>
 
-[Connections](docs/bridge.en.md) · [Five skills](docs/skills.md) · [Troubleshooting](docs/reference.md#排查问题) · [Paired experiments](docs/experiments.md) · [Design references](docs/references.md) · [MIT license](LICENSE)
+[Connections](docs/bridge.en.md) · [Six skills](docs/skills.md) · [Troubleshooting](docs/reference.md#排查问题) · [Paired experiments](docs/experiments.md) · [Design references](docs/references.md) · [MIT license](LICENSE)
