@@ -15,6 +15,8 @@ export interface Peer {
   notify(method: string, params?: Row): Promise<void>;
 }
 interface Options {
+  onDisconnect?: () => void;
+  shutdownMs?: number;
   cmd: string;
   args: string[];
   cwd?: string;
@@ -45,6 +47,7 @@ export async function withPeer<T>(o: Options, fn: (peer: Peer) => Promise<T>): P
   let nextId = 1;
   let closed: Error | undefined;
   function fail(e: Error) {
+    if (!closed) o.onDisconnect?.();
     closed ??= e;
     for (const p of pending.values()) p.reject(closed);
     pending.clear();
@@ -131,7 +134,7 @@ export async function withPeer<T>(o: Options, fn: (peer: Peer) => Promise<T>): P
     const ended = await Promise.race([
       child.status.then(() => true),
       new Promise<false>((resolve) => {
-        timer = setTimeout(() => resolve(false), 650);
+        timer = setTimeout(() => resolve(false), o.shutdownMs ?? 650);
       }),
     ]);
     clearTimeout(timer);

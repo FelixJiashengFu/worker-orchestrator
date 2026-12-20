@@ -6,8 +6,8 @@
   "plugins": [
     {
       "name": "deepseek-harness",
-      "version": "0.11.0",
-      "description": "使用独立 Git 工作树、按风险调整调度、自动复盘并查阅项目经验。高风险改动在同一个集成版本上验证代码复核、CI 和运行结果。",
+      "version": "0.12.0",
+      "description": "在独立 Git 工作树中协作编程与研究。检索资料、复算实验、复核论文，并在写回前核验集成版本。",
       "source": {
         "source": "local",
         "path": "./"

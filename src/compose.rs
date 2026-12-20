@@ -2,6 +2,8 @@
 //! the machine, spawning workers, selecting providers, or accessing a repo.
 use serde::Deserialize;
 use serde_json::{Value, json};
+mod study;
+pub(crate) use study::inspect_study;
 
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -9,6 +11,7 @@ enum Pattern {
     Jury,
     Replicate,
     Specialists,
+    Research,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +41,7 @@ struct Recipe {
     #[serde(default)]
     risks: Vec<String>,
     require_acceptance: Option<bool>,
+    study: Option<crate::research::Study>,
 }
 
 fn validate_text(name: &str, s: &str, limit: usize) -> Result<(), String> {
@@ -57,6 +61,9 @@ impl Recipe {
         }
         if self.pattern == Pattern::Jury && self.reviewers.is_empty() {
             return Err("jury requires at least one explicit reviewer".into());
+        }
+        if (self.pattern == Pattern::Research) != self.study.is_some() {
+            return Err("Only pattern research accepts and requires a study".into());
         }
         if self.pattern == Pattern::Replicate
             && (!self.files.is_empty()
@@ -157,9 +164,13 @@ const SPECIALTIES: [&str; 8] = [
 ];
 
 pub fn compose(input: Value) -> Result<Value, String> {
-    let recipe: Recipe =
+    let mut recipe: Recipe =
         serde_json::from_value(input).map_err(|e| format!("Invalid recipe: {e}"))?;
     recipe.validate()?;
+    if let Some(mut study) = recipe.study.take() {
+        study.validate()?;
+        return study::compile(&recipe, &study);
+    }
     let mut tasks = Vec::new();
     let mut parents = Vec::new();
     for (i, member) in recipe.workers.iter().enumerate() {
@@ -177,6 +188,7 @@ pub fn compose(input: Value) -> Result<Value, String> {
                 "Investigate only your specialty without editing files. Give evidence with paths, consequences for other components and a concrete recommendation.",
                 SPECIALTIES[i],
             ),
+            Pattern::Research => unreachable!(),
         };
         tasks.push(recipe.task(member, &id, "research", instructions, focus));
         parents.push(id);
@@ -194,6 +206,7 @@ pub fn compose(input: Value) -> Result<Value, String> {
             "synthesize",
             "Reconcile the specialists' findings, checking assumptions at component boundaries. Implement one coherent change and verify the combined behavior. Explain conflicts and residual risks.",
         ),
+        Pattern::Research => unreachable!(),
     };
     let mut lead = recipe.task(
         &recipe.lead,

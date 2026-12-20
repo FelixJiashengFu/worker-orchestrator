@@ -1,8 +1,10 @@
 # Worker Orchestrator
 
-[English](README.en.md) · [安装](#快速开始) · [工作流程](#工作流程) · [工人面板](#工人面板) · [工具手册](docs/reference.md) · [v0.11.0](CHANGELOG.md)
+[English](README.en.md) · [安装](#快速开始) · [工作流程](#工作流程) · [工人面板](#工人面板) · [工具手册](docs/reference.md) · [v0.12.0](CHANGELOG.md)
 
-**调度与工人**让多个编程助手在同一个 Git 项目里分工。每个本地工人使用独立的工作树。你可以让 Muse 找出解析器的最小反例，让 Codex 同时核对接口，等两份报告到齐后再修复和复核。
+**调度与工人**把编程协作、科研任务和数学研究放在同一个本机工作台里。你可以从一个问题、一张数据表或现有 Git 项目开始。工人在独立工作树里执行任务，复核结果与实际提交和尝试次数对应。
+
+[研究工作台](docs/research.md) · [数学研究](docs/mathematics.md) · [离线实验样例](examples/research-evidence.json) · [编程协作](#工作流程)
 
 ## 快速开始
 
@@ -19,6 +21,30 @@ codex mcp get harness
 在插件仓库打开一个新会话，先试一次[离线预演](examples/csv-plan.json)。这一步无需登录工人账号，也不会调用模型。
 
 > 读取 examples/csv-plan.json，把原始 JSON 交给 harness 的 plan。告诉我哪些任务并行、谁要等两份报告，以及写回前需要哪些证据。不要派工。
+
+## 研究工作台
+
+向已加载插件的助手说「打开研究工作台，不启动模型」。也可以在仓库根目录运行 `deno task studio --open`。窗口中的本机链接可以控制派工，请勿分享。数学功能另需 Node.js 22.19+（22.x）或 24+。
+
+| 页面 | 可以直接做的事 |
+|---|---|
+| 研究设计 | 输入问题或已有假设，选择文献、代码和数据，预览开题或 1–3 轮实验 |
+| 数学研究 | 管理题库、引理和证明，查看独立复核和投票记录，把指定成果加入研究资料 |
+| 数据分析 | 从 Excel 粘贴配对观测，比较最多三个方案，查看每个样本的变化 |
+| 运行与稿件 | 检查缺失或过期的证据，导出稿件、数据和本机项目的复现包 |
+
+![研究工作台用六组模拟数据比较耗时。五组变快，一组变慢，平均改善三秒。](docs/images/paired-workbench.png)
+
+图中是[六组模拟记录](examples/paired.json)。运行 `deno task study:demo` 可在本机复算。数学项目从零个成员回合开始。公开检索、授权成员回合和启动编程工人各自独立。
+
+<details>
+<summary>查看数学研究的六种模式</summary>
+
+![数学研究界面。已填写奇数求和的证明示例，当前选择 V3 证明与引理。](docs/images/math-workbench.png)
+
+在「数据分析」中选择「数学复算」，或从已复核稿件选择「数学复核」。检查问题后再建课题。计算结果、成员共识和形式证明需要分别判断。
+
+</details>
 
 <a id="工作流程树状图"></a>
 
@@ -73,6 +99,7 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 | 目标 | 模板 | 分工 |
 |---|---|---|
 | 比较修复方案 | [`jury`](docs/recipes.md) | 分别提出方案，选一人实现，另请一人复核 |
+| 从问题到稿件 | [`research`](docs/research.md) | 并行调查、登记方案、实验、独立复核、汇总与写作 |
 | 核对计算结果 | [`replicate`](docs/recipes.md#换成复算任务) | 独立复算，比对方法、单位和分歧，只交报告 |
 | 排查跨模块问题 | [`specialists`](docs/recipes.md#按专长拆分) | 按专长调查，由一个工人统一修改 |
 
@@ -80,7 +107,7 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 
 ## 连接与开发
 
-五种宿主共用 [20 个 MCP 工具](docs/reference.md#工具)，可接入 [9 种本地 CLI](docs/engines.md)、[10 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
+五种宿主共用 [23 个 MCP 工具](docs/reference.md#工具)，可接入 [9 种本地 CLI](docs/engines.md)、[10 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
 
 - 用 `sessions` 查本机任务。`quota` 按需访问已登录服务商，`unknown` 表示未取得可靠读数。
 - 多个窗口需要共享运行时，在插件根目录运行 `deno task hub`，再打开新会话。Hub 和云端会话需要 Deno 2.7+。可先预演 [ACP 示例](examples/acp-plan.json)。
@@ -97,4 +124,4 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 
 </details>
 
-[连接指南](docs/bridge.md) · [五个技能](docs/skills.md) · [排查问题](docs/reference.md#排查问题) · [配对实验](docs/experiments.md) · [设计参考](docs/references.md) · [MIT 许可](LICENSE)
+[连接指南](docs/bridge.md) · [六个技能](docs/skills.md) · [排查问题](docs/reference.md#排查问题) · [配对实验](docs/experiments.md) · [设计参考](docs/references.md) · [MIT 许可](LICENSE)

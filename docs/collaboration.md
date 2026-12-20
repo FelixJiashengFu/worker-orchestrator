@@ -6,7 +6,7 @@
 
 - 想先看一次真实的成功与失败记录，读 [Codex 与 Muse 的吸光度复算](live-calibration.md)。
 - 想从目标生成可编辑的任务，读 [compose 的三个模板](recipes.md)。
-- 想在助手里用一句话启动，读 [五个技能和调用示例](skills.md)。
+- 想在助手里用一句话启动，读 [六个技能和调用示例](skills.md)。
 - 想衡量收益，读 [配对实验](experiments.md)和[开源项目对照](references.md)。
 
 ## 先做离线规划

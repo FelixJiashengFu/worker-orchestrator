@@ -6,6 +6,8 @@ The panel shows local runs, worker settings and evidence for the selected integr
 
 ## Where to make a change
 
+The panel header links to the [research workbench](../docs/research.en.md). Its [HTML, CSS and browser modules](../server/studio/) are served directly, so editing them requires no React rebuild. [The loopback handler](../server/studio.ts) exposes offline preview and paired analysis. Launching a study and controlling math sessions require the private URL from `deno task studio` or the `research` tool with action `studio`. Keep its fragment out of screenshots and logs.
+
 | Area | Source | Responsibility |
 |---|---|---|
 | Run data | [server/harness.ts](../server/harness.ts) | `panelSnapshot` returns up to eight recent runs that have not been cleaned up. `panelWorkflow` adds risk, retry metrics and acceptance evidence when available. |

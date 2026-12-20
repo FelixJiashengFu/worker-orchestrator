@@ -106,6 +106,44 @@ Deno.test("all five host command templates start the shared MCP", async () => {
               },
             },
           },
+          {
+            id: 12,
+            method: "tools/call",
+            params: {
+              name: "compose",
+              arguments: JSON.parse(
+                Deno.readTextFileSync(resolve(root, "examples/research.json")),
+              ),
+            },
+          },
+          {
+            id: 13,
+            method: "tools/call",
+            params: {
+              name: "sources",
+              arguments: { sources: [{ kind: "paper", ref: "10.1234/ABC" }] },
+            },
+          },
+          {
+            id: 15,
+            method: "tools/call",
+            params: { name: "math", arguments: { action: "list" } },
+          },
+          {
+            id: 14,
+            method: "tools/call",
+            params: {
+              name: "research",
+              arguments: {
+                action: "assess",
+                evidence: JSON.parse(
+                  Deno.readTextFileSync(
+                    resolve(root, "examples/research-evidence.json"),
+                  ),
+                ),
+              },
+            },
+          },
         ];
         for (const request of requests) {
           await writer.write(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", ...request }) + "\n"));
@@ -131,6 +169,20 @@ Deno.test("all five host command templates start the shared MCP", async () => {
         assert(read(8).total === 0 && read(9).total === 0, name + " session inventory failed");
         assert(read(10)[0].status === "unknown", name + " quota fallback failed");
         assert(read(11).risk.requireAcceptance, name + " adaptive plan failed");
+        assert(
+          read(12).study.rounds === 1 && read(12).tasks.at(-1).id === "peer-1",
+          name + " research workflow missing",
+        );
+        assert(
+          read(13).sources[0].ref === "https://doi.org/10.1234/abc",
+          name + " failed to normalize a DOI",
+        );
+        assert(
+          read(14).rounds[0].improvement === 3000 &&
+            read(14).rounds[0].losses === 1,
+          name + " did not compare paired data",
+        );
+        assert(read(15).projects.length === 0, name + " did not expose the mathematics catalog");
         const schemas = (replies.get(2) as {
           tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[];
         }).tools;
@@ -150,7 +202,7 @@ Deno.test("all five host command templates start the shared MCP", async () => {
         const tools = (replies.get(2) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
         assert(
           tools.join() ===
-            "acceptance,cancel,cleanup,cloud,compare,compose,dispatch,engines,insights,integrate,land,lessons,plan,quota,result,retrospective,retry,sessions,status,wait",
+            "acceptance,cancel,cleanup,cloud,compare,compose,dispatch,engines,insights,integrate,land,lessons,math,plan,quota,research,result,retrospective,retry,sessions,sources,status,wait",
           name + " exposes different tools",
         );
       } finally {

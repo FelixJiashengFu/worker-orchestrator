@@ -1,8 +1,8 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "deepseek-harness",
-  "version": "0.11.0",
-  "description": "Plan risk-aware multi-agent work, recover from repeated failures, reuse project lessons and require independent review, CI and runtime evidence on the same integration commit.",
+  "version": "0.12.0",
+  "description": "Coordinate coding and research in Git worktrees. Compare paired experiments, draft reviewed papers and verify integration commits with CI and runtime checks.",
   "author": {
     "name": "Jiasheng Fu",
     "url": "https://github.com/FelixJiashengFu"

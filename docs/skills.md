@@ -1,9 +1,10 @@
-# 五个技能怎么选
+# 六个技能怎么选
 
 下面的提示词可以直接发给已加载本插件的助手。先试第一条，它只做本地规划。即使只做调研，实际派工也可能把代码、上下文和上游资料交给各自的模型提供方，并产生费用。
 
 | 任务 | 可直接使用的提示词 |
 |---|---|
+| [harness-research](../skills/harness-research/SKILL.md) | 打开研究工作台，为配对数据设计实验。用数学研究检查差值定义，先不联网或派工。 |
 | [harness-design](../skills/harness-design/SKILL.md) | 用 harness-design 给这个改动排任务。只调用 plan，列出依赖、文件冲突、关键路径和预计调用次数，不启动工人。 |
 | [deliver](../skills/deliver/SKILL.md) | 用 deliver 让 Codex 按模块实现，让 DSH 独立复核。最多并发两个，限制改动范围，通过复核和集成测试后再落地，不提交。 |
 | [harness-review](../skills/harness-review/SKILL.md) | 用 harness-review 复核这个 run 的实现和测试。找一个能推翻当前结论的输入，只给证据和待修清单，不落地。 |

@@ -44,6 +44,7 @@ export interface Pin {
   attempt: number;
 }
 export interface Plan {
+  study?: {rounds:number;sourceCount:number;outputDir:string;hypothesisProvided:boolean;reviewers:number};
   risk: Risk;
   lessons?: {
     taskId: string;

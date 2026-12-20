@@ -3,6 +3,7 @@ mod compose;
 mod eval;
 mod evidence;
 mod plan;
+mod research;
 mod workflow;
 
 use serde_json::Value;
@@ -11,6 +12,8 @@ pub const MAX_INPUT: usize = 16 * 1024 * 1024;
 pub fn execute(op: &str, input: Value) -> Result<Value, String> {
     match op {
         "compose" => compose::compose(input),
+        "sources" => research::sources(input),
+        "research" => research::assess(input),
         "plan" => plan::plan(input),
         "gate" => evidence::gate(input),
         "handoff" => evidence::handoff(input),

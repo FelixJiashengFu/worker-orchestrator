@@ -186,7 +186,10 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | [`sessions`](bridge.md#本机-hub) | 按运行、偏移量和条数列出任务、引擎、会话 ID 与尝试次数，不返回提示词或代码 |
 | [`quota`](bridge.md#额度检测) | 按引擎查询余额、剩余比例、重置时间和读数来源。支持刷新缓存 |
 | [`cloud`](bridge.md#云端会话) | 显式管理 Cursor Cloud 和 Devin 会话、报告和远端分支。与本地 Git 集成分开 |
-| `compose` | 离线生成 `jury`、`replicate`、`specialists` 三类可编辑的派工参数 |
+| [`sources`](research.md) | 离线整理与去重，显式允许后可检索 Crossref、DataCite 和 GitHub |
+| [`research`](research.md) | 打开工作台、新建项目、复算数据、查状态、恢复未启动阶段和读取复核后的稿件 |
+| [`math`](mathematics.md) | 管理六种数学课题、工具目录、成员回合、事件、证明和研究记录 |
+| `compose` | 离线生成 `jury`、`replicate`、`specialists` 和 `research` 四类派工参数 |
 | `plan` | 检查完整任务图、输入依赖与文件重叠。给出最先可启动的任务与关键路径 |
 | `insights` | 查看一个 run 的通过与未测结果、框架记录的重试、报告用量及审核缺口 |
 | `compare` | 对照两组外部验收结果，报告配对通过率差、区间、精确检验与成本覆盖 |

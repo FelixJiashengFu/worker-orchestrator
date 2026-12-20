@@ -7,6 +7,7 @@
 
 import { allEngines, BUILTIN_ENGINES, type EngineSpec } from "./engines.ts";
 import { panelSnapshot, setPanelWorkerSettings } from "./harness.ts";
+import { clearStudio, enableStudio, studioHandler } from "./studio.ts";
 import { cleanEnv, EFFORT_TIERS, log, MUSE_MODEL_ALIASES, resolveWorkerModel } from "./util.ts";
 
 export interface PanelInfo {
@@ -101,9 +102,10 @@ async function serveAsset(asset: { path: string; contentType: string }): Promise
   }
 }
 
-function handler(req: Request): Response | Promise<Response> {
+function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<Response> {
   const url = new URL(req.url);
   if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return new Response("Forbidden", { status: 403 });
+  if (url.pathname === "/studio" || url.pathname.startsWith("/studio/")) return studioHandler(req, url, info);
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
   if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
@@ -149,7 +151,15 @@ export function ensurePanel(opts: { port?: number; open?: boolean } = {}): Promi
   return starting;
 }
 
+export async function openStudio(open=false) {
+  const info=await ensurePanel({port:0,open:false});
+  if (!info || !server) throw new Error("Start a dedicated workbench with deno task studio.");
+  const url=info.baseUrl+"studio"+enableStudio();
+  return {url,opened:open?openBrowser(url):false};
+}
+
 export async function shutdownPanel(): Promise<void> {
+  clearStudio();
   starting = null;
   const s = server;
   server = null;
@@ -208,6 +218,7 @@ const HTML = `<!doctype html>
 <header>
 <div class="hrow">
 <div><h1>调度与工人</h1><div class="sub">工人面板 · <span id="connection-mode">本地会话</span> · DeepSeek Harness</div></div>
+<a href="/studio" style="color:inherit">研究工作台</a>
 <div id="updated"><span class="conn" id="conn"></span>连接中…</div>
 </div>
 <div class="overview"><div id="summary"></div><div id="glass-stage"></div></div>
