@@ -20,9 +20,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
+          package-manager-cache: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -50,5 +51,9 @@ jobs:
           deno task test
           deno task calibration
           deno task study:demo
-      - name: Syntax-check the DSH host and client bundles
-        run: node --check lib/index.js && node --check lib/client.js
+      - name: Syntax-check the DSH host and workbench modules
+        run: |
+          node --check lib/index.js
+          node --check lib/client.js
+          node --check server/studio/app.js
+          node --check server/studio/math.js
