@@ -49,6 +49,7 @@
     "@deepseek-ai/schemastery": "^3.18.2"
   },
   "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-session": { "optional": true },
     "@deepseek-ai/dsh-session-store": { "optional": true }
   },
   "dsh": {
