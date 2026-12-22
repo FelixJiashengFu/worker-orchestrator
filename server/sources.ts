@@ -46,7 +46,7 @@ function clean(value: unknown, max = 280) {
   const data = new TextEncoder().encode(plain);
   if (data.length <= max) return plain;
   return new TextDecoder().decode(data.slice(0, max - 3)).replace(
-    /\uFFFD$/,
+    /\uFFFD+$/,
     "",
   ) + "…";
 }
@@ -226,8 +226,10 @@ export async function findSources(
             await response.body?.cancel();
             if (
               ![502, 503, 504].includes(response.status) ||
-              response.headers.has("retry-after")
+              response.headers.has("retry-after") ||
+              attempt >= 1
             ) break;
+            await new Promise((r) => setTimeout(r, 400));
             continue;
           }
           const data = object(await readJson(response.body, 1_500_000));

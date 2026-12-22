@@ -31,6 +31,12 @@ Deno.test("paired CSV can be imported, audited, exported and rechecked without a
   });
   assert.equal(tsv.summary.rounds[0].improvement, 2.01);
   assert.equal(tsv.summary.rounds[0].pairedSD, null);
+  const tabInQuotedHeader = analyzeTable({
+    ...data,
+    csv: 'caseId,baseline,"run\t1"\na,6,4\nb,8,6',
+  });
+  assert.equal(tabInQuotedHeader.summary.rounds[0].method, "run\t1");
+  assert.equal(tabInQuotedHeader.summary.rounds[0].improvement, 2);
   for (
     const row of [
       "a,,1",
@@ -121,6 +127,11 @@ Deno.test("studio isolates launch permissions, rejects foreign origins and suppo
     const preview = await send("preview", basic);
     assert.equal(preview.code, 200);
     assert.equal(preview.value.plan.waves.at(-1)[0], "proposal");
+    const extraEngine = await send("preview", { ...basic, lead: "claude", reviewer: "gemini" });
+    assert.equal(extraEngine.code, 200, "studio accepts any local non-cloud engine");
+    const info = await send("info");
+    assert(info.value.engines.some((e: { id: string }) => e.id === "claude"));
+    assert(!info.value.engines.some((e: { id: string }) => e.id === "cursor-cloud"));
     for (
       const field of [
         { repo: "." },

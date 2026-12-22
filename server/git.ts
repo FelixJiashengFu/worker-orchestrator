@@ -70,7 +70,9 @@ export async function addAll(wt: string, exclude: string[]) {
   const specs: string[] = [];
   for (const p of exclude) {
     const rel = p.replace(/\\/g, "/");
-    if ((await git(wt, ["check-ignore", "-q", rel], { check: false })).code !== 0) specs.push(`:(exclude)${rel}`);
+    if ((await git(wt, ["check-ignore", "-q", "--", rel], { check: false })).code !== 0) {
+      specs.push(`:(exclude,literal)${rel}`);
+    }
   }
   await git(wt, ["add", "-A", "--", ".", ...specs]);
 }
@@ -125,7 +127,21 @@ export async function patch(root: string, a: string, b: string): Promise<string>
 }
 
 export async function unmergedFiles(wt: string): Promise<string[]> {
-  return (await git(wt, ["diff", "--name-only", "--diff-filter=U"])).stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+  return (await git(wt, ["diff", "--name-only", "-z", "--diff-filter=U"])).stdout.split("\0").filter(Boolean);
+}
+
+// Normalize SSH / HTTPS git remote URLs to "https://<host>/<path>" without credentials, port or ".git".
+export function normalizeRemoteUrl(raw: string): string {
+  const s = raw.trim().replace(/\/+$/, "");
+  const scp = /^[^@/\s]+@([^:/\s]+):(.+)$/.exec(s);
+  if (scp) return `https://${scp[1].toLowerCase()}/${scp[2].replace(/^\/+/, "").replace(/\.git$/i, "").replace(/\/+$/, "")}`;
+  try {
+    const u = new URL(s);
+    if (u.protocol === "ssh:" || u.protocol === "https:" || u.protocol === "git:") {
+      return `https://${u.hostname.toLowerCase()}${u.pathname.replace(/\.git$/i, "").replace(/\/+$/, "")}`;
+    }
+  } catch { /* fall through */ }
+  return s.replace(/\.git$/i, "");
 }
 
 // Hash files the way `git add` would (clean filters, autocrlf), so they compare with blob ids.
@@ -146,7 +162,11 @@ export async function hashWorkingFiles(root: string, paths: string[]): Promise<M
 
 // Blob content as it would be checked out at `path` (smudge filters, line endings).
 export async function catFiltered(root: string, rev: string, path: string): Promise<Uint8Array> {
-  const r = await exec("git", ["cat-file", "--filters", `${rev}:${path}`], { cwd: root });
+  const pre = ["-c", "core.quotepath=off", ...(IS_WIN ? ["-c", "core.longpaths=true"] : [])];
+  const r = await exec("git", [...pre, "cat-file", "--filters", `${rev}:${path}`], {
+    cwd: root,
+    env: { GIT_TERMINAL_PROMPT: "0" },
+  });
   if (r.code !== 0) throw new Error(`git cat-file ${rev}:${path} failed: ${r.stderr.trim()}`);
   return r.bytes;
 }

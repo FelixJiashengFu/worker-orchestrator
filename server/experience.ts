@@ -97,9 +97,13 @@ function category(t: Task, ran: boolean): Outcome["kind"] {
 export function capture(t: Task, before: number, start: number, setupMs: number) {
   const current = t.attempts.length > before ? t.attempts.at(-1) : undefined;
   const kind = category(t, !!current);
-  const normalize = (s: string) =>
-    s.replace(/\r/g, "").split(t.worktree).join("<worktree>")
-      .replace(/\b[0-9a-f]{32,64}\b/gi, "<id>").replace(/\b\d+(\.\d+)?(ms|s)\b/g, "<duration>").trim().slice(-512);
+  const normalize = (s: string) => {
+    let out = s.replace(/\r/g, "");
+    for (const wt of new Set([t.worktree, t.worktree.replaceAll("\\", "/"), t.worktree.replaceAll("/", "\\")])) {
+      if (wt) out = out.split(wt).join("<worktree>");
+    }
+    return out.replace(/\b[0-9a-f]{32,64}\b/gi, "<id>").replace(/\b\d+(\.\d+)?(ms|s)\b/g, "<duration>").trim().slice(-512);
+  };
   const check = t.verifyResult;
   const hint = kind === "verify"
     ? [check?.code, check?.command, normalize(check?.tail ?? "")]
@@ -396,7 +400,7 @@ export function lessonStore(q: LessonQuery, task?: Task) {
   for (const v of [q.summary, q.evidence]) {
     if (
       typeof v !== "string" || !v.trim() || v.length > 600 ||
-      /[\p{Cc}]|(?:sk-|gh[pousr]_|github_pat_)[a-z0-9_-]{12}|bearer\s+|private key/iu.test(v)
+      /[\p{Cc}]|(?:sk-|gh[pousr]_|github_pat_|hf_|npm_)[a-z0-9_-]{12}|AKIA[0-9A-Z]{16}|xox[baprs]-[a-z0-9-]{10,}|AIza[0-9A-Za-z_-]{32,}|bearer\s+|private key/iu.test(v)
     ) {
       throw new Error("Use short, single-line summary and evidence without credentials");
     }

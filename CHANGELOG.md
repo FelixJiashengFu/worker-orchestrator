@@ -2,6 +2,22 @@
 
 本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
 
+## [Unreleased]
+
+### Added
+
+- **Rust 核心与风险识别增强**：`src/plan.rs` 文件重叠检测归一化重复斜杠与 `./` 段；`src/workflow.rs` 新增驼峰分词与更多发布/依赖/凭据敏感路径（如 `Dockerfile.*`、`*.tf`、`bun.lock`、`requirements*.txt`、`id_rsa`、`authService.ts`、`usePayments.ts` 等），保持 `author.ts` 不误报；`src/research.rs` 支持 `[S1, S2]` / `[R1; R2]` 组合引用校验并忽略非引用方括号表达式，同步重建 `server/worker_orchestrator.wasm`。
+- **研究工作台多引擎开放**：`server/studio.ts` 与前端改为动态读取全部本地非云端引擎（不再硬编码仅 `codex` / `muse` / `dsh`），同时在 `panel-ui/src/glass-runs.tsx` 补齐任务引擎标签展示并重新构建 `server/panel-assets/liquid-glass.js`。
+- **回归测试扩充**：Deno 离线测试增至 105 项，Rust 测试增至 49 项，覆盖远端 URL 归一化、Codex/Muse 瞬时错误恢复、自定义引擎文件热更新、`files` 越界拒绝、`exec` 输出截断排水、面板端口冲突恢复与安全响应头、`.harness-incoming` 父目录自动创建与冲突保留、POSIX 孙进程树清理、Hub 头大小写与幂等键排序、CSV 引号内制表符检测、`acceptance` 审计前 `maxTokens` 校验等。
+
+### Fixed
+
+- **进程树与跨平台可靠性**：POSIX `killTree()` 递归终止子进程树并在宽限期后升级 `SIGKILL`；`exec()` 支持尾窗口输出上限并持续排水防止死锁；Windows PowerShell 回退 `shellArgs()` 正确透传 `$LASTEXITCODE` / `$?`；`findOnPath()` 过滤目录与非执行文件；`deepseekKey()` 优先读取当前环境变量。
+- **Git、验收与落地安全**：`acceptance.ts` 对并行 `ci`/`smoke` 的 `git worktree add/remove` 加锁并保留脱敏错误原因，消除并发锁竞态；`prepareInputs()` 的 `G.combine` 加仓库锁；`doLand()` 写入 `.harness-incoming` 前补齐父目录，且存在冲突或跳过项时标记为部分落地，防止 `cleanup` 无 `force` 误删分支；`doCleanup()` 先清理防抖 `save()` 定时器；`save()` 改用唯一临时文件并在 Windows 上有限重试；`newRunId()` 改用随机 UUID 片段防碰撞；`runWorker()` 安全管理日志文件句柄、完整写入并钳制 `setTimeout` 溢出。
+- **安全与权限**：`dispatch()`/`retry()` 统一校验 `files` 相对路径边界，拒绝越界/绝对/`.git` 路径及跨波次篡改 `link` 或转写 `study`；`panel.ts` 转义内联 JSON 并补齐 CSP/`nosniff` 头；运行日志与临时提示文件统一 `0o600` 权限，`server.log` 支持 5 MiB 轮转；`experience.ts` 扩展密钥检测正则并跨斜杠归一化路径。
+- **Hub、引擎、云端、数学与前端体验**：`hub.ts` 规范化 `Content-Type`/`Accept` 解析、幂等键 canonical JSON 摘要与 15 分钟 TTL 回收；`engines.ts` 支持单对象 JSON 并按 `mtime`/大小失效文件缓存，校验全类型参数数组；`quota.ts` 覆盖 `minimax-acp` 并显式提示损坏的 `DS_WORKERS_QUOTA_COMMANDS`；`cloud.ts` 调整轮询退避并清理遗留 `.lock`；`mathematics.ts` 清理初始化失败的半成品会话，`math-engine.ts` 支持路径回退定位 `node`；`studio/app.js` 与 `math.js` 修复文件总大小累计校验、搜索取消竞态、`<select>` 事件、短标签截断与轮询失败断连；修正 `lib/client.js`、`locale/*.json`、`.antigravity-plugin/plugin.json`、`skills/harness-review/SKILL.md` 及 `kimi` 说明中的过时文案。
+- **DSH 0.2/0.3+ 双向兼容（PR #1）**：`lib/index.js` 动态探测 `@deepseek-ai/dsh-session-store` 与 `@deepseek-ai/dsh-session`，任一包缺省均可正常加载，两个 peer dependency 均设为可选。
+
 ## [0.12.0] - 2026-12-19
 
 - 新增[研究工作台](docs/research.md)。可从问题、已有假设、数据表或 Git 项目开始，先预览再派工。

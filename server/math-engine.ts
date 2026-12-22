@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute } from "node:path";
 import { list, object, type Peer, type Row, withPeer } from "./rpc.ts";
-import { join } from "./util.ts";
+import { findOnPath, join } from "./util.ts";
 
 const asset = (name: string) =>
   new URL("./math-engine/" + name, import.meta.url);
@@ -114,7 +114,7 @@ class Connection {
       await extract(dir);
       const control = new AbortController();
       await withPeer({
-        cmd: "node",
+        cmd: findOnPath("", "node") ?? "node",
         args: [join(dir, "codex/server.mjs")],
         cwd: dir,
         env: environment(),

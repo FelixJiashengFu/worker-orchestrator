@@ -129,13 +129,21 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
     await until(() => received.length >= 2);
     assert.equal(received[0], received[1]);
     assert(!received[0].includes(token));
-    const dispatch = (prompt: string) =>
-      http("tools/dispatch", {
+    const dispatch = (prompt: string, flipOrder = false) => {
+      const payload = flipOrder
+        ? { tasks: [{ prompt, id: "check" }], engine: "fixture", repo }
+        : { repo, engine: "fixture", tasks: [{ id: "check", prompt }] };
+      return http("tools/dispatch", {
         method: "POST",
-        headers: { ...auth, "content-type": "application/json", "idempotency-key": "dedupe" },
-        body: JSON.stringify({ repo, engine: "fixture", tasks: [{ id: "check", prompt }] }),
+        headers: {
+          ...auth,
+          "content-type": flipOrder ? "Application/JSON ; charset=utf-8" : "application/json",
+          "idempotency-key": "dedupe",
+        },
+        body: JSON.stringify(payload),
       });
-    const [a, b] = await Promise.all([dispatch("inspect"), dispatch("inspect")]);
+    };
+    const [a, b] = await Promise.all([dispatch("inspect", false), dispatch("inspect", true)]);
     assert.equal(a.status, 200);
     assert.equal(a.body.result, b.body.result);
     assert.equal((await dispatch("different payload")).status, 422);

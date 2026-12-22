@@ -2,7 +2,7 @@
 // path, CLI arguments, model flags, worker prompts or verification commands.
 import { core } from "./core.ts";
 import { math } from "./mathematics.ts";
-import { presentEngines, workerDepth } from "./engines.ts";
+import { getEngine, presentEngines, workerDepth } from "./engines.ts";
 import * as H from "./harness.ts";
 import { readJson } from "./http.ts";
 import { analyzeTable } from "./measurements.ts";
@@ -17,6 +17,7 @@ const headers = {
   "referrer-policy": "no-referrer",
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
 };
 const json = (value: unknown, status = 200) =>
   Response.json(value, { status, headers });
@@ -30,7 +31,15 @@ const assets = new Map([
   ["/studio/icon.svg", ["../icon.svg", "image/svg+xml"]],
 ]);
 
-const engines = ["codex", "muse", "dsh"];
+const isLocalStudyEngine = (id: unknown): id is string => {
+  if (typeof id !== "string") return false;
+  try {
+    const spec = getEngine(id);
+    return !!spec && spec.kind !== "cloud";
+  } catch {
+    return false;
+  }
+};
 const cleanFields = [
   "goal",
   "hypothesis",
@@ -67,10 +76,7 @@ function preview(a: Row) {
   const lead = a.lead ?? "codex";
   const reviewer = a.reviewer ?? "muse";
   const rounds = a.rounds ?? 0;
-  if (
-    typeof lead !== "string" || typeof reviewer !== "string" ||
-    !engines.includes(lead) || !engines.includes(reviewer)
-  ) {
+  if (!isLocalStudyEngine(lead) || !isLocalStudyEngine(reviewer)) {
     throw new Error("Select a local study engine.");
   }
   if (
@@ -123,7 +129,7 @@ async function action(
     return json(await math(a));
   }
   if (name === "info") {
-    const choices = presentEngines().filter((e) => engines.includes(e.id)).map((
+    const choices = presentEngines().filter((e) => e.kind !== "cloud").map((
       { id, label, available },
     ) => ({ id, label, available }));
     return json({
@@ -201,12 +207,20 @@ async function action(
     if (name === "resume") return json(await H.resumeStudy(runId, true));
     const status = await H.studyStatus(runId);
     const task = status.stages.find((t) => t.id === a.taskId);
+    const hasEvidence = typeof a.evidence === "string" && !!a.evidence.trim();
     if (
-      !task || typeof a.feedback !== "string" || a.feedback.length > 2000 ||
+      !task || typeof a.feedback !== "string" ||
+      a.feedback.length > (hasEvidence ? 1600 : 2000) ||
       !a.feedback.trim()
-    ) throw new Error("请选择要重试的阶段，并说明修改要求。");
-    const recovery = typeof a.evidence === "string" && a.evidence.trim()
-      ? { evidence: a.evidence, change: a.feedback }
+    ) {
+      throw new Error(
+        hasEvidence
+          ? "提供新证据时，修改要求需在 1600 字符以内。"
+          : "请选择要重试的阶段，并说明修改要求。",
+      );
+    }
+    const recovery = hasEvidence
+      ? { evidence: String(a.evidence), change: a.feedback }
       : undefined;
     return json({
       message: await H.retry({

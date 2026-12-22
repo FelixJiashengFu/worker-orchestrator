@@ -221,7 +221,7 @@ export const BUILTIN_ENGINES: EngineSpec[] = [
     bin: "kimi",
     binEnv: "DS_WORKERS_KIMI",
     qualifiedAliases: ["moonshot"],
-    notes: "Moonshot Kimi Code CLI (kimi -p <prompt>, best-effort: flags vary by version; override with a custom engine spec if yours differs). Model passes through when given (e.g. kimi-k2).",
+    notes: "Moonshot Kimi Code CLI (kimi -p <prompt>, best-effort: flags vary by version; no model flag is passed by default — override with a custom engine spec if yours differs).",
   },
   {
     id: "minimax",
@@ -245,32 +245,38 @@ export const BUILTIN_ENGINES: EngineSpec[] = [
 
 const ID_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 
-function parseCustomRaw(raw: string): unknown {
+function parseCustomRaw(raw: string): { text: string; key: string } {
   const trimmed = raw.trim();
-  if (trimmed.startsWith("[")) return JSON.parse(trimmed);
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) return { text: trimmed, key: trimmed };
   // Otherwise treat the value as a path to a JSON file holding an array (or one spec).
+  const st = Deno.statSync(trimmed);
   const text = Deno.readTextFileSync(trimmed);
-  return JSON.parse(text);
+  return { text, key: `${trimmed}:${st.mtime?.getTime() ?? 0}:${st.size}` };
 }
+
+const VALID_FORMATS = new Set<EventFormat>(["claude", "dsh", "muse", "codex", "gemini", "opencode", "plain"]);
 
 function validateCustomSpec(value: unknown, index: number): EngineSpec {
   const bad = (why: string): never => {
     throw new Error("DS_WORKERS_CUSTOM_ENGINES entry " + index + ": " + why);
   };
   if (!value || typeof value !== "object" || Array.isArray(value)) bad("expected an object");
-  const s = value as Record<string, unknown>;
+  const s: Record<string, unknown> = { ...(value as Record<string, unknown>) };
   const id = typeof s.id === "string" ? s.id : "";
   if (!ID_RE.test(id)) bad("bad id '" + String(s.id) + "' (use lowercase letters, digits, - and _, max 40)");
   if (BUILTIN_ENGINES.some((b) => b.id === id)) bad("id '" + id + "' collides with a built-in engine; pick another id");
   if (s.kind !== "generic" && s.kind !== "claude-api" && s.kind !== "acp") bad('kind must be "generic", "acp" or "claude-api"');
+  for (const key of ["prefixArgs", "alwaysArgs", "sandboxOnArgs", "sandboxOffArgs", "resumeArgs"]) {
+    const args = s[key];
+    if (args !== undefined && (!Array.isArray(args) || args.some((v) => typeof v !== "string"))) bad(key + " must be a string array");
+  }
   if (s.kind === "acp") {
     if (s.permissionPolicy !== undefined && s.permissionPolicy !== "deny" && s.permissionPolicy !== "allow-once") bad("invalid ACP permissionPolicy");
-    for (const key of ["prefixArgs", "sandboxOnArgs", "sandboxOffArgs"]) {
-      const args = s[key];
-      if (args !== undefined && (!Array.isArray(args) || args.some((v) => typeof v !== "string"))) bad(key + " must be a string array");
-    }
     s.promptDelivery = "stdin";
     s.eventFormat = "plain";
+  }
+  if (s.eventFormat !== undefined && !VALID_FORMATS.has(s.eventFormat as EventFormat)) {
+    bad("invalid eventFormat '" + String(s.eventFormat) + "'");
   }
   const deliveries = ["stdin", "arg", "prompt-arg", "prompt-file"];
   if (typeof s.promptDelivery !== "string" || !deliveries.includes(s.promptDelivery)) {
@@ -282,16 +288,28 @@ function validateCustomSpec(value: unknown, index: number): EngineSpec {
   return { ...(s as unknown as EngineSpec), id, custom: true };
 }
 
-let customCache: { raw: string; specs: EngineSpec[] } | null = null;
+let customCache: { key: string; specs: EngineSpec[] } | null = null;
 
-/** Custom engines from DS_WORKERS_CUSTOM_ENGINES (JSON array, or a path to a .json file). */
+/** Custom engines from DS_WORKERS_CUSTOM_ENGINES (JSON array/object, or a path to a .json file). */
 export function customEngines(): EngineSpec[] {
   const raw = Deno.env.get("DS_WORKERS_CUSTOM_ENGINES") ?? "";
   if (!raw.trim()) return [];
-  if (customCache && customCache.raw === raw) return customCache.specs;
+  const trimmed = raw.trim();
+  let cacheKey = trimmed;
+  let rawText: string | undefined;
+  if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) {
+    try {
+      const loaded = parseCustomRaw(trimmed);
+      cacheKey = loaded.key;
+      rawText = loaded.text;
+    } catch (e) {
+      throw new Error("DS_WORKERS_CUSTOM_ENGINES is not valid JSON and not a readable file: " + (e as Error).message);
+    }
+  }
+  if (customCache && customCache.key === cacheKey) return customCache.specs;
   let parsed: unknown;
   try {
-    parsed = parseCustomRaw(raw);
+    parsed = JSON.parse(rawText ?? trimmed);
   } catch (e) {
     throw new Error("DS_WORKERS_CUSTOM_ENGINES is not valid JSON and not a readable file: " + (e as Error).message);
   }
@@ -302,7 +320,7 @@ export function customEngines(): EngineSpec[] {
     if (seen.has(s.id)) throw new Error("DS_WORKERS_CUSTOM_ENGINES: duplicate id '" + s.id + "'");
     seen.add(s.id);
   }
-  customCache = { raw, specs };
+  customCache = { key: cacheKey, specs };
   return specs;
 }
 

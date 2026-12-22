@@ -159,20 +159,26 @@ export function bindMath(
     clearTimeout(timer);
     if (!visible || !active) return;
     const version = ++pollVersion;
-    const events = await invoke("events", { after: cursor, waitMs: 0 });
-    if (version !== pollVersion || !visible || !active) return;
-    journal = [...journal, ...(events.events || [])].slice(-128);
-    cursor = events.cursor;
-    updateCounts(events.workers || {});
-    if (view === "events") drawEvents();
-    if (events.workers?.budget > 0) {
-      timer = setTimeout(() => poll().catch(issue), 3000);
+    try {
+      const events = await invoke("events", { after: cursor, waitMs: 0 });
+      if (version !== pollVersion || !visible || !active) return;
+      journal = [...journal, ...(events.events || [])].slice(-128);
+      cursor = events.cursor;
+      updateCounts(events.workers || {});
+      if (view === "events") drawEvents();
+      if (events.workers?.budget > 0) {
+        timer = setTimeout(() => void poll(), 3000);
+      }
+    } catch (e) {
+      if (version !== pollVersion || !visible || !active) return;
+      issue(e);
+      timer = setTimeout(() => void poll(), 5000);
     }
   }
   function output(result) {
     $("math-output").textContent = print(result.report ?? result);
   }
-  async function describe() {
+  async function describe(current = revision) {
     const tool = $("math-tools").value;
     $("math-schema").textContent = "";
     $("math-args").value = "{}";
@@ -182,14 +188,16 @@ export function bindMath(
       return;
     }
     const spec = await invoke("catalog", { tool });
+    if (current !== revision) return;
     $("math-schema").textContent = print(spec.parameters);
     $("math-output").textContent = spec.description;
   }
-  async function catalog(more = false) {
+  async function catalog(more = false, current = revision) {
     const r = await invoke("catalog", {
       query: $("math-filter").value.trim(),
       offset: more ? catalogOffset : 0,
     });
+    if (current !== revision) return;
     if (!more) $("math-tools").replaceChildren();
     for (const item of r.tools) {
       $("math-tools").add(new Option(item.name, item.name));
@@ -198,7 +206,7 @@ export function bindMath(
     $("math-more").hidden = r.next == null;
     $("math-message").textContent = "已显示 " + $("math-tools").length + " / " +
       r.total + " 个工具。调用前先检查参数定义。";
-    if (!more) await describe();
+    if (!more) await describe(current);
   }
   async function display(next) {
     const current = ++revision;
@@ -215,14 +223,15 @@ export function bindMath(
       : "下载研究记录";
     if (next === "files") {
       const result = await invoke("files");
+      if (current !== revision) return;
       setOptions($("math-file"), result.files.map((f) => [f, f]));
       $("math-message").textContent = result.files.length
         ? "已列出 " + result.files.length + " 个成果文件。"
         : "尚无可查看的成果文件。";
-      if (result.files.length) await showFile();
+      if (result.files.length) await showFile(current);
       return;
     }
-    if (next === "catalog") return await catalog();
+    if (next === "catalog") return await catalog(false, current);
     if (next === "events") {
       drawEvents();
       return;
@@ -293,12 +302,12 @@ export function bindMath(
     run(() => catalog());
   };
   $("math-more").onclick = () => run(() => catalog(true));
-  $("math-tools").onchange = () => run(describe);
-  async function showFile() {
+  $("math-tools").onchange = () => run(() => describe(revision));
+  async function showFile(current = revision) {
     const result = await invoke("read", { file: $("math-file").value });
-    $("math-output").textContent = result.text;
+    if (current === revision) $("math-output").textContent = result.text;
   }
-  $("math-file").onchange = () => run(showFile);
+  $("math-file").onchange = () => run(() => showFile(revision));
   function selectedNote() {
     if (view === "files" && !$("math-file").value) {
       throw new Error("请选择一个已有的成果文件。");

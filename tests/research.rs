@@ -303,6 +303,10 @@ fn missing_unpaired_changed_or_nonfinite_evidence_blocks_a_paper() {
     input["rounds"].as_array_mut().unwrap().push(second);
     input["manuscript"] = json!("[S1] [R1] [R2]");
     assert!(execute("research", input.clone()).is_ok());
+    input["manuscript"] = json!("Grouped citations [S1, R1; R2] with note [R2 = 0.95].");
+    assert!(execute("research", input.clone()).is_ok());
+    input["manuscript"] = json!("Invalid grouped citation [S1, S99] [R1, R2].");
+    assert!(execute("research", input.clone()).is_err());
     input["rounds"][1]["observations"][1]["baseline"] = json!(5.0);
     assert!(execute("research", input).is_err());
 }

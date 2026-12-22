@@ -455,7 +455,8 @@ export async function pollCloud(cloudId: string, until: number, signal?: AbortSi
         clearTimeout(timer);
         resolve();
       }
-      const timer = setTimeout(done, Math.max(0, Math.min(until - Date.now(), 2000 * (2 ** failures))));
+      const delay = failures === 0 ? 4000 : Math.min(30_000, 2000 * (2 ** failures));
+      const timer = setTimeout(done, Math.max(0, Math.min(until - Date.now(), delay)));
       signal?.addEventListener("abort", done, { once: true });
     });
   }
@@ -507,6 +508,9 @@ export async function cloud(input: CloudInput, signal?: AbortSignal) {
         throw new Error("Check active or unconfirmed session first");
       }
       Deno.removeSync(path(cloudId));
+      try {
+        Deno.removeSync(path(cloudId) + ".lock");
+      } catch { /* Windows holds lock until scope exit */ }
       return Promise.resolve({ forgotten: cloudId });
     });
   }

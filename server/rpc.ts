@@ -103,17 +103,21 @@ export async function withPeer<T>(o: Options, fn: (peer: Peer) => Promise<T>): P
   const reader = child.stdout.getReader();
   const reading = (async () => {
     let buffer = "";
+    let bufferBytes = 0;
     const decoder = new TextDecoder();
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
+      bufferBytes += chunk.value.byteLength;
+      if (bufferBytes > 8 * 1024 * 1024) throw new Error("RPC frame too large");
       buffer += decoder.decode(chunk.value, { stream: true });
       let end: number;
       while ((end = buffer.indexOf("\n")) !== -1) {
-        await receive(buffer.slice(0, end));
+        const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 1);
+        bufferBytes = new TextEncoder().encode(buffer).byteLength;
+        await receive(line);
       }
-      if (buffer.length > 8 * 1024 * 1024) throw new Error("RPC frame too large");
     }
     if (buffer.trim()) await receive(buffer);
     fail(new Error("RPC peer closed before replying"));
@@ -139,7 +143,7 @@ export async function withPeer<T>(o: Options, fn: (peer: Peer) => Promise<T>): P
     ]);
     clearTimeout(timer);
     if (!ended) {
-      if (Deno.build.os === "windows") await killTree(child.pid);
+      await killTree(child.pid, 200);
       try {
         child.kill("SIGKILL");
       } catch { /* process already gone */ }

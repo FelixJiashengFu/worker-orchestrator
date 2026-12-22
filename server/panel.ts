@@ -102,6 +102,23 @@ async function serveAsset(asset: { path: string; contentType: string }): Promise
   }
 }
 
+const PANEL_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "cross-origin-resource-policy": "same-origin",
+  "content-security-policy":
+    "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+};
+
+function safeInlineJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
 function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<Response> {
   const url = new URL(req.url);
   if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return new Response("Forbidden", { status: 403 });
@@ -110,11 +127,15 @@ function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
   if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
   if (url.pathname === "/" || url.pathname === "/index.html") {
-    return new Response(HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
+    return new Response(HTML, { headers: PANEL_HEADERS });
   }
   if (url.pathname === "/api/status") {
     return Response.json({ ...panelSnapshot(), hub: Deno.args[0] === "--hub" }, {
-      headers: { "cache-control": "no-store", "cross-origin-resource-policy": "same-origin" },
+      headers: {
+        "cache-control": "no-store",
+        "cross-origin-resource-policy": "same-origin",
+        "x-content-type-options": "nosniff",
+      },
     });
   }
   const asset = ASSETS.get(url.pathname);
@@ -133,12 +154,15 @@ export function ensurePanel(opts: { port?: number; open?: boolean } = {}): Promi
     const port = (server.addr as Deno.NetAddr).port;
     return Promise.resolve({ port, baseUrl: `http://127.0.0.1:${port}/`, opened: false, existed: true });
   }
-  starting ??= ((): Promise<PanelInfo | null> => {
+  if (starting) return starting;
+  const attempt = ((): Promise<PanelInfo | null> => {
     const wanted = opts.port ?? envPort();
     try {
       server = Deno.serve({ hostname: "127.0.0.1", port: wanted, onListen: () => {} }, handler);
     } catch (e) {
       log("panel: port", String(wanted), "unavailable, assuming another harness panel is serving:", String(e));
+      // Do not cache a failed bind so a later openStudio({ port: 0 }) or retry can start cleanly.
+      starting = null;
       return Promise.resolve(wanted ? { port: wanted, baseUrl: `http://127.0.0.1:${wanted}/`, opened: false, existed: true } : null);
     }
     const port = (server.addr as Deno.NetAddr).port;
@@ -148,7 +172,8 @@ export function ensurePanel(opts: { port?: number; open?: boolean } = {}): Promi
     const opened = wantOpen ? openBrowser(baseUrl) : false;
     return Promise.resolve({ port, baseUrl, opened, existed: false });
   })();
-  return starting;
+  if (server) starting = attempt;
+  return attempt;
 }
 
 export async function openStudio(open=false) {
@@ -218,7 +243,7 @@ const HTML = `<!doctype html>
 <header>
 <div class="hrow">
 <div><h1>调度与工人</h1><div class="sub">工人面板 · <span id="connection-mode">本地会话</span> · DeepSeek Harness</div></div>
-<a href="/studio" style="color:inherit">研究工作台</a>
+<a href="/studio" style="color:inherit" title="预览与数据分析模式（启动研究需使用带会话令牌的专用链接）">研究工作台</a>
 <div id="updated"><span class="conn" id="conn"></span>连接中…</div>
 </div>
 <div class="overview"><div id="summary"></div><div id="glass-stage"></div></div>
@@ -271,8 +296,8 @@ var saveButton=document.getElementById('settings-save');
 var cancelButton=document.getElementById('settings-cancel');
 var errorEl=document.getElementById('settings-error');
 var latest, editor, previousMarkup, pollId=0;
-var modelOptions=${JSON.stringify(MODEL_OPTIONS)};
-var effortOptions=${JSON.stringify(EFFORT_TIERS)};
+var modelOptions=${safeInlineJson(MODEL_OPTIONS)};
+var effortOptions=${safeInlineJson(EFFORT_TIERS)};
 effortOptions.forEach(function(e){effortField.add(new Option(e,e));});
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function fmtMs(ms){if(!ms)return '0s';var s=Math.round(ms/1000);if(s<60)return s+'s';var m=Math.floor(s/60);if(m<60)return m+'m'+String(s%60).padStart(2,'0')+'s';return Math.floor(m/60)+'h'+String(m%60).padStart(2,'0')+'m';}
@@ -444,7 +469,8 @@ document.addEventListener('worker-settings-open',function(event){
   }}));
 });
 document.addEventListener('worker-panel-refresh',function(){tick();});
-tick();setInterval(tick,1000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
+tick();setInterval(function(){if(!document.hidden)tick();},1000);
 </script>
 </body>
 </html>

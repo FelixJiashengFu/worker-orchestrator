@@ -25,7 +25,7 @@ Deno.env.set(
       [
         "const text=await new Response(Deno.stdin.readable).text();",
         "if(text.includes('VERDICT: PASS')) {",
-        "  const sha = new TextDecoder().decode((await new Deno.Command('git',{args:['rev-parse','HEAD']}).output()).stdout).trim();",
+        "  const g = await new Deno.Command('git',{args:['rev-parse','HEAD']}).output(); if (!g.success) Deno.exit(2); const sha = new TextDecoder().decode(g.stdout).trim();",
         "  console.log('Read the combined commit '+sha); console.log(text.includes('audit dissent')?'VERDICT: REVISE':'VERDICT: PASS');",
         "} else if (text.includes('unexpected risk')) { Deno.writeTextFileSync('auth.ts','off script'); }",
         "else if (text.includes('write fixture')) {",
@@ -172,9 +172,12 @@ Deno.test("same-commit acceptance cannot be bypassed by landing one task, a diff
     assert(blocked.missing.includes("integration"));
     await H.integrate({ runId, taskIds: [], verify: check });
     Deno.writeTextFileSync(repo + "/drift", "concurrent user edit");
-    await assert.rejects(() => H.land({ runId }), /working tree|checkout|changed|snapshot/i);
-    assert.equal(Deno.readTextFileSync(repo + "/drift"), "concurrent user edit");
-    Deno.removeSync(repo + "/drift");
+    try {
+      await assert.rejects(() => H.land({ runId }), /working tree|checkout|changed|snapshot/i);
+      assert.equal(Deno.readTextFileSync(repo + "/drift"), "concurrent user edit");
+    } finally {
+      try { Deno.removeSync(repo + "/drift"); } catch { /* ignore */ }
+    }
     await H.retry({ runId, taskId: r.id, feedback: "review again" });
     await wait(runId);
     assert.equal((await H.acceptance({ runId, action: "status" })).ready, false);
@@ -360,6 +363,27 @@ Deno.test("README CSV plan waits for both reports and explicitly requires final 
   assert.equal(plan.risk.level, "normal");
   assert(plan.risk.strictScope && plan.risk.requireAcceptance);
   assert.equal(H.plan({ ...example, requireAcceptance: false }).risk.requireAcceptance, false);
+});
+
+Deno.test("acceptance audit rejects upfront when maxTokens is already exhausted", async () => {
+  const runId = await start({
+    requireAcceptance: true,
+    maxTokens: 1,
+    tasks: [{ ...writer, prompt: "write fixture revision B" }],
+  });
+  try {
+    await H.integrate({ runId, verify: check });
+    const runFile = state + "/runs/" + runId + "/run.json";
+    const doc = JSON.parse(Deno.readTextFileSync(runFile));
+    doc.tasks[0].attempts[0].usage = { input: 2, output: 1, cacheRead: 0 };
+    Deno.writeTextFileSync(runFile, JSON.stringify(doc, null, 1));
+    await assert.rejects(
+      () => H.acceptance({ runId, action: "audit", engine: "tester" }),
+      /maxTokens/i,
+    );
+  } finally {
+    await clean(runId);
+  }
 });
 
 Deno.test("clean up workflow test repositories", () => Deno.removeSync(state, { recursive: true }));

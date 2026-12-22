@@ -317,17 +317,19 @@ async function open(p: Project, create: boolean): Promise<Row> {
       ? { settings: { "vmu.turn.objective": p.problem } }
       : {}),
   });
-  const info = { ...base, id: p.id, problem: p.problem, revision };
+  const info = { ...base, id: p.id, problem: p.problem, revision, packs: p.packs };
   const l = { project: p, session: String(base.session), info };
   live.set(p.id, l);
   if (create) {
     try {
       await setup(l);
     } catch (e) {
-      throw new Error(
-        "Inspect math project " + p.id + " before retrying. " +
-          (e as Error).message,
-      );
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!msg.includes("Initialization pending")) {
+        live.delete(p.id);
+        await invokeMath("close", { session: l.session }).catch(() => {});
+      }
+      throw new Error("Inspect math project " + p.id + " before retrying. " + msg);
     }
   }
   return info;

@@ -25,7 +25,7 @@ function engineIdList(): string {
   try {
     return knownEngineIds().join(", ");
   } catch {
-    return "dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax";
+    return "dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax, claude-acp, opencode-acp, kimi-acp, cursor-acp, devin-acp, zcode-acp, minimax-acp, dsh-acp, muse-acp, grok-acp, cursor-cloud, devin-cloud";
   }
 }
 const ENGINE_IDS = engineIdList();
@@ -160,7 +160,7 @@ const TOOLS = [
               files: strArr("Files or globs this task owns, e.g. [\"src/api/**\", \"tests/api_test.ts\"]. Changes outside are reported."),
               verify: str("Shell command (Git Bash) that must pass in the worktree, e.g. \"deno test tests/api_test.ts\". Overrides the run's verify."),
               engine: str(`Per-task engine; overrides the run engine. Tasks in one run may use different engines. Known ids: ${ENGINE_IDS} (built-ins are dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax; custom engines registered with DS_WORKERS_CUSTOM_ENGINES add their own ids).`),
-              model: str("Worker model for this task, resolved against this task's engine. DeepSeek engines (dsh/claude): \"flash\" (default, fast and cheap), \"pro\" (deepseek-v4-pro, stronger, about 3-4x the price) or any deepseek-* id; provider-qualified forms (deepseek:pro, dsh:/claude:) are accepted. Muse engine: \"spark\", \"ember\" (default) or \"wonder\" (versioned forms like spark-1.2, spark-contributor also work) or any muse-* id; muse: qualified forms are accepted. For the legacy engines a model from the other family is rejected. Generic and claude-api engines (codex, gemini, opencode, zcode, kimi, minimax and custom engines): a pass-through model id for that engine (e.g. a codex gpt-* id, kimi-k2 for kimi, MiniMax-M2.5 or the m2.5 alias for minimax), optionally '<engine>:<model>' qualified — the qualifier must match the task engine; empty uses the engine's default model or its CLI config default. opencode needs provider/model (e.g. anthropic/claude-sonnet-4-5, moonshot/kimi-k2). Overrides the run model, which overrides DS_WORKERS_MODEL."),
+              model: str("Worker model for this task, resolved against this task's engine. DeepSeek engines (dsh/claude): \"flash\" (default, fast and cheap), \"pro\" (deepseek-v4-pro, stronger, about 3-4x the price) or any deepseek-* id; provider-qualified forms (deepseek:pro, dsh:/claude:) are accepted. Muse engine: \"spark\", \"ember\" (default) or \"wonder\" (versioned forms like spark-1.2, spark-contributor also work) or any muse-* id; muse: qualified forms are accepted. For the legacy engines a model from the other family is rejected. Generic and claude-api engines (codex, gemini, opencode, zcode, kimi, minimax and custom engines): a pass-through model id for that engine (e.g. a codex gpt-* id, MiniMax-M2.5 or the m2.5 alias for minimax), optionally '<engine>:<model>' qualified — the qualifier must match the task engine; empty uses the engine's default model or its CLI config default. zcode and kimi omit model flags by default and use their CLI configuration unless overridden with a custom engine spec. opencode needs provider/model (e.g. anthropic/claude-sonnet-4-5, moonshot/kimi-k2). Overrides the run model, which overrides DS_WORKERS_MODEL."),
               effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Reasoning effort tier; default max (or DS_WORKERS_EFFORT). Engines map tiers they do not support to the nearest equivalent." },
               sandbox: { type: "string", enum: ["on", "off"], description: "Optional sandbox request for this worker. Enforcement depends on the engine. ACP uses agent settings, and cloud workers run remotely. Disabling a sandbox requires explicit approval." },
               maxTurns: { type: "number", description: "Optional cap on agent steps for this task (claude/claude-api engines: --max-turns; muse: --max-model-steps; the claude, muse and claude-api engines only — other engines ignore it)." },
@@ -506,24 +506,35 @@ async function main() {
     } catch { /* signal not supported on this OS */ }
   }
   const dec = new TextDecoder();
+  const pending = new Set<Promise<void>>();
+  const dispatchLine = (raw: string) => {
+    const line = raw.trim();
+    if (!line) return;
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+      return;
+    }
+    for (const m of Array.isArray(msg) ? msg : [msg]) {
+      const work = handle(m).finally(() => pending.delete(work));
+      pending.add(work);
+    }
+  };
   let buf = "";
   for await (const chunk of Deno.stdin.readable) {
     buf += dec.decode(chunk, { stream: true });
     let i;
     while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i).trim();
+      const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
-      if (!line) continue;
-      let msg;
-      try {
-        msg = JSON.parse(line);
-      } catch {
-        send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
-        continue;
-      }
-      for (const m of Array.isArray(msg) ? msg : [msg]) handle(m);
+      dispatchLine(line);
     }
   }
+  buf += dec.decode();
+  if (buf.trim()) dispatchLine(buf);
+  await Promise.allSettled(pending);
   // A proxy only owns its stdio connection. Hub tasks outlive any one client.
   log("stdin closed; shutting down");
   await shutdownPanel().catch(() => {});

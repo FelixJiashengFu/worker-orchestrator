@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Dispatch & Workers (dsh-parallel-workers)",
-    "description": "Split a large task across several workers (DeepSeek DSH headless agents or Muse workers), each in its own git worktree, then review, integrate and land their work. Worker model and effort tier are freely selectable. Needs Deno and git."
+    "description": "Coordinate multi-engine coding and research workers in isolated Git worktrees, compare paired experiments, review diffs and verify integration commits before landing. Needs Deno and git."
   }
 }

@@ -81,8 +81,9 @@ export async function runAcp(input: Input) {
   if (spec.id === "kimi-acp" && Deno.env.get("KIMI_CODE_API_KEY")) {
     env.KIMI_CODE_API_KEY = Deno.env.get("KIMI_CODE_API_KEY")!;
   }
-  if (spec.id === "minimax-acp" && Deno.env.get("MINIMAX_API_KEY")) {
-    env.MINIMAX_API_KEY = Deno.env.get("MINIMAX_API_KEY")!;
+  if (spec.id === "minimax-acp") {
+    const key = Deno.env.get("MINIMAX_API_KEY") || Deno.env.get("DS_WORKERS_MINIMAX_KEY");
+    if (key) env.MINIMAX_API_KEY = key;
   }
   return await withPeer({
     cmd: requireEngineBinary(spec),

@@ -37,6 +37,7 @@ import { canArchive, checkStudyBase, checkStudyTree, exportStudy, progress as st
   type Study, studyContext, studyTargets, type Summary, validateStudyBatch } from "./study.ts";
 import {
   cleanEnv,
+  clampTimeout,
   clip,
   claudeEffort,
   deepseekKey,
@@ -293,13 +294,32 @@ function notify() {
 function save(run: Run, now = false) {
   const write = () => {
     saveTimers.delete(run.id);
+    if (run.cleaned && !runs.has(run.id)) return;
     try {
       if (run.workflow && run.tasks.every((t) => TERMINAL.has(t.state))) complete(run);
       else run.retrospective = undefined;
       const path = join(runDir(run.id), "run.json");
-      const tmp = path + "." + Deno.pid + ".tmp";
-      Deno.writeTextFileSync(tmp, JSON.stringify(run, null, 1), { mode: 0o600 });
-      Deno.renameSync(tmp, path);
+      const tmp = `${path}.${Deno.pid}.${crypto.randomUUID().slice(0, 6)}.tmp`;
+      const payload = JSON.stringify(run, null, 1);
+      Deno.writeTextFileSync(tmp, payload, { mode: 0o600, createNew: true });
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < (IS_WIN ? 4 : 1); attempt++) {
+        try {
+          Deno.renameSync(tmp, path);
+          lastErr = undefined;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (IS_WIN && attempt < 3) {
+            const end = Date.now() + 25 * (attempt + 1);
+            while (Date.now() < end) { /* short backoff for Windows AV/reader lock */ }
+          }
+        }
+      }
+      if (lastErr) {
+        try { Deno.removeSync(tmp); } catch { /* ignore */ }
+        throw lastErr;
+      }
     } catch (e) {
       log("save failed", run.id, String(e));
     }
@@ -449,6 +469,12 @@ export function setPanelWorkerSettings(
   taskId: string,
   settings: WorkerSettings,
 ): { settings: WorkerSettings } | { status: 400 | 404 | 409; error: string } {
+  if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(runId) || !/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(taskId)) {
+    return { status: 400, error: "任务标识无效。" };
+  }
+  if (!EFFORTS.has(settings.effort)) {
+    return { status: 400, error: "推理档位无效。" };
+  }
   let run: Run;
   try {
     run = JSON.parse(Deno.readTextFileSync(join(runDir(runId), "run.json")));
@@ -477,7 +503,7 @@ export function setPanelWorkerSettings(
   const destination = panelSettingsPath(runId, taskId);
   const temp = `${destination}.${revision}.tmp`;
   try {
-    Deno.writeTextFileSync(temp, JSON.stringify({ ...normalized, revision }), { createNew: true });
+    Deno.writeTextFileSync(temp, JSON.stringify({ ...normalized, revision }), { createNew: true, mode: 0o600 });
     Deno.renameSync(temp, destination);
   } catch (e) {
     if (exists(temp)) Deno.removeSync(temp);
@@ -490,7 +516,12 @@ export function setPanelWorkerSettings(
 function newRunId(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}-${Math.random().toString(36).slice(2, 5)}`;
+  const stamp = `${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+  for (let i = 0; i < 8; i++) {
+    const id = `${stamp}-${crypto.randomUUID().replaceAll("-", "").slice(0, 6)}`;
+    if (!exists(runDir(id)) && !runs.has(id)) return id;
+  }
+  return `${stamp}-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
 }
 
 // ---------- worker configuration ----------
@@ -704,7 +735,7 @@ export function onMuseEvent(t: Task, a: Attempt, line: string) {
     a.isError = terminal !== "completed";
     if (typeof p.text === "string" && p.text) a.resultText = p.text;
     else if (typeof p.reason === "string" && p.reason) a.resultText = a.resultText ?? p.reason;
-  } else if (/error/i.test(pt)) {
+  } else if (pt === "run.terminal." + "failed" || pt === "error" || pt.endsWith(".error") || pt.endsWith(".failed")) {
     a.isError = true;
     a.subtype = pt;
     if (typeof p.text === "string" && p.text) a.resultText = p.text;
@@ -734,6 +765,8 @@ export function onCodexEvent(t: Task, a: Attempt, line: string) {
       }
     }
   } else if (e.type === "turn.completed") {
+    // Transient reconnect "error" events may precede a completed turn; preserve only explicit turn.failed.
+    if (a.subtype !== "turn.failed") a.isError = false;
     if (e.usage && typeof e.usage === "object") {
       a.usage = {
         input: e.usage.input_tokens ?? 0,
@@ -743,7 +776,7 @@ export function onCodexEvent(t: Task, a: Attempt, line: string) {
     }
   } else if (e.type === "turn.failed" || e.type === "error") {
     a.isError = true;
-    a.subtype = typeof e.error?.code === "string" ? e.error.code : e.type;
+    a.subtype = e.type === "turn.failed" ? "turn.failed" : typeof e.error?.code === "string" ? e.error.code : e.type;
     const msg = typeof e.error?.message === "string"
       ? e.error.message
       : typeof e.message === "string"
@@ -868,9 +901,16 @@ async function removeLink(linkPath: string): Promise<boolean> {
 async function runCheck(command: string, cwd: string, file: string, onPid?: (pid: number) => void): Promise<CheckResult> {
   const [exe, args] = shellArgs(command);
   const t0 = Date.now();
-  const r = await exec(exe, args, { cwd, env: cleanEnv(), clearEnv: true, timeoutMs: VERIFY_TIMEOUT_MS, onPid });
+  const r = await exec(exe, args, {
+    cwd,
+    env: cleanEnv(),
+    clearEnv: true,
+    maxOutputBytes: 4 * 1024 * 1024,
+    timeoutMs: VERIFY_TIMEOUT_MS,
+    onPid,
+  });
   const out = r.stdout + (r.stderr ? "\n" + r.stderr : "") + (r.timedOut ? `\n[timed out after ${fmtMs(VERIFY_TIMEOUT_MS)}]` : "");
-  Deno.writeTextFileSync(file, `$ ${command}\n${out}\n[exit ${r.code}]\n`);
+  Deno.writeTextFileSync(file, `$ ${command}\n${out}\n[exit ${r.code}]\n`, { mode: 0o600 });
   return { ok: r.code === 0 && !r.timedOut, code: r.code, ms: Date.now() - t0, tail: tailText(out, 40, 3000), file, command };
 }
 
@@ -903,12 +943,41 @@ function gate(run: Run, targets: string[], checkReviews = true): string[] {
   }).order;
 }
 
+function validateFileScopes(files: unknown): string[] | undefined {
+  if (files === undefined) return undefined;
+  if (!Array.isArray(files) || files.length > 64) throw new Error("files must be an array of up to 64 repository-relative paths or globs");
+  for (const path of files) {
+    if (typeof path !== "string" || !path.trim() || path.includes("\0") || path.length > 512) {
+      throw new Error("Each file scope must be a nonempty string up to 512 characters");
+    }
+    const normalized = path.replaceAll("\\", "/");
+    if (
+      normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized) ||
+      normalized.split("/").some((part) => part === ".." || part.toLowerCase() === ".git") ||
+      // deno-lint-ignore no-control-regex
+      /[\x00-\x1f\x7f]/.test(path)
+    ) {
+      throw new Error(`File scope "${path}" must be a repository-relative path or glob`);
+    }
+  }
+  return files;
+}
+
 function limits(policy: Policy) {
   for (const flag of [policy.requireReview, policy.strictScope]) {
     if (flag !== undefined && typeof flag !== "boolean") throw new Error("requireReview and strictScope must be booleans");
   }
-  for (const engine of Object.keys(policy.engineLimits ?? {})) {
+  if (policy.workflow !== undefined && policy.workflow !== "adaptive" && policy.workflow !== "advisory") {
+    throw new Error("workflow must be adaptive or advisory");
+  }
+  if (policy.maxTokens !== undefined && (!Number.isSafeInteger(policy.maxTokens) || policy.maxTokens < 1)) {
+    throw new Error("maxTokens must be a positive safe integer");
+  }
+  for (const [engine, limit] of Object.entries(policy.engineLimits ?? {})) {
     if (!getEngine(engine)) throw new Error("Unknown engine in engineLimits: " + engine);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1024) {
+      throw new Error("engineLimits values must be integers in 1..1024");
+    }
   }
   if (policy.requireAcceptance !== undefined && typeof policy.requireAcceptance !== "boolean") throw new Error("requireAcceptance must be a boolean");
   return { engineLimits: policy.engineLimits, maxTokens: policy.maxTokens, workflow: policy.workflow ?? "adaptive" };
@@ -1036,7 +1105,7 @@ async function prepareInputs(run: Run, t: Task) {
   const rebuild = t.refreshInputs || (reportOnly(t) && t.changed?.length);
   if (!rebuild && JSON.stringify(t.pins) === JSON.stringify(pins)) return;
   t.originalBase ??= t.baseSha;
-  const sha = await G.combine(run.repo, t.originalBase, pins.map((p) => p.headSha));
+  const sha = await repoLock(run.repo).run(() => G.combine(run.repo, t.originalBase!, pins.map((p) => p.headSha)));
   if (exists(t.worktree)) {
     if (!reportOnly(t) && !t.refreshInputs) {
       throw new Error("Stale dependency. Retry with refreshInputs: true to rebuild from new inputs on a fresh branch.");
@@ -1134,19 +1203,23 @@ function claudeLaunch(
   if (!run.study && nestedAllowed() && !reportOnly(t)) {
     mcpFile = join(runDir(run.id), `${t.id}.mcp.json`);
     ensureDir(runDir(run.id));
+    const nestedEnv: Record<string, string> = {
+      DENO_NO_UPDATE_CHECK: "1",
+      DS_WORKERS_DEPTH: String(workerDepth() + 1),
+      DS_WORKERS_MAX_DEPTH: String(maxWorkerDepth()),
+      DS_WORKERS_HOME: STATE_HOME,
+    };
+    const customEnginesEnv = Deno.env.get("DS_WORKERS_CUSTOM_ENGINES");
+    if (customEnginesEnv) nestedEnv.DS_WORKERS_CUSTOM_ENGINES = customEnginesEnv;
     Deno.writeTextFileSync(mcpFile, JSON.stringify({
       mcpServers: {
         harness: {
-          command: "deno",
+          command: Deno.execPath(),
           args: ["run", "-A", "--no-config", "--quiet", MCP_ENTRY],
-          env: {
-            DENO_NO_UPDATE_CHECK: "1",
-            DS_WORKERS_DEPTH: String(workerDepth() + 1),
-            DS_WORKERS_HOME: STATE_HOME,
-          },
+          env: nestedEnv,
         },
       },
-    }));
+    }), { mode: 0o600 });
     t.nestedHarness = true;
   }
   const args = [
@@ -1206,8 +1279,15 @@ function parserFor(format: EngineSpec["eventFormat"], t: Task, a: Attempt): (lin
 // duplicate its auth.json or user configuration inside retained harness logs.
 function codexServerOverride() {
   const args = ["run", "-A", "--no-config", "--quiet", MCP_ENTRY].map((v) => JSON.stringify(v)).join(",");
-  const env = `DENO_NO_UPDATE_CHECK="1",DS_WORKERS_DEPTH="${workerDepth() + 1}",DS_WORKERS_HOME=${JSON.stringify(STATE_HOME)}`;
-  return `mcp_servers.harness={command="deno",args=[${args}],env={${env}},tool_timeout_sec=3720}`;
+  const customEnginesEnv = Deno.env.get("DS_WORKERS_CUSTOM_ENGINES");
+  const env = [
+    `DENO_NO_UPDATE_CHECK="1"`,
+    `DS_WORKERS_DEPTH="${workerDepth() + 1}"`,
+    `DS_WORKERS_MAX_DEPTH="${maxWorkerDepth()}"`,
+    `DS_WORKERS_HOME=${JSON.stringify(STATE_HOME)}`,
+    ...(customEnginesEnv ? [`DS_WORKERS_CUSTOM_ENGINES=${JSON.stringify(customEnginesEnv)}`] : []),
+  ].join(",");
+  return `mcp_servers.harness={command=${JSON.stringify(Deno.execPath())},args=[${args}],env={${env}},tool_timeout_sec=3720}`;
 }
 
 // Generic engines have no system-prompt channel: runWorker prepends the worker rules to
@@ -1255,7 +1335,7 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
     case "prompt-file": {
       const file = join(runDir(run.id), `${t.id}.prompt.txt`);
       ensureDir(runDir(run.id));
-      Deno.writeTextFileSync(file, promptText);
+      Deno.writeTextFileSync(file, promptText, { mode: 0o600 });
       args.push(spec.promptFlag ?? "--prompt-file", file);
       feedStdin = false;
       break;
@@ -1333,7 +1413,7 @@ function museLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptText: 
     throw new Error(`DS_WORKERS_MUSE_PROVIDER must be "meta" or "echo", got "${provider}".`);
   }
   const promptFile = join(runDir(run.id), `${t.id}.prompt.txt`);
-  Deno.writeTextFileSync(promptFile, promptText);
+  Deno.writeTextFileSync(promptFile, promptText, { mode: 0o600 });
   const args = [
     "exec", "--json",
     ...(provider === "echo" ? ["--provider", "echo"] : []),
@@ -1369,8 +1449,9 @@ async function cloudWorker(run: Run, t: Task, a: Attempt, resume: boolean) {
   t.cloudFeedback = undefined;
   const controller = new AbortController();
   controllers.set(t, controller);
-  const deadline = Date.now() + t.timeoutMin * 60_000;
-  const timer = setTimeout(() => { t.timedOut = true; controller.abort(); }, t.timeoutMin * 60_000);
+  const timeoutMs = clampTimeout(t.timeoutMin * 60_000);
+  const deadline = Date.now() + timeoutMs;
+  const timer = setTimeout(() => { t.timedOut = true; controller.abort(); }, timeoutMs);
   const handle = resume && t.sessionId ? t.sessionId : crypto.randomUUID();
   t.state = "running";
   t.sessionId = a.sessionId = handle;
@@ -1428,7 +1509,7 @@ async function acpWorker(run: Run, t: Task, a: Attempt, spec: EngineSpec, prompt
   const timer = setTimeout(() => {
     t.timedOut = true;
     controller.abort();
-  }, t.timeoutMin * 60_000);
+  }, clampTimeout(t.timeoutMin * 60_000));
   try {
     const result = await runAcp({
       spec, cwd: t.worktree, session: resume ? t.sessionId : undefined,
@@ -1535,7 +1616,7 @@ async function runWorker(run: Run, t: Task) {
   procs.set(pkey, child);
   t.pid = child.pid;
   t.state = "running";
-  if (t.cancelRequested) killTree(child.pid); // cancel arrived while the process was starting
+  if (t.cancelRequested) void killTree(child.pid); // cancel arrived while the process was starting
   save(run);
   notify();
   if (launch.feedStdin !== false) {
@@ -1547,34 +1628,65 @@ async function runWorker(run: Run, t: Task) {
   }
   const timer = setTimeout(() => {
     t.timedOut = true;
-    killTree(child.pid);
-  }, t.timeoutMin * 60_000);
-  const logFile = await Deno.open(join(runDir(run.id), `${t.id}.jsonl`), { create: true, append: true });
-  const errFile = await Deno.open(join(runDir(run.id), `${t.id}.stderr.txt`), { create: true, append: true });
-  const readOut = (async () => {
-    const dec = new TextDecoder();
-    let buf = "";
-    for await (const chunk of child.stdout) {
-      await logFile.write(chunk);
-      buf += dec.decode(chunk, { stream: true });
-      let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        launch.onLine(buf.slice(0, i));
-        buf = buf.slice(i + 1);
-      }
+    void killTree(child.pid);
+  }, clampTimeout(t.timeoutMin * 60_000));
+  const writeAll = async (file: Deno.FsFile | null, chunk: Uint8Array) => {
+    if (!file) return;
+    let off = 0;
+    while (off < chunk.byteLength) {
+      const n = await file.write(chunk.subarray(off));
+      if (!n) break;
+      off += n;
     }
-    if (buf.trim()) launch.onLine(buf);
-  })();
-  const readErr = (async () => {
-    for await (const chunk of child.stderr) await errFile.write(chunk);
-  })();
-  const status = await child.status;
-  await Promise.allSettled([readOut, readErr]);
-  clearTimeout(timer);
-  logFile.close();
-  errFile.close();
-  procs.delete(pkey);
-  t.pid = undefined;
+  };
+  let logFile: Deno.FsFile | null = null;
+  let errFile: Deno.FsFile | null = null;
+  let status: Deno.CommandStatus;
+  try {
+    try {
+      logFile = await Deno.open(join(runDir(run.id), `${t.id}.jsonl`), { create: true, append: true, mode: 0o600 });
+    } catch (e) {
+      log("log open failed", run.id, t.id, String(e));
+    }
+    try {
+      errFile = await Deno.open(join(runDir(run.id), `${t.id}.stderr.txt`), { create: true, append: true, mode: 0o600 });
+    } catch (e) {
+      log("stderr log open failed", run.id, t.id, String(e));
+    }
+    const readOut = (async () => {
+      const dec = new TextDecoder();
+      let buf = "";
+      let logOk = !!logFile;
+      for await (const chunk of child.stdout) {
+        if (logOk) {
+          try { await writeAll(logFile, chunk); } catch { logOk = false; }
+        }
+        buf += dec.decode(chunk, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          launch.onLine(buf.slice(0, i));
+          buf = buf.slice(i + 1);
+        }
+      }
+      if (buf.trim()) launch.onLine(buf);
+    })();
+    const readErr = (async () => {
+      let errOk = !!errFile;
+      for await (const chunk of child.stderr) {
+        if (errOk) {
+          try { await writeAll(errFile, chunk); } catch { errOk = false; }
+        }
+      }
+    })();
+    status = await child.status;
+    await Promise.allSettled([readOut, readErr]);
+  } finally {
+    clearTimeout(timer);
+    try { logFile?.close(); } catch { /* already closed */ }
+    try { errFile?.close(); } catch { /* already closed */ }
+    procs.delete(pkey);
+    t.pid = undefined;
+  }
   a.endedAt = Date.now();
   a.exitCode = status.code;
   t.state = "finishing";
@@ -1601,7 +1713,7 @@ async function finish(run: Run, t: Task, a: Attempt) {
       t.outOfScope = t.files.length ? t.changed.filter((p) => !inScope(p, t.files)) : [];
       t.diffStat = await G.diffStat(run.repo, t.baseSha, t.headSha);
       t.patchFile = join(runDir(run.id), `${t.id}.patch`);
-      Deno.writeTextFileSync(t.patchFile, await G.patch(run.repo, t.baseSha, t.headSha));
+      Deno.writeTextFileSync(t.patchFile, await G.patch(run.repo, t.baseSha, t.headSha), { mode: 0o600 });
       escalate(run, schedule(run).risk);
     }
   } catch (e) {
@@ -1841,7 +1953,14 @@ function panelWorkflow(run: Run) {
   if (!run.risk) return undefined;
   const retro = run.retrospective;
   const i = run.integration;
-  const result = i?.headSha && run.requireAcceptance ? decision(run,integrationInputs(run,i)) : undefined;
+  let result: ReturnType<typeof decision> | undefined;
+  if (i?.headSha && run.requireAcceptance) {
+    try {
+      result = decision(run, integrationInputs(run, i));
+    } catch {
+      result = undefined;
+    }
+  }
   return {
     level:run.risk.level, reasons:run.risk.reasons, required:!!run.requireAcceptance,
     missing:run.requireAcceptance ? result?.missing??["audit","ci","smoke"] : [],
@@ -2116,6 +2235,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(s.id ?? "")) throw new Error(`Bad task id "${s.id}": use letters, digits, - and _ (max 40).`);
     if (ids.has(s.id)) throw new Error(`Duplicate task id ${s.id}`);
     if (!s.prompt?.trim()) throw new Error(`Task ${s.id} has no prompt`);
+    validateFileScopes(s.files);
     for (const e of [s.effort, a.effort]) if (e && !EFFORTS.has(e)) throw new Error(`effort must be one of ${[...EFFORTS].join(", ")}`);
     for (const sb of [s.sandbox, a.sandbox]) if (sb !== undefined && sb !== "on" && sb !== "off") throw new Error(`sandbox must be "on" or "off" (task ${s.id})`);
     ids.add(s.id);
@@ -2129,6 +2249,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
   limits(a);
   if (run.study && !auditFor) throw new Error("A study has a fixed graph. Retry or resume its stages instead.");
   if (a.study !== undefined) {
+    if (original) throw new Error("Cannot convert an existing run into a study.");
     plan(a);
     validateStudyBatch(a);
     run.study = a.study;
@@ -2165,7 +2286,13 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
   if (a.context !== undefined) run.context = a.context;
   if (a.verify !== undefined) run.verify = a.verify;
   if (a.setup !== undefined) run.setup = a.setup;
-  if (a.link) run.link = a.link.map((l) => l.replace(/[\\/]+$/, ""));
+  if (a.link) {
+    const normalizedLinks = a.link.map((l) => l.replace(/[\\/]+$/, ""));
+    if (original && original.tasks.length && JSON.stringify(normalizedLinks) !== JSON.stringify(original.link)) {
+      throw new Error("Cannot change shared links on an existing run; start a new run instead.");
+    }
+    run.link = normalizedLinks;
+  }
   if (a.allowedTools) run.allowedTools = a.allowedTools;
   if (a.maxParallel !== undefined) run.maxParallel = Math.min(GLOBAL_MAX, Math.floor(a.maxParallel));
   // Per-task engines: each task may name its own engine, else the dispatch engine, else the run's
@@ -2527,6 +2654,7 @@ async function doRetry(a: RetryInput): Promise<string> {
     !a.files.length || a.files.some((p) => typeof p !== "string" || !p.trim()))) {
     throw new Error("Only an unscoped writer can declare files during retry");
   }
+  if (a.files !== undefined) validateFileScopes(a.files);
   if (run.requireAcceptance && !reportOnly(t) && !t.files.length && !a.files) throw new Error("Declare files for this writer on retry");
   if (switched) await probeEngine(nextEngine);
   const quotaNote = await preflight(run.quotaPolicy, nextEngine, model ?? pendingPanelSettings(run, t)?.model ?? t.model);
@@ -2686,7 +2814,7 @@ async function doIntegrate(a: { runId: string; taskIds?: string[]; verify?: stri
     const marked: string[] = [];
     for (const f of I.conflict.files) {
       try {
-        if (/^(<<<<<<<|>>>>>>>) /m.test(Deno.readTextFileSync(join(I.worktree, f)))) marked.push(f);
+        if (/^(<{7}|>{7}|\|{7})(\s|$)/m.test(Deno.readTextFileSync(join(I.worktree, f)))) marked.push(f);
       } catch { /* deleted */ }
     }
     if (marked.length) throw new Error(`Conflict markers are still in: ${marked.join(", ")}`);
@@ -2782,6 +2910,9 @@ export async function acceptance(a:AcceptanceInput){
     if (a.action==="audit") {
       if(!a.engine || cloudProvider(a.engine))throw new Error("Select an explicitly authorized local reviewer engine.");
       if (a.focus!==undefined && (typeof a.focus!=="string"||a.focus.length>2000))throw new Error("Invalid review focus");
+      if (run.maxTokens && schedule(run).usedTokens >= run.maxTokens) {
+        throw new Error("maxTokens reached before audit. Increase maxTokens via a new dispatch wave or start a fresh run.");
+      }
       const taskId="audit-"+crypto.randomUUID().slice(0,12);
       const prompt=[
         "Inspect this exact integration commit against the baseline, including any manual conflict resolutions.",
@@ -2803,7 +2934,7 @@ export async function acceptance(a:AcceptanceInput){
     run.requireAcceptance=true;
     i.acceptance={head,snapshot,reviewRevision:before.reviewRevision,ci:false,smoke:false,checkedAt:Date.now()};
     save(run,true);
-    const results=await runChecks(run,a,i.acceptance);
+    const results=await runChecks(run,a,i.acceptance,(fn)=>repoLock(run.repo).run(fn));
     await checkSnapshot(i,run.link);
     if(integrationInputs(run,i)!==snapshot || i.headSha!==head)throw new Error("Integration changed during acceptance");
     i.acceptance=results;
@@ -2894,7 +3025,10 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
         const sides = [curBytes, await G.catFiltered(root, from, c.path), await G.catFiltered(root, to, c.path)];
         if (sides.some(isBinary)) {
           conflicts.push(`${c.path}: binary file changed on both sides; the harness version is at ${c.path}.harness-incoming`);
-          if (!a.dryRun) Deno.writeFileSync(`${abs}.harness-incoming`, sides[2]);
+          if (!a.dryRun) {
+            ensureDir(dirname(abs));
+            Deno.writeFileSync(`${abs}.harness-incoming`, sides[2]);
+          }
           continue;
         }
         const files = ["ours", "base", "theirs"].map((n) => join(tmp, `${n}-${k}`));
@@ -2903,7 +3037,10 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
         const r = await exec("git", ["merge-file", "-p", "-L", "working tree", "-L", "harness base", "-L", "harness", ...files], { cwd: root });
         if (r.code < 0 || r.code >= 128) {
           conflicts.push(`${c.path}: git merge-file failed (${r.stderr.trim()}); the harness version is at ${c.path}.harness-incoming`);
-          if (!a.dryRun) Deno.writeFileSync(`${abs}.harness-incoming`, sides[2]);
+          if (!a.dryRun) {
+            ensureDir(dirname(abs));
+            Deno.writeFileSync(`${abs}.harness-incoming`, sides[2]);
+          }
           continue;
         }
         if (!a.dryRun) Deno.writeFileSync(abs, withEol(r.bytes, eolOf(curBytes)));
@@ -2912,27 +3049,35 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
       } else {
         const why = !cur ? "deleted in the working tree" : !c.oldBlob ? "also created in the working tree" : "deleted by the harness but edited in the working tree";
         conflicts.push(`${c.path}: ${why}${c.newBlob ? `; the harness version is at ${c.path}.harness-incoming` : ""}`);
-        if (!a.dryRun && c.newBlob) Deno.writeFileSync(`${abs}.harness-incoming`, await G.catFiltered(root, to, c.path));
+        if (!a.dryRun && c.newBlob) {
+          ensureDir(dirname(abs));
+          Deno.writeFileSync(`${abs}.harness-incoming`, await G.catFiltered(root, to, c.path));
+        }
       }
     }
     try {
       Deno.removeSync(tmp, { recursive: true });
     } catch { /* gone */ }
-    if (!a.dryRun) {
+    if (!a.dryRun && conflicts.length === 0 && skipped.length === 0) {
       if (task) task.landed = true;
       else run.landedSha = to;
       save(run, true);
     }
+    const partial = conflicts.length > 0 || skipped.length > 0;
     const sec = (title: string, xs: string[]) => (xs.length ? [`${title} (${xs.length}):`, ...xs.map((x) => `  ${x}`)] : []);
     return [
-      `${a.dryRun ? "Dry run: would land" : "Landed"} ${label} into ${root} as uncommitted changes (nothing was committed).`,
+      `${a.dryRun ? "Dry run: would land" : partial ? "Partially landed" : "Landed"} ${label} into ${root} as uncommitted changes (nothing was committed).`,
       ...sec("Applied", applied),
       ...sec("Merged with your newer edits", merged),
       ...sec("Already identical", same),
       ...sec("CONFLICTS to resolve", conflicts),
       ...sec("Skipped", skipped),
       "",
-      a.dryRun ? "Call land without dryRun to apply." : "Review with git status / git diff, run the tests, then commit if the user wants it. cleanup removes the worktrees and branches.",
+      a.dryRun
+        ? "Call land without dryRun to apply."
+        : partial
+        ? "Resolve conflicts/skipped items manually before running cleanup (branches were retained because landing was incomplete)."
+        : "Review with git status / git diff, run the tests, then commit if the user wants it. cleanup removes the worktrees and branches.",
     ].join("\n");
   });
 }
@@ -2978,6 +3123,8 @@ async function doCleanup(a: { runId: string; force?: boolean; deleteLogs?: boole
     else notes.push(`Left ${wtDir(run.id)} in place (${leftover.length} item(s) remain).`);
   } catch { /* already gone */ }
   run.cleaned = true;
+  clearTimeout(saveTimers.get(run.id));
+  saveTimers.delete(run.id);
   if (a.deleteLogs) {
     runs.delete(run.id);
     try {

@@ -137,7 +137,11 @@ export class Notifications {
         await resp.body?.cancel();
       } catch { /* no request or response data in logs */ }
       if (ok) {
-        Deno.removeSync(this.#file(item));
+        try {
+          Deno.removeSync(this.#file(item));
+        } catch (e) {
+          if (!(e instanceof Deno.errors.NotFound)) throw e;
+        }
         return;
       }
       if (signal.aborted) return;
@@ -181,7 +185,11 @@ export class Notifications {
   }
   async close() {
     this.#abort.abort();
-    for (const update of this.#subscribers) update();
+    for (const update of [...this.#subscribers]) {
+      try {
+        update();
+      } catch { /* stream already closed */ }
+    }
     await Promise.allSettled(this.#active);
   }
 }

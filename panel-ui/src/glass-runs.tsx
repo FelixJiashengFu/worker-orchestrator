@@ -29,6 +29,8 @@ export type TaskSnapshot = {
   turns?: number
   tools?: number
   changed?: number
+  engine?: string
+  engineLabel?: string
   model?: string
   effort?: string
   sandbox?: string
@@ -86,6 +88,7 @@ function TaskRow({ runId, task }: { runId: string; task: TaskSnapshot }) {
   if (task.turns) meta.push(task.turns + ' 步')
   if (task.tools) meta.push(task.tools + ' 次工具')
   if (task.changed) meta.push(task.changed + ' 文件')
+  if (task.engineLabel || task.engine) meta.push(task.engineLabel || task.engine || '')
   if (task.model) meta.push(task.model)
   if (task.effort) meta.push('请求档位 ' + task.effort)
   if (task.sandbox && task.sandbox !== 'default') meta.push('沙箱' + (task.sandbox === 'on' ? '开' : '关'))

@@ -13,10 +13,17 @@ export function join(...parts: string[]): string {
   return IS_WIN ? s.replace(/\//g, "\\").replace(/(?<!^)\\{2,}/g, "\\") : s.replace(/\/{2,}/g, "/");
 }
 
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+export function clampTimeout(ms: number): number {
+  if (!Number.isFinite(ms) || ms <= 0) return 1;
+  return Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.floor(ms)));
+}
+
 export function normPath(p: string): string {
   let s = p.trim();
   if (IS_WIN) s = s.replace(/\//g, "\\");
-  return s.length > 3 ? s.replace(/[\\/]+$/, "") : s;
+  if (/^(?:[a-zA-Z]:)?[\\/]+$/.test(s)) return s;
+  return s.replace(/[\\/]+$/, "");
 }
 
 export function exists(p: string): boolean {
@@ -32,13 +39,20 @@ export function ensureDir(p: string) {
   Deno.mkdirSync(p, { recursive: true });
 }
 
+const MAX_LOG_BYTES = 5 * 1024 * 1024;
 export function log(...a: unknown[]) {
   const line = `[${new Date().toISOString()}] ${a.map((x) => typeof x === "string" ? x : JSON.stringify(x)).join(" ")}\n`;
   try {
     Deno.stderr.writeSync(enc.encode(line));
   } catch { /* stderr closed */ }
   try {
-    Deno.writeTextFileSync(join(STATE_HOME, "server.log"), line, { append: true });
+    const logPath = join(STATE_HOME, "server.log");
+    try {
+      if (Deno.statSync(logPath).size >= MAX_LOG_BYTES) {
+        Deno.renameSync(logPath, `${logPath}.old`);
+      }
+    } catch { /* file does not exist or rotation raced */ }
+    Deno.writeTextFileSync(logPath, line, { append: true, mode: 0o600 });
   } catch { /* log dir missing */ }
 }
 
@@ -59,8 +73,55 @@ export interface ExecResult {
   timedOut: boolean;
 }
 
-async function readAll(s: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  return new Uint8Array(await new Response(s).arrayBuffer());
+async function readAll(s: ReadableStream<Uint8Array>, maxBytes?: number): Promise<Uint8Array> {
+  if (!maxBytes) return new Uint8Array(await new Response(s).arrayBuffer());
+  const reader = s.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let kept = 0;
+  const marker = enc.encode("\n… [output truncated]\n");
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value || !value.byteLength) continue;
+      total += value.byteLength;
+      if (total <= maxBytes) {
+        chunks.push(value);
+        kept += value.byteLength;
+      } else {
+        // Keep draining stdout/stderr so a chatty child cannot deadlock on a full pipe.
+        // Retain only the tail window up to maxBytes so verification failures keep final diagnostics.
+        if (chunks.length === 0 || kept > 0) {
+          const all = new Uint8Array(kept + value.byteLength);
+          let off = 0;
+          for (const c of chunks) {
+            all.set(c, off);
+            off += c.byteLength;
+          }
+          all.set(value, off);
+          const keep = Math.min(all.byteLength, maxBytes);
+          chunks.length = 0;
+          chunks.push(all.subarray(all.byteLength - keep));
+          kept = keep;
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const truncated = total > maxBytes;
+  const out = new Uint8Array((truncated ? marker.byteLength : 0) + kept);
+  let off = 0;
+  if (truncated) {
+    out.set(marker, 0);
+    off = marker.byteLength;
+  }
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
 }
 
 export async function exec(
@@ -72,6 +133,7 @@ export async function exec(
     clearEnv?: boolean;
     input?: string | Uint8Array;
     timeoutMs?: number;
+    maxOutputBytes?: number;
     onPid?: (pid: number) => void;
   } = {},
 ): Promise<ExecResult> {
@@ -100,22 +162,84 @@ export async function exec(
   const timer = o.timeoutMs
     ? setTimeout(() => {
       timedOut = true;
-      killTree(child.pid);
-    }, o.timeoutMs)
+      void killTree(child.pid);
+    }, clampTimeout(o.timeoutMs))
     : undefined;
-  const [out, err] = await Promise.all([readAll(child.stdout), readAll(child.stderr), writing]);
+  const [out, err] = await Promise.all([
+    readAll(child.stdout, o.maxOutputBytes),
+    readAll(child.stderr, o.maxOutputBytes),
+    writing,
+  ]);
   const status = await child.status;
   clearTimeout(timer);
   return { code: status.code, stdout: dec.decode(out), stderr: dec.decode(err), bytes: out, timedOut };
 }
 
-export async function killTree(pid: number | undefined) {
-  if (!pid) return;
+function posixAlive(pid: number): boolean {
+  try {
+    Deno.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e instanceof Deno.errors.PermissionDenied;
+  }
+}
+
+async function posixDescendants(rootPid: number): Promise<number[]> {
+  try {
+    const out = await new Deno.Command("ps", {
+      args: ["-ax", "-o", "pid=,ppid="],
+      stdin: "null",
+      stdout: "piped",
+      stderr: "null",
+    }).output();
+    if (!out.success) return [];
+    const children = new Map<number, number[]>();
+    for (const line of dec.decode(out.stdout).split("\n")) {
+      const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+      if (!m) continue;
+      const pid = Number(m[1]), ppid = Number(m[2]);
+      if (!children.has(ppid)) children.set(ppid, []);
+      children.get(ppid)!.push(pid);
+    }
+    const order: number[] = [];
+    const seen = new Set<number>([rootPid]);
+    const stack = [...(children.get(rootPid) ?? [])];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      if (cur <= 1 || cur === Deno.pid || seen.has(cur)) continue;
+      seen.add(cur);
+      order.push(cur);
+      stack.push(...(children.get(cur) ?? []));
+    }
+    return order.reverse();
+  } catch {
+    return [];
+  }
+}
+
+export async function killTree(pid: number | undefined, graceMs = 350) {
+  if (!pid || pid <= 1 || pid === Deno.pid) return;
   try {
     if (IS_WIN) {
       await new Deno.Command("taskkill", { args: ["/PID", String(pid), "/T", "/F"], stdout: "null", stderr: "null" }).output();
-    } else {
-      Deno.kill(pid, "SIGTERM");
+      return;
+    }
+    const descendants = await posixDescendants(pid);
+    const targets = [...descendants, pid];
+    for (const p of targets) {
+      try {
+        Deno.kill(p, "SIGTERM");
+      } catch { /* already gone */ }
+    }
+    const deadline = Date.now() + Math.max(0, graceMs);
+    while (Date.now() < deadline) {
+      if (!targets.some(posixAlive)) return;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    for (const p of targets) {
+      try {
+        if (posixAlive(p)) Deno.kill(p, "SIGKILL");
+      } catch { /* already gone */ }
     }
   } catch { /* already gone */ }
 }
@@ -153,6 +277,17 @@ export function inScope(path: string, globs: string[]): boolean {
   });
 }
 
+function isExecutableFile(p: string): boolean {
+  try {
+    const st = Deno.statSync(p);
+    if (!st.isFile) return false;
+    if (!IS_WIN && st.mode !== null && (st.mode & 0o111) === 0) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function findOnPath(envName: string, binBase: string): string | null {
   const env = envName ? Deno.env.get(envName) : undefined;
   if (env) return env;
@@ -165,7 +300,7 @@ export function findOnPath(envName: string, binBase: string): string | null {
   for (const dir of (Deno.env.get("PATH") ?? "").split(IS_WIN ? ";" : ":")) if (dir) dirs.push(dir);
   const found: string[] = [];
   // Name-major so a real .exe anywhere on PATH beats a .cmd shim earlier in PATH.
-  for (const name of names) for (const dir of dirs) if (exists(join(dir, name))) found.push(join(dir, name));
+  for (const name of names) for (const dir of dirs) if (isExecutableFile(join(dir, name))) found.push(join(dir, name));
   if (found.length) return found[0];
   if (!IS_WIN) return null;
   // Last resort: the versioned binary Muse Code keeps beside its .cmd launcher.
@@ -221,7 +356,17 @@ export function workerCommand(cmd: string, args: string[]): [string, string[]] {
 export function shellArgs(cmd: string): [string, string[]] {
   const bash = findBash();
   if (bash) return [bash, ["-c", `exec 2>&1\n${cmd}`]];
-  return ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `& { ${cmd} } 2>&1`]];
+  // Propagate both PowerShell errors ($?) and native command exit codes ($LASTEXITCODE).
+  return [
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-Command",
+      `& { $global:LASTEXITCODE = 0; ${cmd}; if (-not $?) { exit $(if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }) }; if ($LASTEXITCODE) { exit $LASTEXITCODE } } 2>&1`,
+    ],
+  ];
 }
 
 // A positive-integer env var, falling back when unset, non-numeric or <= 0 (Number("x") is NaN,
@@ -231,10 +376,12 @@ export function positiveEnvInt(name: string, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 
-let cachedKey = "";
+let cachedOsKey = "";
 export async function deepseekKey(): Promise<string> {
-  if (cachedKey) return cachedKey;
-  let k = Deno.env.get("DEEPSEEK_API_KEY") ?? "";
+  const envKey = Deno.env.get("DEEPSEEK_API_KEY")?.trim();
+  if (envKey) return envKey;
+  if (cachedOsKey) return cachedOsKey;
+  let k = "";
   if (!k && IS_WIN) {
     for (const hive of ["HKCU\\Environment", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"]) {
       const r = await exec("reg", ["query", hive, "/v", "DEEPSEEK_API_KEY"]);
@@ -259,7 +406,7 @@ export async function deepseekKey(): Promise<string> {
       : "Export it in your shell profile and restart the session.";
     throw new Error(`DEEPSEEK_API_KEY is not set. ${hint}`);
   }
-  cachedKey = k;
+  cachedOsKey = k;
   return k;
 }
 

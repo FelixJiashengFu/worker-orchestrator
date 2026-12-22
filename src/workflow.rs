@@ -29,9 +29,49 @@ pub struct Assessment {
     docs_only: usize,
 }
 
-fn sensitive_path(file: &str) -> Option<&'static str> {
+fn identifier_words(file: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let chars: Vec<char> = file.chars().collect();
+    for (idx, &ch) in chars.iter().enumerate() {
+        if matches!(ch, '/' | '.' | '-' | '_') {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        let prev = idx.checked_sub(1).map(|i| chars[i]);
+        let next = chars.get(idx + 1).copied();
+        let camel_boundary = !current.is_empty()
+            && ch.is_ascii_uppercase()
+            && (prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+                || (prev.is_some_and(|p| p.is_ascii_uppercase())
+                    && next.is_some_and(|n| n.is_ascii_lowercase())));
+        if camel_boundary {
+            words.push(std::mem::take(&mut current));
+        }
+        current.push(ch.to_ascii_lowercase());
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+fn sensitive_path(raw_file: &str) -> Option<&'static str> {
+    let file = raw_file.to_lowercase();
     let name = file.rsplit('/').next()?;
-    if file.starts_with(".github/workflows/") || file.starts_with("deploy/") || name == "dockerfile"
+    if file.starts_with(".github/workflows/")
+        || file == ".gitlab-ci.yml"
+        || file.starts_with("deploy/")
+        || file.contains("/deploy/")
+        || name == "dockerfile"
+        || name.starts_with("dockerfile.")
+        || name.starts_with("docker-compose.")
+        || matches!(name, "compose.yml" | "compose.yaml")
+        || name.ends_with(".tf")
+        || name.ends_with(".tfvars")
+        || name.starts_with("terraform.tfstate")
     {
         return Some("release");
     }
@@ -46,6 +86,15 @@ fn sensitive_path(file: &str) -> Option<&'static str> {
             | "go.sum"
             | "pnpm-lock.yaml"
             | "yarn.lock"
+            | "bun.lock"
+            | "bun.lockb"
+            | "composer.json"
+            | "composer.lock"
+            | "flake.nix"
+            | "flake.lock"
+            | "mix.lock"
+            | "pubspec.lock"
+            | "pipfile.lock"
             | "requirements.txt"
             | "pyproject.toml"
             | "uv.lock"
@@ -53,13 +102,18 @@ fn sensitive_path(file: &str) -> Option<&'static str> {
             | "gemfile.lock"
             | "pom.xml"
             | "build.gradle"
-    ) {
+    ) || (name.starts_with("requirements") && name.ends_with(".txt"))
+    {
         return Some("dependencies");
     }
     if name == ".env"
         || name.starts_with(".env.")
+        || matches!(name, ".npmrc" | ".pypirc" | "id_rsa" | "id_ed25519")
         || name.ends_with(".pem")
         || name.ends_with(".key")
+        || name.ends_with(".p12")
+        || name.ends_with(".pfx")
+        || name.ends_with(".jks")
     {
         return Some("security");
     }
@@ -72,12 +126,12 @@ fn sensitive_path(file: &str) -> Option<&'static str> {
     if file.starts_with('*') || file.starts_with('?') {
         return Some("broadScope");
     }
-    // Match path components and words. An author.ts file is unrelated to auth.
-    for word in file.split(['/', '.', '-', '_']) {
-        match word {
-            "auth" | "oauth" | "security" | "authentication" | "authorization" | "permission"
-            | "permissions" | "secret" | "secrets" | "credentials" | "password" | "acl"
-            | "rbac" => return Some("security"),
+    // Match path components and camelCase/delimited words. author.ts is unrelated to auth.
+    for word in identifier_words(raw_file) {
+        match word.as_str() {
+            "auth" | "authz" | "oauth" | "oidc" | "saml" | "jwt" | "security"
+            | "authentication" | "authorization" | "permission" | "permissions" | "secret"
+            | "secrets" | "credentials" | "password" | "acl" | "rbac" => return Some("security"),
             "payment" | "payments" | "billing" | "checkout" => return Some("payments"),
             "migration" | "migrations" | "database" | "schema" => return Some("data"),
             "contract" | "contracts" | "openapi" | "swagger" => return Some("contract"),
@@ -121,9 +175,10 @@ impl Assessment {
         }
         let mut docs = !files.is_empty();
         for p in files.iter().chain(&signals.observed_files) {
-            let path = p.replace('\\', "/").to_lowercase();
-            let path = path.trim_start_matches("./");
-            if let Some(tag) = sensitive_path(path) {
+            let raw_path = p.replace('\\', "/");
+            let raw_path = raw_path.trim_start_matches("./");
+            let path = raw_path.to_lowercase();
+            if let Some(tag) = sensitive_path(raw_path) {
                 self.reasons.insert(tag.to_owned());
             }
             docs &= path.ends_with(".md") || path.ends_with(".rst") || path.ends_with(".txt");

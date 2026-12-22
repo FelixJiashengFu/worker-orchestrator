@@ -349,21 +349,31 @@ impl Protocol {
     }
 }
 
+fn is_citation_token(token: &str) -> bool {
+    let mut bytes = token.bytes();
+    matches!(bytes.next(), Some(b'S' | b'R'))
+        && token.len() >= 2
+        && bytes.all(|b| b.is_ascii_digit())
+}
+
 fn check_paper(paper: &str, study: &Study, protocol: &Protocol) -> Result<(), String> {
     text(paper, "manuscript", 262144)?;
     let mut cited = BTreeSet::new();
     for part in paper.split('[').skip(1) {
-        if let Some((id, _)) = part.split_once(']')
-            && (id.starts_with('S') || id.starts_with('R'))
-            && id.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
-        {
-            if !citation(id, 'S', study.sources.len()) && !citation(id, 'R', study.rounds) {
-                return Err(format!(
-                    "Unknown source or round citation [{}]",
-                    id.chars().take(32).collect::<String>()
-                ));
+        if let Some((inside, _)) = part.split_once(']') {
+            let tokens: Vec<&str> = inside.split([',', ';']).map(str::trim).collect();
+            if tokens.is_empty() || !tokens.iter().all(|t| is_citation_token(t)) {
+                continue;
             }
-            cited.insert(id);
+            for id in tokens {
+                if !citation(id, 'S', study.sources.len()) && !citation(id, 'R', study.rounds) {
+                    return Err(format!(
+                        "Unknown source or round citation [{}]",
+                        id.chars().take(32).collect::<String>()
+                    ));
+                }
+                cited.insert(id);
+            }
         }
     }
     for id in protocol

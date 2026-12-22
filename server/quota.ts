@@ -160,10 +160,7 @@ async function commandJson(argv: string[], signal: AbortSignal): Promise<unknown
     stderr: "null",
   }).spawn();
   const stop = () => {
-    if (Deno.build.os === "windows") void killTree(child.pid);
-    else {try {
-        child.kill("SIGKILL");
-      } catch { /* already gone */ }}
+    void killTree(child.pid, 150);
   };
   signal.addEventListener("abort", stop, { once: true });
   try {
@@ -183,7 +180,12 @@ async function probe(engine: string, model: string): Promise<Reading> {
   const override = Deno.env.get("DS_WORKERS_QUOTA_COMMANDS");
   const signal = AbortSignal.timeout(10_000);
   if (override) {
-    const entries = object(JSON.parse(override));
+    let entries: Record<string, unknown>;
+    try {
+      entries = object(JSON.parse(override));
+    } catch {
+      return unknown("command", "DS_WORKERS_QUOTA_COMMANDS is not valid JSON");
+    }
     if (Object.hasOwn(entries, engine)) {
       const argv = entries[engine];
       if (!Array.isArray(argv) || !argv.length || argv.some((s) => typeof s !== "string" || !s)) {
@@ -223,7 +225,7 @@ async function probe(engine: string, model: string): Promise<Reading> {
       await providerJson("https://api.kimi.com/coding/v1/usages", key, "GET", undefined, signal),
     );
   }
-  if (engine === "minimax") {
+  if (engine === "minimax" || engine === "minimax-acp") {
     const base = Deno.env.get("DS_WORKERS_MINIMAX_BASE_URL");
     if (base && !/^https:\/\/api\.minimax\.io\/anthropic\/?$/.test(base)) {
       return unknown("minimax", "Custom endpoint, quota lookup disabled");

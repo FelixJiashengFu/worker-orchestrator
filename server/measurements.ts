@@ -4,9 +4,23 @@ import { core } from "./core.ts";
 import { type Assessment, evidenceTable } from "./study-format.ts";
 import type { Row } from "./rpc.ts";
 
+function detectDelimiter(headerLine: string): "\t" | "," {
+  let quoted = false;
+  for (let i = 0; i < headerLine.length; i++) {
+    const c = headerLine[i];
+    if (c === '"') {
+      if (quoted && headerLine[i + 1] === '"') i++;
+      else quoted = !quoted;
+    } else if (!quoted && c === "\t") {
+      return "\t";
+    }
+  }
+  return ",";
+}
+
 function readTable(csv: string) {
   const text = csv.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trimEnd();
-  const delimiter = text.split("\n", 1)[0].includes("\t") ? "\t" : ",";
+  const delimiter = detectDelimiter(text.split("\n", 1)[0]);
   const rows: string[][] = [];
   let row: string[] = [], field = "", quoted = false, closed = false;
   for (let i = 0; i <= text.length; i++) {

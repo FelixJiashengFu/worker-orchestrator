@@ -1,7 +1,7 @@
 // The cloud API works on its own remote checkout. Local review always runs
 // against real commits. A remote PR, branch name or "PASS" cannot advance it.
 import { cloudProvider, type CloudTask, validateCloud } from "./cloud.ts";
-import { git, headSha, isDirty, rawDiff } from "./git.ts";
+import { git, headSha, isDirty, normalizeRemoteUrl, rawDiff } from "./git.ts";
 import { inScope, join } from "./util.ts";
 
 export function destination(engine: string, model: string, task: {
@@ -50,8 +50,10 @@ export function destination(engine: string, model: string, task: {
 export async function checkPatchBase(repo: string, base: string, d: CloudTask) {
   if (d.delivery !== "patch") return;
   const { stdout } = await git(repo, ["remote", "get-url", "origin"], { check: false });
-  const origin = stdout.trim().replace(/^git@([^:]+):/, "https://$1/").replace(/\.git$/, "");
-  if (origin !== d.repo.replace(/\.git$/, "")) throw new Error("Cloud patch repository must match the local origin");
+  const origin = normalizeRemoteUrl(stdout);
+  if (origin.toLowerCase() !== normalizeRemoteUrl(d.repo).toLowerCase()) {
+    throw new Error("Cloud patch repository must match the local origin");
+  }
   if (d.ref !== undefined && d.ref !== base) {
     throw new Error("A cloud patch must use the exact base commit. Omit ref to pin automatically.");
   }

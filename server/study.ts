@@ -5,7 +5,7 @@ import * as G from "./git.ts";
 import type { DispatchInput, Run, Task } from "./harness.ts";
 import type { Source } from "./sources.ts";
 import { object, type Row } from "./rpc.ts";
-import { join, STATE_HOME } from "./util.ts";
+import { IS_WIN, join, STATE_HOME } from "./util.ts";
 import { basename, dirname } from "node:path";
 
 export interface Study {
@@ -322,9 +322,10 @@ export async function readEvidence(
 export async function recordStudyStage(run: Run, t: Task) {
   const s = run.study;
   if (!s || t.auditFor || t.role === "review" || t.role === "research") return;
-  const trial = t.id.startsWith("experiment-");
+  const expMatch = /^experiment-(\d+)$/.exec(t.id);
+  const trial = expMatch !== null;
   const paper = t.id === "manuscript";
-  const count = paper ? s.rounds : trial ? Number(t.id.split("-")[1]) : 0;
+  const count = paper ? s.rounds : expMatch ? Number(expMatch[1]) : 0;
   if (!t.changed?.length) {
     throw new Error("Missing study artifacts for " + t.id);
   }
@@ -453,8 +454,10 @@ export function canArchive(run: Run) {
   if (!run.study?.rounds) return false;
   try {
     const repo = Deno.realPathSync(run.repo);
-    return dirname(repo) === Deno.realPathSync(join(STATE_HOME, "studies")) &&
-      basename(repo).startsWith("study-");
+    const parent = dirname(repo);
+    const root = Deno.realPathSync(join(STATE_HOME, "studies"));
+    const sameParent = IS_WIN ? parent.toLowerCase() === root.toLowerCase() : parent === root;
+    return sameParent && basename(repo).startsWith("study-");
   } catch {
     return false;
   }

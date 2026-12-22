@@ -119,38 +119,64 @@ export async function proxy(version: string, name: string, args: Row, progress?:
   let buffer = "", result: string | undefined;
   for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
     buffer += chunk;
+    if (buffer.length > 32 * 1024 * 1024) throw new Error("Hub reply frame exceeded 32 MiB");
     let end: number;
     while ((end = buffer.indexOf("\n")) >= 0) {
-      const frame = JSON.parse(buffer.slice(0, end));
+      let frame: Row;
+      try {
+        frame = object(JSON.parse(buffer.slice(0, end)));
+      } catch {
+        throw new Error("Malformed Hub reply frame. Check status before retrying any mutation.");
+      }
       buffer = buffer.slice(end + 1);
-      if (frame.error) throw new Error(frame.error);
+      if (frame.error) throw new Error(String(frame.error));
       if (typeof frame.result === "string") result = frame.result;
-      if (frame.progress) progress?.(frame.progress.done, frame.progress.total, frame.progress.message);
+      if (frame.progress) {
+        const p = object(frame.progress);
+        progress?.(Number(p.done), Number(p.total), String(p.message ?? ""));
+      }
     }
   }
   if (result === undefined) throw new Error("Lost Hub reply. Check status before retrying any mutation.");
   return result;
 }
 
+function canonicalJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalJson);
+  if (value && typeof value === "object") {
+    const out: Row = {};
+    for (const key of Object.keys(value as Row).sort()) out[key] = canonicalJson((value as Row)[key]);
+    return out;
+  }
+  return value;
+}
+
 // Deduplicate simultaneous dispatches on the same Hub. Clients must supply the
 // same Idempotency-Key and identical payload. No automatic retries after loss.
 class Requests {
-  #entries = new Map<string, { digest: string; reply: Promise<string>; finished: boolean }>();
+  #entries = new Map<string, { digest: string; reply: Promise<string>; finishedAt?: number }>();
   run(key: string, body: Row, call: () => Promise<string>) {
-    const digest = createHash("sha256").update(JSON.stringify(body)).digest("hex");
+    const now = Date.now();
+    for (const [k, v] of this.#entries) {
+      if (v.finishedAt !== undefined && now - v.finishedAt > 15 * 60_000) this.#entries.delete(k);
+    }
+    const digest = createHash("sha256").update(JSON.stringify(canonicalJson(body))).digest("hex");
     const saved = this.#entries.get(key);
     if (saved) {
       if (saved.digest !== digest) throw new Error("Idempotency key is already bound to another dispatch");
       return saved.reply;
     }
     if (this.#entries.size >= 256) {
-      const oldest = [...this.#entries].find(([, x]) => x.finished);
+      const oldest = [...this.#entries].find(([, x]) => x.finishedAt !== undefined);
       if (!oldest) throw new Error("Too many pending dispatches");
       this.#entries.delete(oldest[0]);
     }
-    const entry = { digest, reply: Promise.resolve().then(call), finished: false };
+    const entry: { digest: string; reply: Promise<string>; finishedAt?: number } = {
+      digest,
+      reply: Promise.resolve().then(call),
+    };
     this.#entries.set(key, entry);
-    entry.reply.then(() => entry.finished = true, () => entry.finished = true);
+    entry.reply.then(() => entry.finishedAt = Date.now(), () => entry.finishedAt = Date.now());
     return entry.reply;
   }
 }
@@ -178,7 +204,11 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
       start(controller) {
         const send = (frame: Row) => {
           if (closed || disconnected.aborted) return;
-          controller.enqueue(encoder.encode(JSON.stringify(frame) + "\n"));
+          try {
+            controller.enqueue(encoder.encode(JSON.stringify(frame) + "\n"));
+          } catch {
+            closed = true;
+          }
         };
         const progress: Progress = (done, total, message) => send({ progress: { done, total, message } });
         invoke(progress).then((result) => send({ result }), (e) => send({ error: (e as Error).message }))
@@ -240,7 +270,9 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
     if (!url.pathname.startsWith("/v1/tools/")) return error(404, "Unknown endpoint");
     const name = url.pathname.slice("/v1/tools/".length);
     if (!toolNames.includes(name)) return error(404, "Unknown tool");
-    if (req.headers.get("content-type")?.split(";")[0] !== "application/json") return error(415, "JSON required");
+    if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      return error(415, "JSON required");
+    }
     const client = req.headers.get("x-worker-client") ?? "rest";
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(client)) return error(400, "Invalid client ID");
     if (active >= 64) return error(429, "Too many active calls");
@@ -263,7 +295,10 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
         active--;
       }
     };
-    if (req.headers.get("accept") === "application/x-ndjson") return streaming(requestSignal, invoke);
+    const wantsStream = (req.headers.get("accept") ?? "")
+      .split(",")
+      .some((part) => part.split(";")[0].trim().toLowerCase() === "application/x-ndjson");
+    if (wantsStream) return streaming(requestSignal, invoke);
     try {
       return json({ result: await invoke() });
     } catch (e) {

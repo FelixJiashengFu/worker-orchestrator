@@ -28,11 +28,19 @@ fn classify_only_writers_from_declared_and_observed_paths() {
     for (file, kind) in [
         ("src/security/token.ts", "security"),
         ("src\\AUTH.rs", "security"),
+        ("src/authService.ts", "security"),
+        ("src/jwtVerifier.ts", "security"),
         ("db/migrations/002.sql", "data"),
         (".github/workflows/release.yml", "release"),
+        ("Dockerfile.prod", "release"),
+        ("infra/main.tf", "release"),
+        ("services/deploy/app.yml", "release"),
         ("Cargo.lock", "dependencies"),
+        ("bun.lock", "dependencies"),
+        ("requirements-dev.txt", "dependencies"),
         ("openapi.json", "contract"),
         ("billing/payments.ts", "payments"),
+        ("src/usePayments.ts", "payments"),
     ] {
         let p = plan(json!([{"id":"change","files":[file]}]));
         assert_eq!(p["risk"]["requireAcceptance"], true, "{file}");
@@ -47,6 +55,10 @@ fn classify_only_writers_from_declared_and_observed_paths() {
     assert_eq!(actual["risk"]["level"], "high");
     assert_ne!(
         plan(json!([{"id":"regular","files":["src/author.ts"]}]))["risk"]["level"],
+        "high"
+    );
+    assert_ne!(
+        plan(json!([{"id":"author-bio","files":["src/authorProfile.ts"]}]))["risk"]["level"],
         "high"
     );
 }

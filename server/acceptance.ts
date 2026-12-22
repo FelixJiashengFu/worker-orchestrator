@@ -5,7 +5,19 @@ import { digest } from "./experience.ts";
 import * as G from "./git.ts";
 import type { Run } from "./harness.ts";
 import { object } from "./rpc.ts";
-import { cleanEnv, exec, join, positiveEnvInt, shellArgs, STATE_HOME, tailText } from "./util.ts";
+import { cleanEnv, exec, join, Mutex, positiveEnvInt, shellArgs, STATE_HOME, tailText } from "./util.ts";
+
+const worktreeLocks = new Map<string, Mutex>();
+function defaultLock(repo: string): Mutex {
+  const key = repo.toLowerCase();
+  if (!worktreeLocks.has(key)) worktreeLocks.set(key, new Mutex());
+  return worktreeLocks.get(key)!;
+}
+
+function sanitizeError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  return raw.replace(/[\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+}
 
 export interface GitHubCheck {
   repository: string;
@@ -134,9 +146,9 @@ export async function githubCheck(repo: string, head: string, target: GitHubChec
     reason,
     attempt,
   });
-  const origin = (await G.git(repo, ["remote", "get-url", "origin"], { check: false })).stdout.trim()
-    .replace(/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)/i, "").replace(/\.git$/i, "");
-  if (origin.toLowerCase() !== target.repository.toLowerCase()) {
+  const remote = (await G.git(repo, ["remote", "get-url", "origin"], { check: false })).stdout.trim();
+  const origin = G.normalizeRemoteUrl(remote).replace(/^https:\/\/github\.com\//i, "");
+  if (!/^https:\/\/github\.com\//i.test(G.normalizeRemoteUrl(remote)) || origin.toLowerCase() !== target.repository.toLowerCase()) {
     return result(false, "GitHub repository differs from origin.");
   }
   try {
@@ -159,21 +171,30 @@ export async function githubCheck(repo: string, head: string, target: GitHubChec
   }
 }
 
-async function verify(run: Run, head: string, phase: "ci" | "smoke", command: string): Promise<Detail> {
+async function verify(
+  run: Run,
+  head: string,
+  phase: "ci" | "smoke",
+  command: string,
+  lock: <T>(fn: () => Promise<T>) => Promise<T>,
+): Promise<Detail> {
   const start = Date.now();
   const path = join(STATE_HOME, "wt", run.id, "_accept-" + phase + "-" + crypto.randomUUID().slice(0, 8));
   const logFile = join(STATE_HOME, "runs", run.id, "_accept-" + phase + ".log");
   const output: Detail = { ok: false, source: "local", elapsedMs: 0, commandHash: digest(command) };
   let created = false;
   try {
-    await G.git(run.repo, ["worktree", "add", "--detach", path, head]);
-    created = true;
+    await lock(async () => {
+      await G.git(run.repo, ["worktree", "add", "--detach", path, head]);
+      created = true;
+    });
     const clean = async () => await G.headSha(path) === head && !(await G.isDirty(path));
     if (!await clean()) throw new Error("Checkout was not clean");
     const [cmd, args] = shellArgs(command);
     const res = await exec(cmd, args, {
       cwd: path,
       clearEnv: true,
+      maxOutputBytes: 4 * 1024 * 1024,
       timeoutMs: positiveEnvInt("DS_WORKERS_VERIFY_TIMEOUT_MIN", 15) * 60_000,
       env: {
         ...cleanEnv(),
@@ -191,23 +212,36 @@ async function verify(run: Run, head: string, phase: "ci" | "smoke", command: st
       output.reason = !unchanged ? "Check modified its checkout." : res.timedOut ? "Check timed out." : "Check failed.";
     }
     Deno.writeTextFileSync(logFile, tailText(res.stdout + "\n" + res.stderr, 500, 64000), { mode: 0o600 });
-  } catch {
+  } catch (e) {
     output.ok = false;
-    output.reason = "Check did not establish a clean result.";
+    output.reason = "Check did not establish a clean result: " + sanitizeError(e);
   } finally {
     if (created) {
       try {
         // Only remove an ephemeral checkout registered to this repository.
         const p = await G.repoRoot(path);
         if (Deno.realPathSync(path) === Deno.realPathSync(p)) {
-          await G.git(run.repo, ["worktree", "remove", "--force", path]);
+          await lock(async () => {
+            let lastErr: unknown;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              try {
+                await G.git(run.repo, ["worktree", "remove", "--force", path]);
+                lastErr = undefined;
+                break;
+              } catch (err) {
+                lastErr = err;
+                await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+              }
+            }
+            if (lastErr) throw lastErr;
+          });
         } else {
           output.ok = false;
           output.reason = "Temporary checkout identity changed.";
         }
-      } catch {
+      } catch (e) {
         output.ok = false;
-        output.reason = "Cannot safely remove temporary check checkout.";
+        output.reason = "Cannot safely remove temporary check checkout: " + sanitizeError(e);
       }
     }
     output.elapsedMs = Date.now() - start;
@@ -215,10 +249,15 @@ async function verify(run: Run, head: string, phase: "ci" | "smoke", command: st
   return output;
 }
 
-export async function runChecks(run: Run, a: AcceptanceInput, receipt: Evidence) {
+export async function runChecks(
+  run: Run,
+  a: AcceptanceInput,
+  receipt: Evidence,
+  lock: <T>(fn: () => Promise<T>) => Promise<T> = (fn) => defaultLock(run.repo).run(fn),
+) {
   const [ci, smoke] = await Promise.all([
-    a.github ? githubCheck(run.repo, receipt.head, a.github) : verify(run, receipt.head, "ci", a.ci!),
-    verify(run, receipt.head, "smoke", a.smoke!),
+    a.github ? githubCheck(run.repo, receipt.head, a.github) : verify(run, receipt.head, "ci", a.ci!, lock),
+    verify(run, receipt.head, "smoke", a.smoke!, lock),
   ]);
   return { ...receipt, ci: ci.ok, smoke: smoke.ok, checkedAt: Date.now(), checks: { ci, smoke } };
 }

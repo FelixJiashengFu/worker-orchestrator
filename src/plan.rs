@@ -223,6 +223,20 @@ struct Overlaps {
 fn writer(t: &Task) -> bool {
     !matches!(t.role.as_deref(), Some("research" | "review"))
 }
+fn normalize_prefix(file: &str) -> (String, bool) {
+    let mut parts = Vec::new();
+    let replaced = file.replace('\\', "/").to_lowercase();
+    for part in replaced.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        parts.push(part);
+    }
+    let normalized = parts.join("/");
+    let wildcard = normalized.find(['*', '?']);
+    let prefix = normalized[..wildcard.unwrap_or(normalized.len())].to_owned();
+    (prefix, wildcard.is_some())
+}
 fn overlaps(tasks: &[Task]) -> Overlaps {
     let mut entries = Vec::new();
     for (i, t) in tasks.iter().enumerate() {
@@ -230,11 +244,8 @@ fn overlaps(tasks: &[Task]) -> Overlaps {
             continue;
         }
         for file in &t.files {
-            let path = file.replace('\\', "/").to_lowercase();
-            let path = path.trim_start_matches("./").trim_end_matches('/');
-            let wildcard = path.find(['*', '?']);
-            let prefix = &path[..wildcard.unwrap_or(path.len())];
-            entries.push((prefix.to_owned(), wildcard.is_some(), i));
+            let (prefix, is_wild) = normalize_prefix(file);
+            entries.push((prefix, is_wild, i));
         }
     }
     entries.sort_unstable();
@@ -597,5 +608,17 @@ mod tests {
         .unwrap();
         assert_eq!(output["warnings"].as_array().unwrap().len(), 1);
         assert_eq!(output["start"], json!(["api", "tests"]));
+    }
+
+    #[test]
+    fn overlap_normalizes_repeated_slashes_and_dot_segments() {
+        let output = plan(json!({"workflow":"adaptive","maxParallel":2,"tasks":[
+            {"id":"a","files":["src//./api/handler.ts"]},
+            {"id":"b","files":["src/api/**"]}
+        ]}))
+        .unwrap();
+        assert_eq!(output["start"], json!(["a"]));
+        assert_eq!(output["waiting"][0]["id"], "b");
+        assert_eq!(output["warnings"].as_array().unwrap().len(), 1);
     }
 }

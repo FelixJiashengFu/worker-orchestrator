@@ -654,6 +654,9 @@ Deno.test("host plugin manifests stay parseable and version-aligned", () => {
   eq(marketplace.plugins[0].source.path, "./");
   eq(codex.skills, "./skills/");
   ok(read("server/main.ts").includes(`const VERSION = "${pkg.version}"`), "server VERSION matches package.json");
+  ok(read("server/math-engine.ts").includes(`version: "${pkg.version}"`), "math-engine clientInfo version matches package.json");
+  const mm = pkg.version.split(".").slice(0, 2).join(".");
+  ok(read("server/studio/index.html").includes(`Worker Orchestrator ${mm}`), "studio footer version matches package.json");
   const srv = codexMcp.mcpServers.harness;
   eq(srv.command, "deno");
   eq(srv.cwd, ".");
@@ -770,6 +773,196 @@ Deno.test("panel http serves the board page and status json", async () => {
     await P.shutdownPanel();
     Deno.removeSync(dir, { recursive: true });
   }
+});
+
+Deno.test("remote URL normalization handles ssh, scp, credentials and case", () => {
+  eq(G.normalizeRemoteUrl("git@github.com:Owner/Repo.git"), "https://github.com/Owner/Repo");
+  eq(G.normalizeRemoteUrl("ssh://git@github.com:22/Owner/Repo.git/"), "https://github.com/Owner/Repo");
+  eq(G.normalizeRemoteUrl("https://user:pass@GitHub.com/Owner/Repo/"), "https://github.com/Owner/Repo");
+});
+
+Deno.test("onCodexEvent and onMuseEvent distinguish transient errors from terminal failures", () => {
+  const codex = parser("onCodexEvent");
+  const ct = fakeTask("cx");
+  const ca = fakeAttempt();
+  codex(ct, ca, JSON.stringify({ type: "error", message: "Reconnecting... 1/5" }));
+  eq(ca.isError, true);
+  codex(ct, ca, JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } }));
+  eq(ca.isError, false, "completed turn clears transient reconnect error");
+  const ca2 = fakeAttempt();
+  codex(ct, ca2, JSON.stringify({ type: "turn.failed", error: { message: "boom" } }));
+  codex(ct, ca2, JSON.stringify({ type: "turn.completed" }));
+  eq(ca2.isError, true, "explicit turn.failed stays failed");
+
+  const muse = parser("onMuseEvent");
+  const mt = fakeTask("mu");
+  const ma = fakeAttempt();
+  muse(mt, ma, JSON.stringify({ payload_type: "tool.error.recovered", payload: { text: "retried" } }));
+  eq(ma.isError, undefined, "recovered non-terminal event must not fail attempt");
+  muse(mt, ma, JSON.stringify({ payload_type: "run.terminal.failed", payload: { text: "fatal" } }));
+  eq(ma.isError, true);
+});
+
+Deno.test("customEngines supports single object JSON, reloads edited files and validates arg arrays", async () => {
+  const saved = Deno.env.get("DS_WORKERS_CUSTOM_ENGINES");
+  const dir = Deno.makeTempDirSync({ prefix: "custom-eng-" });
+  const cfg = U.join(dir, "engines.json");
+  try {
+    Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", JSON.stringify({
+      id: "solo-custom",
+      label: "Solo",
+      kind: "generic",
+      bin: "echo",
+      promptDelivery: "stdin",
+    }));
+    eq(E.getEngine("solo-custom")?.label, "Solo");
+
+    Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", JSON.stringify({
+      id: "bad-args",
+      label: "Bad",
+      kind: "generic",
+      bin: "echo",
+      promptDelivery: "stdin",
+      prefixArgs: "not-an-array",
+    }));
+    await throws(() => Promise.resolve().then(() => E.customEngines()), /prefixArgs/);
+
+    Deno.writeTextFileSync(cfg, JSON.stringify([{
+      id: "file-custom",
+      label: "First",
+      kind: "generic",
+      bin: "echo",
+      promptDelivery: "stdin",
+    }]));
+    Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", cfg);
+    eq(E.getEngine("file-custom")?.label, "First");
+
+    // Change both content and size so mtime/size cache key refreshes even on coarse FS clocks.
+    Deno.writeTextFileSync(cfg, JSON.stringify([{
+      id: "file-custom",
+      label: "Second Label Updated",
+      kind: "generic",
+      bin: "echo",
+      promptDelivery: "stdin",
+    }]));
+    eq(E.getEngine("file-custom")?.label, "Second Label Updated");
+  } finally {
+    if (saved === undefined) Deno.env.delete("DS_WORKERS_CUSTOM_ENGINES");
+    else Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", saved);
+    Deno.removeSync(dir, { recursive: true });
+  }
+});
+
+Deno.test("dispatch rejects unsafe file scopes and exec caps output while draining", async () => {
+  for (const bad of ["../outside", "/etc/passwd", ".git/config", "src/../../x"]) {
+    let err = "";
+    try {
+      await H.dispatch({ repo, tasks: [{ id: "t1", prompt: "go", files: [bad] }] });
+    } catch (e) {
+      err = (e as Error).message;
+    }
+    ok(/repository-relative/.test(err), `expected scope rejection for ${bad}, got: ${err}`);
+  }
+  const big = await U.exec(
+    Deno.execPath(),
+    ["eval", "console.log('A'.repeat(4000)); console.log('TAIL_MARKER');"],
+    { maxOutputBytes: 512 },
+  );
+  eq(big.code, 0);
+  ok(big.stdout.includes("output truncated"), "truncation marker present");
+  ok(big.stdout.includes("TAIL_MARKER"), "tail preserved");
+});
+
+Deno.test("panel recovers from bind conflict and sets security headers", async () => {
+  const P = await import("../server/panel.ts");
+  const busy = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, () => new Response("busy"));
+  try {
+    const fallback = await P.ensurePanel({ port: busy.addr.port, open: false });
+    eq(fallback?.existed, true);
+    const studio = await P.openStudio(false);
+    ok(studio.url.includes("/studio#session="), "openStudio recovers on ephemeral port");
+    const htmlResp = await fetch(new URL("/", studio.url));
+    eq(htmlResp.headers.get("x-content-type-options"), "nosniff");
+    ok((htmlResp.headers.get("content-security-policy") ?? "").includes("frame-ancestors 'none'"));
+  } finally {
+    await P.shutdownPanel();
+    await busy.shutdown();
+  }
+});
+
+Deno.test("land creates missing parent directories for .harness-incoming and keeps partial runs unlanded", async () => {
+  const tmp = Deno.makeTempDirSync({ prefix: "land-partial-" });
+  const r = U.join(tmp, "repo");
+  const home = U.join(tmp, "home");
+  Deno.mkdirSync(r);
+  Deno.mkdirSync(home);
+  try {
+    await sh(["init", "-q"], r);
+    await sh(["config", "core.autocrlf", "false"], r);
+    Deno.mkdirSync(U.join(r, "nested"));
+    Deno.writeTextFileSync(U.join(r, "nested", "file.txt"), "base\n");
+    await sh(["add", "-A"], r);
+    await G.git(r, ["commit", "-qm", "init"], { env: G.IDENTITY });
+    const script = `
+      const H = await import(${JSON.stringify(new URL("../server/harness.ts", import.meta.url).href)});
+      const repo = ${JSON.stringify(r)};
+      const started = await H.dispatch({
+        repo,
+        workflow: "advisory",
+        tasks: [{ id: "edit", prompt: "update nested file", files: ["nested/file.txt"] }],
+      });
+      const runId = started.match(/run (\\S+);/)[1];
+      const waited = await H.wait({ runId, timeoutSec: 20 });
+      if (!/have finished/.test(waited)) throw new Error("wait failed: " + waited);
+      Deno.removeSync(repo + "/nested", { recursive: true });
+      const landed = await H.land({ runId, source: "edit" });
+      if (!landed.includes("Partially landed")) throw new Error("expected partial land: " + landed);
+      if (!Deno.statSync(repo + "/nested/file.txt.harness-incoming").isFile) throw new Error("missing incoming copy");
+      let cleanupBlocked = false;
+      try { await H.cleanup({ runId }); } catch (e) { cleanupBlocked = /not landed/i.test(e.message); }
+      if (!cleanupBlocked) throw new Error("cleanup should refuse deleting partially landed task");
+      await H.cleanup({ runId, force: true, deleteLogs: true });
+      console.log("PARTIAL_LAND_OK");
+    `;
+    const engine = JSON.stringify([{
+      id: "writer",
+      label: "Writer",
+      kind: "generic",
+      bin: Deno.execPath(),
+      eventFormat: "plain",
+      promptDelivery: "stdin",
+      prefixArgs: ["eval", "--no-config", "Deno.writeTextFileSync('nested/file.txt', 'changed\\n'); console.log('done');"],
+    }]);
+    const out = await U.exec(Deno.execPath(), ["eval", "--no-config", script], {
+      env: {
+        ...U.cleanEnv(),
+        DS_WORKERS_HOME: home,
+        DS_WORKERS_ENGINE: "writer",
+        DS_WORKERS_CUSTOM_ENGINES: engine,
+        DS_WORKERS_NESTED: "off",
+        DS_WORKERS_PANEL: "0",
+      },
+      timeoutMs: 30_000,
+    });
+    eq(out.code, 0, out.stdout + "\n" + out.stderr);
+    ok(out.stdout.includes("PARTIAL_LAND_OK"));
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
+});
+
+Deno.test("killTree terminates POSIX grandchildren so exec returns promptly", async () => {
+  if (U.IS_WIN) return;
+  const script = `
+    const child = new Deno.Command("/bin/sh", { args: ["-c", "sleep 30"], stdout: "inherit", stderr: "inherit" }).spawn();
+    console.log("READY:" + child.pid);
+    await child.status;
+  `;
+  const started = Date.now();
+  const res = await U.exec(Deno.execPath(), ["eval", "--no-config", script], { timeoutMs: 400 });
+  const elapsed = Date.now() - started;
+  eq(res.timedOut, true);
+  ok(elapsed < 5000, `expected prompt termination, took ${elapsed}ms`);
 });
 
 Deno.test("cleanup scratch home", async () => {

@@ -21,8 +21,8 @@ export async function readJson(stream: ReadableStream<Uint8Array> | null, maxByt
 }
 
 export class ProviderError extends Error {
-  constructor(public status: number) {
-    super(status ? "Provider returned HTTP " + status : "Provider request failed or returned invalid JSON");
+  constructor(public status: number, detail = "Provider request failed or returned invalid JSON") {
+    super(status ? "Provider returned HTTP " + status : detail);
   }
 }
 
@@ -50,6 +50,11 @@ export async function providerJson(
     if (response.status === 204) return {};
     return await readJson(response.body);
   } catch (e) {
-    throw e instanceof ProviderError ? e : new ProviderError(0);
+    if (e instanceof ProviderError) throw e;
+    if (timeout.aborted) throw new ProviderError(0, "Provider request timed out");
+    if (signal?.aborted) throw new ProviderError(0, "Provider request aborted");
+    if (e instanceof Error && e.message === "Body too large") throw new ProviderError(0, "Provider response exceeded size limit");
+    if (e instanceof SyntaxError) throw new ProviderError(0, "Provider returned invalid JSON");
+    throw new ProviderError(0);
   }
 }

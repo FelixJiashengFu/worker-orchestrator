@@ -61,7 +61,18 @@ const states = {
   timeout: "已超时",
   failed: "未通过",
 };
-const names = { codex: "Codex", muse: "Muse", dsh: "DSH" };
+const names = {
+  codex: "Codex",
+  muse: "Muse",
+  dsh: "DSH",
+  claude: "Claude",
+  gemini: "Gemini",
+  opencode: "OpenCode",
+  zcode: "ZCode",
+  kimi: "Kimi",
+  minimax: "MiniMax",
+};
+const engineLabel = (id) => names[id] || info.engines?.find((e) => e.id === id)?.label || id;
 const kindNames = { paper: "文献", code: "代码", dataset: "数据集" };
 function stageName(id) {
   const [kind, index] = id.split("-");
@@ -190,7 +201,7 @@ function drawPlan(batch, plan) {
       const detail = document.createElement("div");
       detail.append(
         text("strong", stageName(id)),
-        text("small", names[task.engine]),
+        text("small", engineLabel(task.engine)),
       );
       cell.append(
         icon(
@@ -293,7 +304,10 @@ async function attach(files) {
     if (inputs.length + selected.length > 12) {
       throw new Error("最多添加 12 个文本文件。");
     }
-    if (selected.reduce((n, f) => n + f.size, 0) > 1000000) {
+    if (
+      inputs.reduce((n, f) => n + new TextEncoder().encode(f.text).length, 0) +
+        selected.reduce((n, f) => n + f.size, 0) > 1000000
+    ) {
       throw new Error("文件总大小超过 1 MB。");
     }
     const extra = await Promise.all(
@@ -308,6 +322,7 @@ async function attach(files) {
       goal: request().goal || "待填写",
       inputs: [...inputs, ...extra],
     });
+    if (extra.some((f) => f.name === "comparison.csv")) registeredTable = null;
     inputs.push(...extra);
     renderSources();
   } catch (e) {
@@ -376,6 +391,7 @@ $("discover").onsubmit = async (e) => {
   $("search-rows").replaceChildren();
   $("source-message").textContent = "正在检索…";
   $("discover-submit").disabled = true;
+  searchRequest?.abort();
   searchRequest = new AbortController();
   try {
     const result = await api("sources", {
@@ -418,16 +434,12 @@ $("discover").onsubmit = async (e) => {
     $("discover-submit").disabled = false;
   }
 };
-for (
-  const id of [
-    "study-goal",
-    "hypothesis",
-    "rounds",
-    "budget",
-    "lead",
-    "reviewer",
-  ]
-) $(id).addEventListener("input", changed);
+for (const id of ["study-goal", "hypothesis", "budget"]) {
+  $(id).addEventListener("input", changed);
+}
+for (const id of ["rounds", "lead", "reviewer"]) {
+  $(id).addEventListener("change", changed);
+}
 $("save-plan").onclick = () => {
   if (preview) download("study-plan.json", preview.batch);
 };
@@ -461,9 +473,10 @@ $("prepare").onclick = () => {
       $("workspace").hidden = false;
       $("prepare").hidden = $("save-plan").hidden = true;
       $("launch").hidden = !job.ticket;
+      const needed = data.rounds > 0 ? [data.lead, data.reviewer] : [data.lead];
       const missing =
         info.engines?.filter((e) =>
-          [data.lead, data.reviewer].includes(e.id) && !e.available
+          needed.includes(e.id) && !e.available
         ) ?? [];
       $("launch").disabled = missing.length > 0;
       $("launch-note").textContent = !job.ticket
@@ -479,7 +492,7 @@ $("prepare").onclick = () => {
 $("launch").onclick = () => {
   if (!prepared?.ticket) return;
   const { batch, ticket } = prepared;
-  const engines = [...new Set(batch.tasks.map((t) => names[t.engine]))].join(
+  const engines = [...new Set(batch.tasks.map((t) => engineLabel(t.engine)))].join(
     "、",
   );
   confirmAction(
@@ -726,11 +739,11 @@ function renderChart() {
     const limit = box.clientWidth < 380 ? 54 : 76;
     if (t.getComputedTextLength() > limit) {
       const full = t.querySelector("title")?.textContent ?? t.textContent;
-      let short = full.slice(0, 12);
-      do {
+      let short = full.length > 3 ? full.slice(0, 12) : full;
+      while (short.length > 1 && t.getComputedTextLength() > limit) {
         short = short.slice(0, -1);
-        t.textContent = short + "…" + full.slice(-2);
-      } while (short && t.getComputedTextLength() > limit);
+        t.textContent = full.length > 3 ? short + "…" + full.slice(-2) : short + "…";
+      }
       const title = svg("title");
       title.textContent = full;
       t.append(title);
@@ -824,12 +837,13 @@ $("table-file").onchange = async () => {
     toast(e.message);
   }
 };
-for (const id of ["csv", "metric", "unit", "direction"]) {
+for (const id of ["csv", "metric", "unit"]) {
   $(id).oninput = () => {
     if (id === "csv") $("table-label").textContent = "手动输入";
     invalidate();
   };
 }
+$("direction").onchange = invalidate;
 $("export-md").onclick = () =>
   download("paired-report.md", comparison.markdown);
 $("export-json").onclick = () => download("evidence.json", comparison.evidence);
@@ -1057,7 +1071,7 @@ async function init() {
   try {
     info = await api("info");
     const options = info.engines.map(
-      (e) => [e.id, names[e.id] + (e.available ? "" : "（未检测到）")],
+      (e) => [e.id, (names[e.id] || e.label) + (e.available ? "" : "（未检测到）")],
     );
     for (const id of ["lead", "reviewer"]) setOptions($(id), options);
     if (!info.launch) $("preview-badge").textContent = "仅规划与分析";
