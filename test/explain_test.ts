@@ -47,6 +47,10 @@ Deno.test("each way to stop has its own reason and next step", () => {
     attempts: [{ n: 1, startedAt: 1, exitCode: 139, stderr: "at /wt/r/rate-limit/a.ts", resultText: "Please log in first, then run the login tests." }],
   });
   assert.equal(explainTask(crash, "x")!.code, "worker");
+  const silent = (exitCode: number) =>
+    explainTask(task({ state: "failed", error: `Worker exited with code ${exitCode} and no result. See /r/t.stderr.txt`, attempts: [{ n: 1, startedAt: 1, exitCode }] }), "Codex CLI")!;
+  assert.equal(silent(139).zh.what, "Codex CLI 中途退出了，没有留下说明（退出码 139）");
+  assert.match(silent(137).zh.what, /内存不够/);
   assert.match(explainTask(cases[8][0], "x")!.zh.next, /先修好 base/);
 });
 
@@ -77,6 +81,7 @@ Deno.test("a run says whose move it is, from start to landing", () => {
   assert.equal(code(run(merged, { integration: { ...integration!, verifyResult: undefined } })), "unchecked", "nothing was checked");
   const half = [done({ id: "a", landed: true }), done({ id: "b" })];
   assert.equal(code(run(half)), "integrate", "one of two changes is still outside the project");
+  assert.equal(explainRun(run(half)).zh.what, "a 已经写进你的项目，b 还没有");
   assert.equal(code(run([half[0]])), "landed");
   const pending = explainRun(run(merged, { integration, requireAcceptance: true }), { missing: ["ci"] });
   assert.match(pending.zh.what, /还差：CI/);

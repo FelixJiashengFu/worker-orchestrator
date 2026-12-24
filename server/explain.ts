@@ -219,17 +219,27 @@ function failure(t: Task, engine: string, error: string): Advice {
       [`${engine} is not installed`, "install it or retry with another engine"],
     );
   }
-  const line = lastWords(last?.stderr) ?? lastWords(last?.resultText) ?? lastWords(reason);
+  // Quote the worker, never our own summary of its exit.
+  const line = lastWords(last?.stderr) ?? lastWords(last?.resultText) ??
+    (/^Worker exited with code/.test(reason) ? undefined : lastWords(reason));
+  if (!line && last?.exitCode === 137) {
+    return say(
+      "killed",
+      [`${engine} 被系统强行结束了，常见原因是内存不够`, "关掉一些占内存的程序，或者减少同时开工的数量，再让助手重试。"],
+      ["the worker was killed by the system (exit 137), often for lack of memory", "lower maxParallel or free memory, then retry"],
+    );
+  }
+  const silent = last?.exitCode === undefined ? "" : `，没有留下说明（退出码 ${last.exitCode}）`;
   return say(
     "worker",
-    [`${engine} 中途退出了${line ? `，最后一句是「${line}」` : ""}`, "让助手查看日志后重试。连续失败就换个做法或换个引擎。"],
-    [`the worker stopped early${line ? `; last output: ${line}` : ""}`, "read result, then retry with a changed approach"],
+    [`${engine} 中途退出了${line ? `，最后一句是「${line}」` : silent}`, "让助手查看日志后重试。连续失败就换个做法或换个引擎。"],
+    [`the worker stopped early${line ? `; last output: ${line}` : ` without output (exit ${last?.exitCode ?? "unknown"})`}`, "read result, then retry with a changed approach"],
   );
 }
 
 function lastWords(text?: string): string | undefined {
   const line = text?.trim().split("\n").filter((l) => l.trim()).at(-1)?.trim();
-  return line ? redact(line).slice(0, 160) : undefined;
+  return line ? redact(line).slice(0, 160).replace(/[.。]+$/, "") : undefined;
 }
 
 type Gate = { missing: string[] } | undefined;
@@ -291,7 +301,15 @@ export function explainRun(run: Run, gate?: Gate): Advice {
   if (!writers.length) {
     return say("reports", ["报告都交齐了，没有改动文件", "让助手把结论讲给你听。"], ["all reports are in; no files changed", "summarize the results for the user"]);
   }
-  if (writers.some((t) => !t.landed && !(t.merged && I?.merged.includes(t.id)))) {
+  const loose = writers.filter((t) => !t.landed && !(t.merged && I?.merged.includes(t.id)));
+  if (loose.length && writers.some((t) => t.landed)) {
+    return say(
+      "integrate",
+      [`${list(writers.filter((t) => t.landed).map((t) => t.id))} 已经写进你的项目，${list(loose.map((t) => t.id))} 还没有`, "让助手看过剩下的补丁后，再决定要不要写回。"],
+      [`landed in part; still outside the project: ${loose.map((t) => t.id).join(", ")}`, "review the remaining patches, then integrate or land them"],
+    );
+  }
+  if (loose.length) {
     return say(
       "integrate",
       [`${done} 个任务都完成了，改动还在各自的工作区`, "让助手看过补丁后合并到一起检查。你的项目文件还没动。"],
