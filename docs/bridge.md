@@ -98,7 +98,7 @@ Hub 只绑定 `127.0.0.1` 随机端口。发现记录在 `$DS_WORKERS_HOME/hub/h
 | `GET /v1/events` | SSE 任务结束通知，支持 `Last-Event-ID` 回放最近 256 条。收到 `reset` 时重新查询状态 |
 | `POST /v1/stop` | 空闲时停止 |
 
-以上接口需要 `Authorization: Bearer <token>`。设置固定的 `X-Worker-Client` 可隔离 REST 读者。`deno task call` 默认共用 `cli` 阅读进度，设置 `DS_WORKERS_CLIENT_ID` 可区分不同终端。`dispatch` 可发送 `Idempotency-Key`。同一客户端、同一键与相同 JSON 复用派工响应，参数不同会拒绝。去重只保留当前进程最近的 256 项，重启后应先查询状态。
+以上接口需要 `Authorization: Bearer <token>`。设置固定的 `X-Worker-Client` 可隔离 REST 读者。`deno task call` 默认共用 `cli` 阅读进度，设置 `DS_WORKERS_CLIENT_ID` 可区分不同终端。`dispatch` 可发送 `Idempotency-Key`。同一客户端、同一键与相同 JSON 复用派工响应，参数不同会拒绝。没有派出去的请求不占用这个键，解决问题后可以原样重发。去重只保留当前进程最近的 256 项，重启后应先查询状态。
 
 需要回调时只在启动 Hub 的可信环境中配置 `DS_WORKERS_WEBHOOK_URL` 和至少 32 字节的 `DS_WORKERS_WEBHOOK_SECRET`。地址须为直接 HTTPS 端点，测试可用 `http://127.0.0.1`。禁止重定向、查询串和 URL 凭据。请使用专用的接收地址，避免向无关系统发送任务 ID。
 

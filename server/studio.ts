@@ -3,12 +3,14 @@
 import { core } from "./core.ts";
 import { math } from "./mathematics.ts";
 import { getEngine, presentEngines, workerDepth } from "./engines.ts";
+import { plainError } from "./explain.ts";
 import * as H from "./harness.ts";
 import { readJson } from "./http.ts";
 import { analyzeTable } from "./measurements.ts";
 import { object, type Row } from "./rpc.ts";
 import { findSources } from "./sources.ts";
 import { createStudy, studyInputs } from "./study.ts";
+import { openPage, windowAvailable } from "./window.ts";
 
 const headers = {
   "content-security-policy":
@@ -133,6 +135,7 @@ async function action(
       { id, label, available },
     ) => ({ id, label, available }));
     return json({
+      window: windowAvailable(),
       launch: privileged,
       engines: choices,
       studies: H.studyRuns().map((r) => ({
@@ -141,12 +144,17 @@ async function action(
       })),
     });
   }
+  if (name === "window") {
+    const page = "studio" + (privileged ? "#session=" + launchSecret : "");
+    const opened = openPage(new URL(req.url).origin + "/", page, "window");
+    return opened ? json({ opened }) : error("窗口没有打开。可以继续用这个标签页。", 500);
+  }
   if (name === "preview") return json(preview(a));
   if (name === "analyze") return json(analyzeTable(a));
   if (name === "sources") {
     const disconnect = new AbortController();
     info.completed.catch(() => disconnect.abort());
-    return json(await findSources(a, disconnect.signal));
+    return json(await findSources(a, AbortSignal.any([disconnect.signal, req.signal])));
   }
   if (name === "create") {
     if (a.confirm !== true) throw new Error("请确认创建本机研究目录。");
@@ -271,7 +279,7 @@ export async function studioHandler(
     );
   } catch (e) {
     return error(
-      e instanceof Error ? e.message.slice(0, 600) : "检查输入后重试。",
+      e instanceof Error ? plainError(e.message).slice(0, 600) : "请检查输入后重试。",
       400,
     );
   }

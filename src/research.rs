@@ -356,16 +356,35 @@ fn is_citation_token(token: &str) -> bool {
         && bytes.all(|b| b.is_ascii_digit())
 }
 
+/// The id a part starts with. A source may be followed by a locator, a round has to stand alone.
+fn leading_citation(part: &str) -> Option<&str> {
+    if is_citation_token(part) {
+        return Some(part);
+    }
+    let digits = part.strip_prefix('S')?;
+    let rest = digits.trim_start_matches(|c: char| c.is_ascii_digit());
+    let id = &part[..part.len() - rest.len()];
+    let locator = !rest.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !rest.trim_start().starts_with(['=', '<', '>', '±']);
+    (is_citation_token(id) && locator).then_some(id)
+}
+
 fn check_paper(paper: &str, study: &Study, protocol: &Protocol) -> Result<(), String> {
     text(paper, "manuscript", 262144)?;
     let mut cited = BTreeSet::new();
     for part in paper.split('[').skip(1) {
         if let Some((inside, _)) = part.split_once(']') {
-            let tokens: Vec<&str> = inside.split([',', ';']).map(str::trim).collect();
-            if tokens.is_empty() || !tokens.iter().all(|t| is_citation_token(t)) {
-                continue;
-            }
-            for id in tokens {
+            // A group may carry locators: [S1, p. 3] or [S1 p. 3]. R also means statistics, as in
+            // [R2 = 0.95] or [R2, 95% CI 0.8-0.9], so R ids count strictly only on their own.
+            let parts: Vec<&str> = inside
+                .split([',', ';', '，', '；', '、'])
+                .map(str::trim)
+                .collect();
+            let only_ids = parts.iter().all(|p| is_citation_token(p));
+            for id in parts.iter().filter_map(|p| leading_citation(p)) {
+                if id.starts_with('R') && !only_ids && !citation(id, 'R', study.rounds) {
+                    continue;
+                }
                 if !citation(id, 'S', study.sources.len()) && !citation(id, 'R', study.rounds) {
                     return Err(format!(
                         "Unknown source or round citation [{}]",

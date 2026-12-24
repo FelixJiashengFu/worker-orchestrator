@@ -160,6 +160,35 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
       });
     assert.match((await review()).body.result, /fixture false deny/);
     assert.match((await review()).body.result, /No new results/);
+    // A client that leaves during a wait must not use up the report it never received.
+    const wait = (body: Row, signal?: AbortSignal) =>
+      fetch(root + "tools/wait", {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json", "x-worker-client": "flaky" },
+        body: JSON.stringify(body),
+        signal,
+      });
+    const held = (await proxy("dispatch", { repo, engine: "fixture", tasks: [{ id: "held", prompt: "hold turn" }] }))
+      .match(/run (\S+);/)![1];
+    const heldQuery = { runId: held, mode: "any", format: "review", timeoutSec: 15 };
+    await assert.rejects(() => wait(heldQuery, AbortSignal.timeout(600)));
+    await proxy("cancel", { runId: held });
+    assert.match((await (await wait(heldQuery)).json()).result, /## held/);
+    // A refused dispatch may be sent again once the cause is fixed.
+    const again = (target: string) =>
+      http("tools/dispatch", {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json", "idempotency-key": "later" },
+        body: JSON.stringify({ repo: target, engine: "fixture", tasks: [{ id: "check", prompt: "inspect" }] }),
+      });
+    const pending = scratch + "/later";
+    assert.equal((await again(pending)).status, 422);
+    Deno.mkdirSync(pending);
+    await git(pending, ["init", "-q"]);
+    await git(pending, ["commit", "--allow-empty", "-qm", "base"], { env: IDENTITY });
+    const accepted = await again(pending);
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    await proxy("wait", { runId: accepted.body.result.match(/run (\S+);/)![1], timeoutSec: 15 });
     const snapshot = JSON.parse(await proxy("retrospective", { runId: id }));
     assert.equal(snapshot.attemptedTasks, 1);
     assert.equal(snapshot.provisional, false);
@@ -174,10 +203,16 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
     assert.notEqual(JSON.parse(Deno.readTextFileSync(record)).token, token);
     assert.match(await proxy("result", { runId: id }), /fixture false deny/);
     assert.deepEqual(JSON.parse(await proxy("retrospective", { runId: id })), snapshot);
-    assert.equal(object(JSON.parse(await proxy("sessions", { limit: 1 }))).total, 2);
-    assert.equal((await control("--hub-stop")).code, 0);
+    assert.equal(object(JSON.parse(await proxy("sessions", { limit: 1 }))).total, 4);
+    // A Hub that dies without cleaning up must not lock out new sessions.
+    child.kill("SIGKILL");
     await child.status;
     stopped = true;
+    assert(ready());
+    env.DS_WORKERS_HUB = "auto";
+    const together = await Promise.all([1, 2, 3].map(() => proxy("result", { runId: id })));
+    for (const text of together) assert.match(text, /fixture false deny/);
+    assert(!ready());
   } finally {
     if (!stopped) {
       try {

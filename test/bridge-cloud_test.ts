@@ -252,6 +252,49 @@ Deno.test("Devin enforces org scope, paginates, filters stale replies, reports A
   assert(!receipt(cloudId).includes("private prompt"));
 });
 
+Deno.test("a rejected follow-up keeps the finished answer", async () => {
+  let refuse = false;
+  mock((path, method) => {
+    if (method === "POST" && refuse) return new Response("{}", { status: 429 });
+    if (method === "POST") return { agent, run };
+    if (path.includes("/usage")) return bill;
+    return { ...run, status: "FINISHED", result: "paid report" };
+  });
+  const { cloudId } = await startCloud(target, "cursor", "first");
+  assert.equal((await pollCloud(cloudId, Date.now())).output, "paid report");
+  refuse = true;
+  await assert.rejects(
+    () => cloud({ action: "followup", cloudId, prompt: "more", model: "mistyped", allowCloud: true }),
+    /earlier result is unchanged/,
+  );
+  const kept = JSON.parse(receipt(cloudId));
+  assert.equal(kept.state, "finished");
+  assert.equal(kept.output, "paid report");
+  assert.equal(kept.runId, run.id);
+  assert.equal(kept.model, undefined, "a refused model must not stick");
+});
+
+Deno.test("cancelling gets through while someone else is polling", async () => {
+  let cancels = 0;
+  mock(async (path, method) => {
+    if (path.endsWith("/cancel")) {
+      cancels++;
+      return new Response(null, { status: 204 });
+    }
+    if (method === "POST") return { agent, run };
+    await new Promise((r) => setTimeout(r, 400));
+    return run;
+  });
+  const { cloudId } = await startCloud(target, "cursor", "long");
+  const stop = new AbortController();
+  const polling = pollCloud(cloudId, Date.now() + 20_000, stop.signal).catch(() => {});
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await cancelCloud(cloudId)).state, "cancelled");
+  assert.equal(cancels, 1);
+  stop.abort();
+  await polling;
+});
+
 Deno.test("ambiguous provider failure persists the request, with no secrets and no blind resubmission", async () => {
   let calls = 0;
   mock(() => {

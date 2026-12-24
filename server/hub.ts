@@ -58,7 +58,27 @@ export function useHub() {
   const mode = Deno.env.get("DS_WORKERS_HUB")?.toLowerCase() || "auto";
   if (workerDepth() || mode === "off" || mode === "0") return false;
   if (!["auto", "required", "on", "1"].includes(mode)) throw new Error("DS_WORKERS_HUB must be auto, required or off");
-  return mode !== "auto" || exists(discovery);
+  return mode !== "auto" || hubAlive();
+}
+
+// A Hub that was killed leaves its address behind. It also held the lock file for as long as it
+// lived, so a free lock means nobody is there and new sessions should simply run on their own.
+function hubAlive() {
+  if (!exists(discovery)) return false;
+  try {
+    using lock = Deno.openSync(join(dir, "hub.lock"), { create: true, write: true, read: true, mode: 0o600 });
+    // Shared: several sessions may check at once, but only a living Hub holds the lock exclusively.
+    if (typeof lock.tryLockSync !== "function" || !lock.tryLockSync(false)) return true;
+    try {
+      Deno.removeSync(discovery);
+      log("Removed the address of a Hub that is no longer running");
+    } catch (e) {
+      if (!(e instanceof Deno.errors.NotFound)) throw e; // another session was faster
+    }
+    return false;
+  } catch {
+    return true; // let connect() report what is wrong
+  }
 }
 
 const clientId = Deno.args[0] === "--call" ? (Deno.env.get("DS_WORKERS_CLIENT_ID") || "cli") : crypto.randomUUID();
@@ -108,13 +128,13 @@ export async function hubControl(stop: boolean) {
   return await response.text();
 }
 
-export async function proxy(version: string, name: string, args: Row, progress?: Progress) {
+export async function proxy(version: string, name: string, args: Row, progress?: Progress, cancelled?: AbortSignal) {
   if (workerDepth()) throw new Error("Worker processes cannot use the admin Hub");
   const response = await request("/v1/tools/" + encodeURIComponent(name), {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/x-ndjson" },
     body: JSON.stringify(args),
-    signal: AbortSignal.timeout(3_720_000),
+    signal: AbortSignal.any([AbortSignal.timeout(3_720_000), ...(cancelled ? [cancelled] : [])]),
   }, version);
   let buffer = "", result: string | undefined;
   for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
@@ -154,12 +174,8 @@ function canonicalJson(value: unknown): unknown {
 // Deduplicate simultaneous dispatches on the same Hub. Clients must supply the
 // same Idempotency-Key and identical payload. No automatic retries after loss.
 class Requests {
-  #entries = new Map<string, { digest: string; reply: Promise<string>; finishedAt?: number }>();
+  #entries = new Map<string, { digest: string; reply: Promise<string>; finished?: boolean }>();
   run(key: string, body: Row, call: () => Promise<string>) {
-    const now = Date.now();
-    for (const [k, v] of this.#entries) {
-      if (v.finishedAt !== undefined && now - v.finishedAt > 15 * 60_000) this.#entries.delete(k);
-    }
     const digest = createHash("sha256").update(JSON.stringify(canonicalJson(body))).digest("hex");
     const saved = this.#entries.get(key);
     if (saved) {
@@ -167,16 +183,19 @@ class Requests {
       return saved.reply;
     }
     if (this.#entries.size >= 256) {
-      const oldest = [...this.#entries].find(([, x]) => x.finishedAt !== undefined);
+      const oldest = [...this.#entries].find(([, x]) => x.finished);
       if (!oldest) throw new Error("Too many pending dispatches");
       this.#entries.delete(oldest[0]);
     }
-    const entry: { digest: string; reply: Promise<string>; finishedAt?: number } = {
+    const entry: { digest: string; reply: Promise<string>; finished?: boolean } = {
       digest,
       reply: Promise.resolve().then(call),
     };
     this.#entries.set(key, entry);
-    entry.reply.then(() => entry.finishedAt = Date.now(), () => entry.finishedAt = Date.now());
+    // Remember what was started, never a refusal: once its cause is fixed the same request may run.
+    entry.reply.then(() => entry.finished = true, () => {
+      if (this.#entries.get(key) === entry) this.#entries.delete(key);
+    });
     return entry.reply;
   }
 }
@@ -186,7 +205,13 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
   Deno.mkdirSync(dir, { recursive: true, mode: 0o700 });
   using lock = Deno.openSync(join(dir, "hub.lock"), { create: true, write: true, read: true, mode: 0o600 });
   if (typeof lock.tryLockSync !== "function") throw new Error("Hub requires Deno 2.7 or newer");
-  if (!lock.tryLockSync(true)) throw new Error("Hub already running for this DS_WORKERS_HOME");
+  let held = lock.tryLockSync(true);
+  // A session that is checking for a dead Hub holds the lock for an instant.
+  for (let i = 0; !held && i < 3; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    held = lock.tryLockSync(true);
+  }
+  if (!held) throw new Error("Hub already running for this DS_WORKERS_HOME");
   const token = randomBytes(32).toString("hex");
   const notices = new Notifications(dir);
   const unsubscribe = H.onTaskEvent((event) => notices.push(event));
@@ -197,7 +222,7 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
     closing = true;
     signal.abort();
   };
-  const signals = ["SIGINT", "SIGTERM", "SIGBREAK"] as const;
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const;
   const streaming = (disconnected: AbortSignal, invoke: (p: Progress) => Promise<string>) => {
     let closed = false;
     const stream = new ReadableStream<Uint8Array>({
@@ -238,7 +263,9 @@ export async function serveHub(version: string, toolNames: string[], call: Call,
     const disconnected = new AbortController();
     const close = () => disconnected.abort();
     info.completed.then(close, close);
-    const requestSignal = AbortSignal.any([disconnected.signal, signal.signal]);
+    // info.completed settles only after the handler returns, req.signal as soon as the client leaves.
+    // An abandoned wait must stop there, or it would mark reports as read that nobody received.
+    const requestSignal = AbortSignal.any([disconnected.signal, signal.signal, req.signal]);
     if (req.method === "GET") {
       if (url.pathname === "/v1/health") {
         return json({ version, pid: Deno.pid, active: H.hasActiveRuns(), calls: active, webhooks: notices.status() });

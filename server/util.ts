@@ -73,55 +73,110 @@ export interface ExecResult {
   timedOut: boolean;
 }
 
-async function readAll(s: ReadableStream<Uint8Array>, maxBytes?: number): Promise<Uint8Array> {
-  if (!maxBytes) return new Uint8Array(await new Response(s).arrayBuffer());
+/** Read a stream to its end, or until `stop` fires. */
+export async function readStream(
+  s: ReadableStream<Uint8Array>,
+  onChunk: (chunk: Uint8Array) => void | Promise<void>,
+  stop?: AbortSignal,
+) {
   const reader = s.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  let kept = 0;
-  const marker = enc.encode("\n… [output truncated]\n");
+  const cancel = () => void reader.cancel().catch(() => {});
+  if (stop?.aborted) cancel();
+  stop?.addEventListener("abort", cancel, { once: true });
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      if (!value || !value.byteLength) continue;
-      total += value.byteLength;
-      if (total <= maxBytes) {
-        chunks.push(value);
-        kept += value.byteLength;
-      } else {
-        // Keep draining stdout/stderr so a chatty child cannot deadlock on a full pipe.
-        // Retain only the tail window up to maxBytes so verification failures keep final diagnostics.
-        if (chunks.length === 0 || kept > 0) {
-          const all = new Uint8Array(kept + value.byteLength);
-          let off = 0;
-          for (const c of chunks) {
-            all.set(c, off);
-            off += c.byteLength;
-          }
-          all.set(value, off);
-          const keep = Math.min(all.byteLength, maxBytes);
-          chunks.length = 0;
-          chunks.push(all.subarray(all.byteLength - keep));
-          kept = keep;
-        }
-      }
+      if (value?.byteLength) await onChunk(value);
     }
   } finally {
+    stop?.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
-  const truncated = total > maxBytes;
-  const out = new Uint8Array((truncated ? marker.byteLength : 0) + kept);
-  let off = 0;
-  if (truncated) {
-    out.set(marker, 0);
-    off = marker.byteLength;
+}
+
+// A child's pipes normally close when it exits. A background process it started (a dev server, a
+// watcher) can inherit them and keep them open forever, so once the child is gone read only what
+// is still arriving: stop after a quiet spell, or at the limit if the leftover keeps talking.
+// Time spent handling a chunk is ours, not the child's: a slow log disk must not cost any output.
+const PIPE_QUIET_MS = 750;
+const PIPE_LIMIT_MS = 5000;
+const PIPE_CAP_MS = 60_000;
+export class Pipes {
+  #stop = new AbortController();
+  #reading: Promise<unknown>[] = [];
+  #busy = 0;
+  #last = 0;
+  read(s: ReadableStream<Uint8Array>, onChunk: (chunk: Uint8Array) => void | Promise<void>): Promise<void> {
+    const reading = readStream(s, async (chunk) => {
+      this.#busy++;
+      try {
+        await onChunk(chunk);
+      } finally {
+        this.#busy--;
+        this.#last = Date.now();
+      }
+    }, this.#stop.signal);
+    this.#reading.push(reading.catch(() => {}));
+    return reading;
   }
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.byteLength;
+  /** Resolves when everything the child wrote has been handled. */
+  async settle(exited: Promise<unknown>) {
+    let open = true;
+    const closed = Promise.all(this.#reading).then(() => { open = false; });
+    await exited;
+    const from = Date.now();
+    let seen = from, waited = 0;
+    while (open) {
+      const now = Date.now();
+      if (!this.#busy) waited += now - seen;
+      seen = now;
+      const quiet = !this.#busy && now - Math.max(from, this.#last) >= PIPE_QUIET_MS;
+      if (quiet || waited >= PIPE_LIMIT_MS || now - from >= PIPE_CAP_MS) {
+        this.#stop.abort();
+        break;
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([closed, new Promise((r) => timer = setTimeout(r, 50))]);
+      clearTimeout(timer);
+    }
+    await closed;
   }
-  return out;
+}
+
+// Keep the last `maxBytes`, so a failing check still shows its final diagnostics.
+export class Tail {
+  #chunks: Uint8Array[] = [];
+  #kept = 0;
+  #truncated = false;
+  constructor(readonly maxBytes = Infinity) {}
+  push(chunk: Uint8Array) {
+    this.#chunks.push(chunk);
+    this.#kept += chunk.byteLength;
+    while (this.#kept - this.#chunks[0].byteLength >= this.maxBytes) {
+      this.#kept -= this.#chunks.shift()!.byteLength;
+      this.#truncated = true;
+    }
+  }
+  /** Text without the partial first line that cutting leaves: half a credential is hard to recognize. */
+  wholeLines(): string {
+    const text = dec.decode(this.bytes());
+    return this.#truncated || this.#kept > this.maxBytes ? text.split("\n").slice(3).join("\n") : text;
+  }
+  bytes(): Uint8Array {
+    const extra = Math.max(0, this.#kept - this.maxBytes);
+    const marker = this.#truncated || extra ? enc.encode("\n… [output truncated]\n") : new Uint8Array();
+    const out = new Uint8Array(marker.byteLength + this.#kept - extra);
+    out.set(marker);
+    let off = marker.byteLength, skip = extra;
+    for (const c of this.#chunks) {
+      const part = skip ? c.subarray(skip) : c;
+      skip = 0;
+      out.set(part, off);
+      off += part.byteLength;
+    }
+    return out;
+  }
 }
 
 export async function exec(
@@ -134,30 +189,34 @@ export async function exec(
     input?: string | Uint8Array;
     timeoutMs?: number;
     maxOutputBytes?: number;
+    /** Run in its own process group and stop whatever it leaves behind (setup, checks). */
+    group?: boolean;
     onPid?: (pid: number) => void;
   } = {},
 ): Promise<ExecResult> {
+  const group = !!o.group && !IS_WIN;
   const child = new Deno.Command(cmd, {
     args,
     cwd: o.cwd,
     env: o.clearEnv ? o.env : { ...cleanEnv(), ...o.env },
     clearEnv: true,
+    ...(group ? { detached: true } : {}),
     stdin: o.input !== undefined ? "piped" : "null",
     stdout: "piped",
     stderr: "piped",
   }).spawn();
   o.onPid?.(child.pid);
   // Feed stdin while the output is drained, so a chatty child can't deadlock on a full pipe.
-  const writing = o.input !== undefined
-    ? (async () => {
+  if (o.input !== undefined) {
+    void (async () => {
       const w = child.stdin.getWriter();
       try {
         await w.write(typeof o.input === "string" ? enc.encode(o.input) : o.input!);
       } finally {
         await w.close().catch(() => {});
       }
-    })().catch(() => {})
-    : Promise.resolve();
+    })().catch(() => {});
+  }
   let timedOut = false;
   const timer = o.timeoutMs
     ? setTimeout(() => {
@@ -165,14 +224,31 @@ export async function exec(
       void killTree(child.pid);
     }, clampTimeout(o.timeoutMs))
     : undefined;
-  const [out, err] = await Promise.all([
-    readAll(child.stdout, o.maxOutputBytes),
-    readAll(child.stderr, o.maxOutputBytes),
-    writing,
-  ]);
+  const out = new Tail(o.maxOutputBytes), err = new Tail(o.maxOutputBytes);
+  const pipes = new Pipes();
+  const reading = Promise.all([pipes.read(child.stdout, (c) => out.push(c)), pipes.read(child.stderr, (c) => err.push(c))]);
+  await pipes.settle(child.status);
+  await reading;
   const status = await child.status;
   clearTimeout(timer);
-  return { code: status.code, stdout: dec.decode(out), stderr: dec.decode(err), bytes: out, timedOut };
+  if (group) stopGroup(child.pid);
+  const bytes = out.bytes();
+  return { code: status.code, stdout: dec.decode(bytes), stderr: dec.decode(err.bytes()), bytes, timedOut };
+}
+
+/** Stop what is left of a process group whose leader (a `detached` child) has already exited. */
+export function stopGroup(pid: number) {
+  if (IS_WIN || pid <= 1) return;
+  try {
+    Deno.kill(-pid, "SIGTERM");
+  } catch {
+    return; // nothing left behind
+  }
+  setTimeout(() => {
+    try {
+      Deno.kill(-pid, "SIGKILL");
+    } catch { /* it stopped */ }
+  }, 1500);
 }
 
 function posixAlive(pid: number): boolean {
@@ -269,6 +345,7 @@ export function inScope(path: string, globs: string[]): boolean {
   const p = path.replace(/\\/g, "/");
   return globs.some((g) => {
     const plain = g.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+    if (plain === "" || plain === ".") return true; // the whole repository
     if (!/[*?]/.test(plain)) {
       const a = IS_WIN ? p.toLowerCase() : p, b = IS_WIN ? plain.toLowerCase() : plain;
       if (a === b || a.startsWith(b + "/")) return true;
@@ -412,6 +489,10 @@ export async function deepseekKey(): Promise<string> {
 
 const KEEP = new Set(["CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"]);
 const DROP = ["CLAUDE", "ANTHROPIC", "OTEL_", "DSH_", "ELECTRON_", "DS_WORKERS_HUB", "DS_WORKERS_WEBHOOK", "DS_WORKERS_CLOUD"];
+// Set when we are started from a Git hook, alias or `rebase --exec`. They would point every Git call,
+// ours and the workers', at that repository instead of the one in the working directory.
+const GIT_LOCATION = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_NAMESPACE",
+  "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE", "GIT_CEILING_DIRECTORIES", "GIT_EXTERNAL_DIFF"]);
 const PRIVATE_KEYS = new Set(["DEEPSEEK_API_KEY", "CURSOR_API_KEY", "DEVIN_API_KEY", "DEVIN_ORG_ID", "DS_WORKERS_QUOTA_COMMANDS",
   "KIMI_CODE_API_KEY", "MINIMAX_API_KEY", "DS_WORKERS_MINIMAX_KEY"]);
 
@@ -421,8 +502,17 @@ export function cleanEnv(): Record<string, string> {
   for (const [k, v] of Object.entries(Deno.env.toObject())) {
     const K = k.toUpperCase();
     if (KEEP.has(K)) out[k] = v;
-    else if (DROP.some((p) => K.startsWith(p)) || PRIVATE_KEYS.has(K)) continue;
+    else if (DROP.some((p) => K.startsWith(p)) || PRIVATE_KEYS.has(K) || GIT_LOCATION.has(K)) continue;
     else out[k] = v;
+  }
+  // GUI apps on macOS start with a bare PATH, so `npm test` or `gh` would not be found. Add the usual
+  // install folders at the end, where they never shadow what the user already has.
+  if (!IS_WIN) {
+    const path = (out.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(":").filter(Boolean);
+    for (const dir of ["/opt/homebrew/bin", "/usr/local/bin", join(HOME, ".local", "bin")]) {
+      if (!path.includes(dir) && exists(dir)) path.push(dir);
+    }
+    out.PATH = path.join(":");
   }
   return out;
 }
@@ -697,6 +787,17 @@ export function withEol(b: Uint8Array, style: "crlf" | "lf" | null): Uint8Array 
     out[j++] = x;
   }
   return out;
+}
+
+/** Hide credentials before showing something a CLI printed. */
+export function redact(s: string): string {
+  return s
+    .replace(/\b(?:sk-|gh[pousr]_|github_pat_|hf_|npm_(?!config_)|xox[baprs]-|AIza|AKIA)[A-Za-z0-9_-]{8,}/g, "[hidden]")
+    .replace(/\beyJ[\w-]{10,}(?:\.[\w-]+)*/g, "[hidden]")
+    .replace(/(authorization["']?\s*[:=]\s*["']?(?:\w+\s+)?)[^\s"',]+/gi, "$1[hidden]")
+    .replace(/\b(bearer\s+)[^\s"',]+/gi, "$1[hidden]")
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[hidden]@")
+    .replace(/((?:api[_-]?key|token|secret|password)["']?\s*[=:]\s*["']?)[^\s"',]+/gi, "$1[hidden]");
 }
 
 export function clip(s: string, n: number): string {

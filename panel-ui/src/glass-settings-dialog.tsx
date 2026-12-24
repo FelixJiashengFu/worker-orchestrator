@@ -37,9 +37,9 @@ type EditorPayload = {
 }
 
 const SANDBOX_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'default', label: '跟随默认（审批模式）' },
-  { value: 'on', label: '开启' },
-  { value: 'off', label: '关闭' },
+  { value: 'default', label: '跟随默认' },
+  { value: 'on', label: '开启（只能改自己的工作区）' },
+  { value: 'off', label: '关闭（可以运行任何命令）' },
 ]
 
 function dispatchDialogState(open: boolean) {
@@ -115,7 +115,7 @@ export function GlassSettingsDialog() {
               document.dispatchEvent(new CustomEvent('worker-panel-refresh'))
               break
             } catch {
-              setError('无法保存，请检查面板连接后重试。')
+              setError('没有保存成功，面板可能断开了。等上方显示已连接后再试一次。')
               setSaving(false)
               continue
             }
@@ -136,7 +136,7 @@ export function GlassSettingsDialog() {
         {editor ? (
           <>
             <GlassDialogTitle>{editor.title}</GlassDialogTitle>
-            <GlassDialogDescription>设置在工人下一次启动或重试时生效。</GlassDialogDescription>
+            <GlassDialogDescription>正在跑的这一次不受影响，下次启动或重试时生效。</GlassDialogDescription>
             <form
               onSubmit={(event) => {
                 event.preventDefault()

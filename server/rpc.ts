@@ -14,6 +14,8 @@ export interface Peer {
   request(method: string, params?: Row): Promise<Row>;
   notify(method: string, params?: Row): Promise<void>;
 }
+/** The peer answered with an error, so the channel itself still works. */
+export class RpcError extends Error {}
 interface Options {
   onDisconnect?: () => void;
   shutdownMs?: number;
@@ -97,7 +99,7 @@ export async function withPeer<T>(o: Options, fn: (peer: Peer) => Promise<T>): P
     if (msg.error != null || !("result" in msg)) {
       const code = object(msg.error).code;
       const reason = code === -32000 ? " (authenticate the CLI first)" : "";
-      p.reject(new Error(p.method + " failed with RPC code " + (typeof code === "number" ? code : "unknown") + reason));
+      p.reject(new RpcError(p.method + " failed with RPC code " + (typeof code === "number" ? code : "unknown") + reason));
     } else p.resolve(object(msg.result));
   }
   const reader = child.stdout.getReader();

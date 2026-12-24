@@ -16,7 +16,7 @@ import { invalidateQuota, preflight, quotaFor, type QuotaPolicy } from "./quota.
 import { type Assignment, core, type Pin, type Plan, type Policy, type Risk } from "./core.ts";
 import { capture, complete, lessonStore, type LessonQuery, type Outcome, type Prior,
   recall, type Recovery, recoveryPlan, type Retrospective, type Strategy, streak, summarize } from "./experience.ts";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import {
   claudeApiEnv,
   claudeApiKey,
@@ -32,6 +32,7 @@ import {
   resolveEngineModel,
   workerDepth,
 } from "./engines.ts";
+import { explainRun, explainTask, type Words } from "./explain.ts";
 import * as G from "./git.ts";
 import { canArchive, checkStudyBase, checkStudyTree, exportStudy, progress as studyProgress, recordStudyStage,
   type Study, studyContext, studyTargets, type Summary, validateStudyBatch } from "./study.ts";
@@ -65,11 +66,15 @@ import {
   log,
   museEffort,
   Mutex,
+  Pipes,
   positiveEnvInt,
+  redact,
   resolveWorkerModel,
   sandboxOn,
   type SandboxSetting,
   shellArgs,
+  stopGroup,
+  Tail,
   tailText,
   toLF,
   withEol,
@@ -110,6 +115,8 @@ interface Attempt {
   subtype?: string;
   turns?: number;
   usage?: Usage;
+  /** The end of what a failed worker printed to stderr, without credentials. */
+  stderr?: string;
 }
 
 interface CheckResult {
@@ -339,10 +346,14 @@ async function ownerAlive(pid: number | undefined): Promise<boolean> {
       // Signal 0 is the existence probe: it delivers nothing. (SIGCONT would resume a stopped
       // owner process as a side effect of merely checking on it.)
       Deno.kill(pid, 0);
-      return true;
     } catch {
       return false;
     }
+    // After a crash or reboot the pid can belong to an unrelated program, which would keep the run
+    // locked for as long as that program lives. Only a Deno process can be a harness server.
+    const ps = await exec("ps", ["-p", String(pid), "-o", "comm="]).catch(() => null);
+    const name = ps?.stdout.trim().split("/").at(-1)?.toLowerCase();
+    return !name || name.includes("deno") || name === basename(Deno.execPath()).toLowerCase().slice(0, 15);
   }
   const r = await exec("tasklist", ["/FI", `PID eq ${pid}`, "/NH", "/FO", "CSV"]);
   return new RegExp(`^"deno\\.exe","${pid}"`, "im").test(r.stdout);
@@ -383,6 +394,8 @@ export async function loadRuns() {
 
 export async function shutdown() {
   stopping = true;
+  clearInterval(stopWatch);
+  stopWatch = undefined;
   for (const run of runs.values()) {
     for (const t of run.tasks) {
       if (run.owner === Deno.pid && !TERMINAL.has(t.state)) {
@@ -462,6 +475,90 @@ function applyPanelSettings(run: Run, task: Task): boolean {
   task.sandbox = nextSandbox;
   task.panelSettingsRevision = settings.revision;
   return changed;
+}
+
+// ---- stopping and retrying from the panel ----
+
+/**
+ * Whether a person can sensibly send this task back from the panel. Studies have their own page,
+ * cloud work needs a fresh authorization, and a task whose inputs failed has to wait for them.
+ */
+function panelRetryable(run: Run, t: Task): boolean {
+  return !run.cleaned && !run.study && !t.auditFor && !t.cloud && !t.landed &&
+    ["failed", "timeout", "interrupted", "cancelled", "blocked"].includes(t.state) &&
+    (t.dependsOn ?? []).every((id) => run.tasks.find((x) => x.id === id)?.state === "done");
+}
+
+// The server showing the panel is often not the one running the workers. Leave the owner a note
+// saying which queueing it is about, so a late note can never stop a later retry.
+const stopKey = (t: Task) => String(t.queuedAt ?? 0);
+const stopNote = (runId: string, taskId: string) => join(runDir(runId), `${taskId}.stop`);
+let stopWatch: ReturnType<typeof setInterval> | undefined;
+let stopScan = false;
+
+function watchStopNotes() {
+  const active = [...runs.values()].some((r) => r.owner === Deno.pid && r.tasks.some((t) => !TERMINAL.has(t.state)));
+  if (active && stopWatch === undefined) stopWatch = setInterval(() => void readStopNotes(), 1000);
+  if (!active && stopWatch !== undefined) {
+    clearInterval(stopWatch);
+    stopWatch = undefined;
+  }
+}
+
+async function readStopNotes() {
+  if (stopScan) return;
+  stopScan = true;
+  try {
+    for (const run of [...runs.values()]) {
+      if (run.owner !== Deno.pid) continue;
+      const hit: string[] = [];
+      for (const t of run.tasks) {
+        if (TERMINAL.has(t.state)) continue;
+        let key: string;
+        try {
+          key = Deno.readTextFileSync(stopNote(run.id, t.id));
+          Deno.removeSync(stopNote(run.id, t.id));
+        } catch {
+          continue;
+        }
+        if (key === stopKey(t)) hit.push(t.id);
+      }
+      if (hit.length) await cancel({ runId: run.id, taskIds: hit });
+    }
+  } catch (e) {
+    log("could not read stop notes", String(e));
+  } finally {
+    stopScan = false;
+  }
+}
+
+/** Stop one task, or every unfinished task of a run, whichever server is running it. */
+export async function stopFromPanel(runId: string, taskId?: string): Promise<{ stopped: string[] }> {
+  if (!/^[a-z0-9_-]{1,80}$/i.test(runId)) throw new Error("Invalid run id");
+  let run = runs.get(runId);
+  const mine = run?.owner === Deno.pid;
+  if (!mine) {
+    try {
+      run = JSON.parse(Deno.readTextFileSync(join(runDir(runId), "run.json"))) as Run;
+    } catch {
+      throw new Error(`Unknown run ${runId}.`);
+    }
+  }
+  const tasks = (taskId ? [getTask(run!, taskId)] : run!.tasks).filter((t) => !TERMINAL.has(t.state));
+  const ids = tasks.map((t) => t.id);
+  if (!ids.length) return { stopped: [] };
+  if (mine) await cancel({ runId, taskIds: ids });
+  else if (await ownerAlive(run!.owner)) {
+    for (const t of tasks) Deno.writeTextFileSync(stopNote(runId, t.id), stopKey(t), { mode: 0o600 });
+  } else await getRun(runId); // the owner is gone: taking the run over marks its tasks as interrupted
+  return { stopped: ids };
+}
+
+export async function retryFromPanel(runId: string, taskId: string, feedback: string, evidence?: string) {
+  const run = await getRun(runId);
+  if (!panelRetryable(run, getTask(run, taskId))) throw new Error("Retry this task through the assistant.");
+  const recovery = evidence?.trim() ? { evidence, change: feedback } : undefined;
+  await retry({ runId, taskId, feedback, recovery });
 }
 
 export function setPanelWorkerSettings(
@@ -907,6 +1004,7 @@ async function runCheck(command: string, cwd: string, file: string, onPid?: (pid
     clearEnv: true,
     maxOutputBytes: 4 * 1024 * 1024,
     timeoutMs: VERIFY_TIMEOUT_MS,
+    group: true,
     onPid,
   });
   const out = r.stdout + (r.stderr ? "\n" + r.stderr : "") + (r.timedOut ? `\n[timed out after ${fmtMs(VERIFY_TIMEOUT_MS)}]` : "");
@@ -983,12 +1081,31 @@ function limits(policy: Policy) {
   return { engineLimits: policy.engineLimits, maxTokens: policy.maxTokens, workflow: policy.workflow ?? "adaptive" };
 }
 
+// The core takes 16 MiB at most. A worker that leaves an unignored node_modules behind changes tens
+// of thousands of files, so classify long lists in parts and pass on only what they mean.
+const FILES_PER_CALL = 2000;
+const longLists = new WeakMap<string[], string[]>();
+function observed(files: string[] = []): { risks: string[]; observedFiles: string[] } {
+  if (files.length <= FILES_PER_CALL) return { risks: [], observedFiles: files };
+  let risks = longLists.get(files);
+  if (!risks) {
+    const found = new Set<string>();
+    for (let i = 0; i < files.length; i += FILES_PER_CALL) {
+      const part = core<Plan>("plan", { maxParallel: 1, tasks: [{ id: "files", observedFiles: files.slice(i, i + FILES_PER_CALL) }] });
+      for (const r of part.risk.reasons) found.add(r);
+    }
+    longLists.set(files, risks = [...found]);
+  }
+  return { risks, observedFiles: files.slice(0, FILES_PER_CALL) };
+}
+
 function schedule(run: Run, extra: TaskSpecInput[] = [], previous: (Prior|undefined)[] = []): Plan {
   const tasks = run.tasks.map((t) => {
     const usage = usageOf(t);
+    const seen = observed(t.changed);
     return { id: t.id, engine: t.engine, state: t.state, dependsOn: t.dependsOn, priority: t.priority,
       role: t.role, files: t.files, tokens: usage.input + usage.output,
-      risks: t.risks, observedFiles: t.changed, repeatFailures: streak(t), priorFailures: t.prior?.failures };
+      risks: seen.risks.length ? [...(t.risks ?? []), ...seen.risks] : t.risks, observedFiles: seen.observedFiles, repeatFailures: streak(t), priorFailures: t.prior?.failures };
   });
   return core<Plan>("plan", { maxParallel: run.maxParallel, engineLimits: run.engineLimits, maxTokens: run.maxTokens,
     workflow: run.workflow ?? "advisory",
@@ -1066,12 +1183,24 @@ export async function lessons(a: LessonQuery) {
 }
 
 function pump() {
+  watchStopNotes();
   if (stopping) return;
   let slots = GLOBAL_MAX;
   for (const r of runs.values()) for (const t of r.tasks) if (ACTIVE.has(t.state)) slots--;
   for (const run of runs.values()) {
     if (run.cleaned || !run.tasks.some((t) => t.state === "queued")) continue;
-    const plan = schedule(run);
+    let plan: Plan;
+    try {
+      plan = schedule(run);
+    } catch (e) {
+      // One unreadable run must not keep the others from starting.
+      for (const t of run.tasks) {
+        if (t.state === "queued") Object.assign(t, { state: "blocked", error: "Could not schedule: " + (e as Error).message, seen: false });
+      }
+      save(run, true);
+      notify();
+      continue;
+    }
     for (const {id, reason} of plan.waiting) getTask(run, id).waitingFor = reason;
     for (const {id, reason} of plan.blocked) {
       Object.assign(getTask(run, id), { state: "blocked", error: reason, seen: false });
@@ -1081,6 +1210,7 @@ function pump() {
       for (const { id } of plan.blocked) publish(run, getTask(run, id));
       notify();
     }
+    watchStopNotes();
     for (const id of plan.start) {
       if (slots <= 0) break;
       const t = getTask(run, id);
@@ -1159,8 +1289,16 @@ async function startTask(run: Run, t: Task) {
     t.pid = undefined;
     t.seen = false;
     t.finishedAt = Date.now();
-    capture(t, before, startedAt, setupMs);
-    escalate(run, schedule(run).risk);
+    // Nothing here may throw: an error would end the whole server and every other run with it.
+    try {
+      capture(t, before, startedAt, setupMs);
+      escalate(run, schedule(run).risk);
+    } catch (e) {
+      log("could not assess the task", run.id, t.id, String(e));
+      const strict = run.workflow === "adaptive";
+      escalate(run, { level: "high", reasons: ["unknownCause"], writers: 0, unscopedWriters: 0, strictScope: strict,
+        requireAcceptance: strict, recommendation: "This run could not be assessed. Inspect the changes before landing." });
+    }
     save(run, true);
     publish(run, t);
     notify();
@@ -1318,9 +1456,9 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
   let stdinText: string | undefined;
   switch (spec.promptDelivery) {
     case "arg":
-      // Codex exec reads "-" from stdin. Avoid exposing source notes on the
-      // command line or exhausting Windows' argv limit on long study handoffs.
-      if (run.study && t.engine === "codex") {
+      // Codex exec reads "-" from stdin. This keeps prompts out of the process list
+      // and clear of the argv limits (32 KB on Windows, 128 KB per argument on Linux).
+      if (t.engine === "codex") {
         args.push("-");
         stdinText = promptText;
         break;
@@ -1608,6 +1746,7 @@ async function runWorker(run: Run, t: Task) {
     cwd: t.worktree,
     env: { ...launch.env, DS_WORKERS_HUB: "off", DS_WORKERS_DEPTH: String(workerDepth() + 1) },
     clearEnv: true,
+    ...(IS_WIN ? {} : { detached: true }), // its own process group, so nothing it starts outlives it
     stdin: launch.feedStdin === false ? "null" : "piped",
     stdout: "piped",
     stderr: "piped",
@@ -1639,6 +1778,7 @@ async function runWorker(run: Run, t: Task) {
       off += n;
     }
   };
+  const errors = new Tail(16_000);
   let logFile: Deno.FsFile | null = null;
   let errFile: Deno.FsFile | null = null;
   let status: Deno.CommandStatus;
@@ -1653,33 +1793,39 @@ async function runWorker(run: Run, t: Task) {
     } catch (e) {
       log("stderr log open failed", run.id, t.id, String(e));
     }
+    const pipes = new Pipes();
+    // One event in an unexpected shape must not stop the reader: a worker whose pipe is full hangs.
+    const onLine = (line: string) => {
+      try { launch.onLine(line); } catch (e) { log("unreadable worker event", run.id, t.id, String(e)); }
+    };
     const readOut = (async () => {
       const dec = new TextDecoder();
       let buf = "";
       let logOk = !!logFile;
-      for await (const chunk of child.stdout) {
+      await pipes.read(child.stdout, async (chunk) => {
         if (logOk) {
           try { await writeAll(logFile, chunk); } catch { logOk = false; }
         }
         buf += dec.decode(chunk, { stream: true });
         let i;
         while ((i = buf.indexOf("\n")) >= 0) {
-          launch.onLine(buf.slice(0, i));
+          onLine(buf.slice(0, i));
           buf = buf.slice(i + 1);
         }
-      }
-      if (buf.trim()) launch.onLine(buf);
+      });
+      if (buf.trim()) onLine(buf);
     })();
-    const readErr = (async () => {
-      let errOk = !!errFile;
-      for await (const chunk of child.stderr) {
-        if (errOk) {
-          try { await writeAll(errFile, chunk); } catch { errOk = false; }
-        }
+    let errOk = !!errFile;
+    const readErr = pipes.read(child.stderr, async (chunk) => {
+      errors.push(chunk);
+      if (errOk) {
+        try { await writeAll(errFile, chunk); } catch { errOk = false; }
       }
-    })();
-    status = await child.status;
+    });
+    await pipes.settle(child.status);
     await Promise.allSettled([readOut, readErr]);
+    status = await child.status;
+    stopGroup(child.pid);
   } finally {
     clearTimeout(timer);
     try { logFile?.close(); } catch { /* already closed */ }
@@ -1689,6 +1835,9 @@ async function runWorker(run: Run, t: Task) {
   }
   a.endedAt = Date.now();
   a.exitCode = status.code;
+  if (status.code !== 0 || a.isError) {
+    a.stderr = tailText(redact(errors.wholeLines()), 6, 600) || undefined; // hide first, then shorten
+  }
   t.state = "finishing";
   if (t.timedOut) t.error = `Timed out after ${t.timeoutMin} min; partial work is kept on the branch.`;
   notify();
@@ -1713,7 +1862,7 @@ async function finish(run: Run, t: Task, a: Attempt) {
       t.outOfScope = t.files.length ? t.changed.filter((p) => !inScope(p, t.files)) : [];
       t.diffStat = await G.diffStat(run.repo, t.baseSha, t.headSha);
       t.patchFile = join(runDir(run.id), `${t.id}.patch`);
-      Deno.writeTextFileSync(t.patchFile, await G.patch(run.repo, t.baseSha, t.headSha), { mode: 0o600 });
+      Deno.writeFileSync(t.patchFile, await G.patch(run.repo, t.baseSha, t.headSha), { mode: 0o600 });
       escalate(run, schedule(run).risk);
     }
   } catch (e) {
@@ -1784,11 +1933,16 @@ function taskTime(t: Task): number {
 }
 
 function usageOf(t: Task): Usage {
+  // Reported by the worker's CLI, so it can be a fraction, a string or missing.
+  const count = (v: unknown) => {
+    const n = Math.round(Number(v ?? 0));
+    return Number.isSafeInteger(n) && n > 0 ? Math.min(n, 1e12) : 0;
+  };
   const u = { input: 0, output: 0, cacheRead: 0 };
   for (const a of t.attempts) {
-    u.input += a.usage?.input ?? 0;
-    u.output += a.usage?.output ?? 0;
-    u.cacheRead += a.usage?.cacheRead ?? 0;
+    u.input += count(a.usage?.input);
+    u.output += count(a.usage?.output);
+    u.cacheRead += count(a.usage?.cacheRead);
   }
   return u;
 }
@@ -1802,6 +1956,20 @@ function nowText(t: Task): string {
   const v = t.verifyResult ? (t.verifyResult.ok ? "check passed" : "check FAILED") : t.verify ? "check skipped" : "";
   const s = [`${n} file${n === 1 ? "" : "s"}`, v, t.outOfScope?.length ? `${t.outOfScope.length} outside scope` : ""].filter(Boolean).join(" · ");
   return t.state === "done" ? s : `${t.error ? clip(t.error.split("\n")[0], 90) : t.state}${n ? " · " + s : ""}`;
+}
+
+const ROLE_NAMES: Record<string, string> = { research: "调查", review: "复核", implement: "实现", synthesize: "汇总" };
+
+/** What the panel shows a person. Waiting and failure reasons come from explainTask instead. */
+function panelNow(t: Task): string {
+  if (t.state === "running") return t.progress.last ?? "刚开始，正在读任务";
+  if (t.state === "preparing") return "正在准备独立工作区";
+  if (t.state === "finishing") return t.verify ? `正在检查：${t.verify}` : "正在保存改动";
+  if (t.state === "done") {
+    if (t.role === "review") return t.verdict === "PASS" ? "复核通过" : "已交报告";
+    return t.changed?.length ? `改了 ${t.changed.length} 个文件` : reportOnly(t) ? "已交报告" : "没有改动文件";
+  }
+  return "";
 }
 
 export function engineLabel(engine: Engine | undefined): string {
@@ -1855,12 +2023,41 @@ export function statusText(run: Run, note = ""): string {
   if (run.risk) lines.push("Risk: " + run.risk.level + " " + run.risk.reasons.join(", ") +
     (run.requireAcceptance ? " · acceptance required before land" : ""));
   if (run.retrospective?.repeated.length) lines.push("Replan required: " + run.retrospective.repeated.map((t)=>t.id + " (" + t.kind + ")").join(", "));
+  if (!run.cleaned) {
+    // Say who needs help and why, so the coordinator can act (or explain it) without opening logs.
+    const help = run.tasks.flatMap((t) => {
+      const advice = explainTask(t, engineLabel(t.engine));
+      return advice && (advice.act || ["quiet", "blocked"].includes(advice.code)) ? [`- ${t.id}: ${advice.en.what}. Next: ${advice.en.next}.`] : [];
+    });
+    if (help.length) lines.push("Needs attention:", ...help);
+    const { en } = explainRun(run, acceptanceState(run));
+    lines.push(`Where it stands: ${en.what}. Next: ${en.next}.`);
+  }
   if (note) lines.push("", note);
   return lines.join("\n");
 }
 
+/** Runs in memory plus those other servers sharing this state folder have saved. */
+function knownRuns(): Run[] {
+  const byId = new Map<string, Run>();
+  try {
+    for (const e of Deno.readDirSync(join(STATE_HOME, "runs"))) {
+      if (!e.isDirectory) continue;
+      try {
+        const r = JSON.parse(Deno.readTextFileSync(join(runDir(e.name), "run.json"))) as Run;
+        if (r && typeof r.id === "string" && Array.isArray(r.tasks)) byId.set(r.id, r);
+      } catch { /* not a run */ }
+    }
+  } catch { /* no state dir yet */ }
+  for (const r of runs.values()) {
+    const saved = byId.get(r.id);
+    if (saved ? saved.owner === r.owner : r.owner === Deno.pid) byId.set(r.id, r);
+  }
+  return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
+}
+
 export function listRunsText(): string {
-  const all = [...runs.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, 15);
+  const all = knownRuns().slice(0, 15);
   if (!all.length) return "No runs yet.";
   return all.map((r) => {
     const c = (s: TaskState) => r.tasks.filter((t) => t.state === s).length;
@@ -1898,11 +2095,18 @@ export interface PanelTask {
   /** Explicit sandbox override in panel vocabulary: "on" | "off" | "default" (follow permissionMode). */
   sandbox: string;
   nextSettings?: { model: string; effort: string; sandbox: string };
+  /** What happened and what to do about it, in plain words. Absent while all is well. */
+  advice?: Words & { code: string; act: boolean };
+  /** Which buttons make sense right now. */
+  canStop: boolean;
+  canRetry: boolean;
   error?: string;
 }
 
 export interface PanelRun {
   workflow?: ReturnType<typeof panelWorkflow>;
+  /** Where the run stands and whose move it is. */
+  summary: Words & { code: string; act: boolean };
   id: string;
   repo: string;
   engine: Engine | undefined;
@@ -1937,7 +2141,7 @@ function panelPhase(t: Task): { phase: PanelPhase; label: string } {
     case "done":
       return { phase: "done", label: "已完工" };
     case "blocked":
-      return { phase: "failed", label: "已阻塞" };
+      return { phase: "failed", label: "还没开始" };
     case "failed":
       return { phase: "failed", label: "失败" };
     case "timeout":
@@ -1949,18 +2153,21 @@ function panelPhase(t: Task): { phase: PanelPhase; label: string } {
   }
 }
 
+function acceptanceState(run: Run): ReturnType<typeof decision> | undefined {
+  const i = run.integration;
+  if (!i?.headSha || !run.requireAcceptance) return undefined;
+  try {
+    return decision(run, integrationInputs(run, i));
+  } catch {
+    return undefined;
+  }
+}
+
 function panelWorkflow(run: Run) {
   if (!run.risk) return undefined;
   const retro = run.retrospective;
   const i = run.integration;
-  let result: ReturnType<typeof decision> | undefined;
-  if (i?.headSha && run.requireAcceptance) {
-    try {
-      result = decision(run, integrationInputs(run, i));
-    } catch {
-      result = undefined;
-    }
-  }
+  const result = acceptanceState(run);
   return {
     level:run.risk.level, reasons:run.risk.reasons, required:!!run.requireAcceptance,
     missing:run.requireAcceptance ? result?.missing??["audit","ci","smoke"] : [],
@@ -1973,21 +2180,7 @@ function panelWorkflow(run: Run) {
 }
 
 export function panelSnapshot(): PanelSnapshot {
-  const byId = new Map<string, Run>();
-  try {
-    for (const e of Deno.readDirSync(join(STATE_HOME, "runs"))) {
-      if (!e.isDirectory) continue;
-      try {
-        const r = JSON.parse(Deno.readTextFileSync(join(runDir(e.name), "run.json"))) as Run;
-        if (r && typeof r.id === "string" && Array.isArray(r.tasks)) byId.set(r.id, r);
-      } catch { /* not a run */ }
-    }
-  } catch { /* no state dir yet */ }
-  for (const r of runs.values()) {
-    const saved = byId.get(r.id);
-    if (saved ? saved.owner === r.owner : r.owner === Deno.pid) byId.set(r.id, r);
-  }
-  const recent = [...byId.values()].filter((r) => !r.cleaned).sort((a, b) => b.createdAt - a.createdAt).slice(0, 8);
+  const recent = knownRuns().filter((r) => !r.cleaned).slice(0, 8);
   return {
     generatedAt: Date.now(),
     runs: recent.map((run) => {
@@ -2002,6 +2195,8 @@ export function panelSnapshot(): PanelSnapshot {
           latest?.remote ? "云端 " + latest.remote.state : "",
           latest?.remote?.acusConsumed != null ? latest.remote.acusConsumed + " ACU" : "",
         ];
+        const advice = explainTask(t, engineLabel(t.engine));
+        const canRetry = panelRetryable(run, t);
         const next = pendingPanelSettings(run, t);
         const pendingSandbox = next && "sandbox" in next ? sandboxVocab(next.sandbox) : sandboxVocab(t.sandbox);
         const nextSettings = next && (next.model !== t.model || next.effort !== t.effort || pendingSandbox !== sandboxVocab(t.sandbox))
@@ -2018,7 +2213,13 @@ export function panelSnapshot(): PanelSnapshot {
           turns: t.state === "running" ? t.progress.turns : t.attempts.at(-1)?.turns ?? t.progress.turns ?? 0,
           tools: t.progress.tools,
           elapsedMs: t.attempts.length ? taskTime(t) : 0,
-          now: [t.role, t.dependsOn?.length ? "← " + t.dependsOn.join(", ") : "", t.verdict, nowText(t), ...details].filter(Boolean).join(" · "),
+          now: [ROLE_NAMES[t.role ?? ""], t.dependsOn?.length && t.state !== "queued" ? "接在 " + t.dependsOn.join("、") + " 之后" : "", panelNow(t), ...details].filter(Boolean).join(" · "),
+          canStop: !TERMINAL.has(t.state) && !t.cancelRequested,
+          canRetry,
+          ...(advice ? {
+            advice: { code: advice.code, act: advice.act, what: advice.zh.what,
+              next: canRetry ? advice.zh.next.replace("让助手重试", "点「重试」") : advice.zh.next },
+          } : {}),
           ...(t.progress.lastText ? { lastText: t.progress.lastText } : {}),
           changed: t.changed?.length ?? 0,
           verify: t.verifyResult ? (t.verifyResult.ok ? "passed" : "failed") : t.verify && TERMINAL.has(t.state) ? "skipped" : null,
@@ -2036,13 +2237,15 @@ export function panelSnapshot(): PanelSnapshot {
       const ends = run.tasks.flatMap((t) => t.attempts.map((a) => a.endedAt ?? Date.now()));
       const wallMs = starts.length ? Math.max(...ends) - Math.min(...starts) : 0;
       const workerMs = run.tasks.reduce((s, t) => s + taskTime(t), 0);
+      const summary = explainRun(run, acceptanceState(run));
       return {
         id: run.id,
         repo: run.repo,
         workflow:panelWorkflow(run),
+        summary: { code: summary.code, act: summary.act, ...summary.zh },
         engine: run.engine,
         engines: runEngines(run),
-        engineLabel: runEngineLabel(run),
+        engineLabel: runEngines(run).map((e) => engineLabel(e)).join("、") || engineLabel(run.engine),
         baseLabel: run.baseLabel,
         createdAt: run.createdAt,
         landed: !!run.landedSha,
@@ -2480,6 +2683,7 @@ export async function wait(
   const deadline = Date.now() + Math.max(1, Math.min(3600, a.timeoutSec ?? 240)) * 1000;
   const allDone = () => tasks.every((t) => TERMINAL.has(t.state));
   const cond = () => allDone() || (mode === "any" && tasks.some((t) => TERMINAL.has(t.state) && !hasRead(t, client)));
+  let reported = -1, reportedAt = Date.now();
   while (!cond() && !stopping && !signal?.aborted && Date.now() < deadline) {
     await new Promise<void>((res) => {
       const tm = setTimeout(() => l(), Math.max(1, Math.min(15_000, deadline - Date.now())));
@@ -2493,7 +2697,12 @@ export async function wait(
       signal?.addEventListener("abort", l, { once: true });
     });
     const done = tasks.filter((t) => TERMINAL.has(t.state)).length;
-    progress?.(done, tasks.length, `${done}/${tasks.length} tasks finished`);
+    // Every line a worker prints wakes this loop. Report changes, plus a heartbeat every few seconds.
+    if (done !== reported || Date.now() - reportedAt >= 5000) {
+      reported = done;
+      reportedAt = Date.now();
+      progress?.(done, tasks.length, `${done}/${tasks.length} tasks finished`);
+    }
   }
   signal?.throwIfAborted();
   const fresh = tasks.filter((t) => TERMINAL.has(t.state) && !hasRead(t, client));
@@ -2773,8 +2982,7 @@ function integrationInputs(run: Run, integration: Integration) {
 
 async function checkSnapshot(i: Pick<Integration, "worktree" | "headSha">, links: string[]) {
   const exclusions = links.map((p) => ":(exclude,literal)" + p);
-  const dirty = await G.git(i.worktree, ["status", "--porcelain", "--", ".", ...exclusions]);
-  if (dirty.stdout || (i.headSha && await G.headSha(i.worktree) !== i.headSha)) {
+  if (await G.changes(i.worktree, ".", ...exclusions) || (i.headSha && await G.headSha(i.worktree) !== i.headSha)) {
     throw new Error("Verification checkout changed or has uncommitted changes. Preserve edits and restore the recorded snapshot. Retry the source task before rechecking.");
   }
 }
@@ -2859,7 +3067,7 @@ async function doIntegrate(a: { runId: string; taskIds?: string[]; verify?: stri
   // Inspect the final tree itself rather than relying on planned scopes.
   if (run.workflow) {
     const files = (await G.rawDiff(run.repo, from, I.headSha)).map(c=>c.path);
-    const merged = core<Plan>("plan",{workflow:run.workflow,maxParallel:1,tasks:[{id:"combined",observedFiles:files}]});
+    const merged = core<Plan>("plan",{workflow:run.workflow,maxParallel:1,tasks:[{id:"combined",...observed(files)}]});
     if (merged.risk.level === "high") {
       const current = schedule(run).risk;
       escalate(run,{ ...merged.risk, writers:current.writers, unscopedWriters:current.unscopedWriters });
@@ -2947,6 +3155,57 @@ export async function land(a: { runId: string; source?: string; dryRun?: boolean
   return await mutations.run(() => doLand(a));
 }
 
+// ---- landing: checks against the user's own files ----
+
+function lstat(path: string): Deno.FileInfo | null {
+  try {
+    return Deno.lstatSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** The first thing above a path that is no folder, apart from files this landing removes. */
+function notFolderAbove(root: string, path: string, removed: Set<string>): { path: string; symlink: boolean } | null {
+  const parts = path.split("/").slice(0, -1);
+  for (let i = 1; i <= parts.length; i++) {
+    const folder = parts.slice(0, i).join("/");
+    const st = lstat(join(root, folder));
+    if (!st || removed.has(join(root, folder))) return null;
+    if (!st.isDirectory) return { path: folder, symlink: st.isSymlink };
+  }
+  return null;
+}
+
+function sameFile(a: string, b: string): boolean {
+  const x = lstat(a), y = lstat(b);
+  return !!x && !!y && (x.ino ? x.ino === y.ino && x.dev === y.dev : IS_WIN);
+}
+
+/** What stands where a new file should go, apart from files this landing removes. */
+function occupied(path: string, removed: Set<string>): string | null {
+  const st = lstat(path);
+  if (!st) return null;
+  if (st.isSymlink) return "a symlink";
+  if (!st.isDirectory) return st.isFile ? null : "something else";
+  const left = (dir: string): boolean => {
+    const entries = [...Deno.readDirSync(dir)];
+    return !entries.length || entries.some((e) => e.isDirectory ? left(join(dir, e.name)) : !removed.has(join(dir, e.name)));
+  };
+  return left(path) ? "a folder" : null;
+}
+
+// Git leaves no empty folders behind when it removes files.
+function removeEmptyParents(root: string, path: string) {
+  for (let parts = path.split("/").slice(0, -1); parts.length; parts = parts.slice(0, -1)) {
+    try {
+      Deno.removeSync(join(root, ...parts));
+    } catch {
+      return; // not empty
+    }
+  }
+}
+
 async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): Promise<string> {
   const run = await getRun(a.runId);
   if (run.study) {
@@ -2992,29 +3251,75 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
   if (from === to) return `Nothing new to land from ${label}.`;
   return await repoLock(root).run(async () => {
     if (run.requireAcceptance) await assertUnchanged(root,from,run.id);
-    const changes = await G.rawDiff(root, from, to);
+    // Deletions first, so a folder can become a file and a case-only rename keeps its new name.
+    const changes = (await G.rawDiff(root, from, to)).sort((x, y) => Number(!!x.newBlob) - Number(!!y.newBlob));
     const current = await G.hashWorkingFiles(root, changes.map((c) => c.path));
     const tmp = join(runDir(run.id), "tmp");
     ensureDir(tmp);
     const applied: string[] = [], merged: string[] = [], same: string[] = [], conflicts: string[] = [], skipped: string[] = [];
+    const removed = new Set<string>(); // absolute paths this landing deletes (or would, in a dry run)
+    const renamedCase = new Set<string>(); // on a case-insensitive disk, deleting Foo.ts also frees foo.ts
+    const setMode = (path: string, mode: string) => {
+      if (IS_WIN) return;
+      const now = Deno.statSync(path).mode ?? 0o644;
+      Deno.chmodSync(path, mode === "100755" ? 0o755 : now & 0o666);
+    };
+    const incoming = async (path: string) => {
+      if (a.dryRun) return;
+      const target = join(root, path) + ".harness-incoming";
+      ensureDir(dirname(target));
+      Deno.writeFileSync(target, await G.catFiltered(root, to, path));
+    };
     let k = 0;
-    for (const c of changes) {
+    const apply = async (c: G.Change) => {
       const abs = join(root, c.path);
       if (c.oldMode === "160000" || c.newMode === "160000" || c.oldMode === "120000" || c.newMode === "120000") {
         skipped.push(`${c.path} (submodule or symlink: apply by hand)`);
-        continue;
+        return;
       }
-      const cur = current.get(c.path) ?? null;
+      // Git refuses to write "beyond a symbolic link" and so do we: the target may be outside the project.
+      const above = notFolderAbove(root, c.path, removed);
+      if (above?.symlink) {
+        skipped.push(`${c.path} (${above.path} is a symlink in your working tree, so this would write to where it points: apply by hand)`);
+        return;
+      }
+      if (above && c.newBlob) {
+        // Its folder cannot exist, so the copy goes next to the file that is in the way.
+        const copy = above.path + ".harness-incoming" + c.path.slice(above.path.length);
+        conflicts.push(`${c.path}: your file ${above.path} is where this needs a folder; the harness version is at ${copy}`);
+        if (!a.dryRun) {
+          ensureDir(dirname(join(root, copy)));
+          Deno.writeFileSync(join(root, copy), await G.catFiltered(root, to, c.path));
+        }
+        return;
+      }
+      const cur = renamedCase.has(c.path.toLowerCase()) ? null : current.get(c.path) ?? null;
+      const inTheWay = !cur && !renamedCase.has(c.path.toLowerCase()) ? occupied(abs, removed) : null;
+      if (inTheWay && c.newBlob) {
+        conflicts.push(`${c.path}: ${inTheWay} with this name is in the way; the harness version is at ${c.path}.harness-incoming`);
+        await incoming(c.path);
+        return;
+      }
       const curBytes = cur ? Deno.readFileSync(abs) : null;
       if (cur === c.oldBlob) {
-        if (!a.dryRun) {
-          if (c.newBlob) {
+        if (c.newBlob) {
+          if (!a.dryRun) {
             ensureDir(dirname(abs));
             // Keep the line endings the file already has; new files get git's checkout form.
             const body = await G.catFiltered(root, to, c.path);
             Deno.writeFileSync(abs, curBytes ? withEol(body, eolOf(curBytes)) : body);
-            if (!IS_WIN && c.newMode === "100755") Deno.chmodSync(abs, 0o755);
-          } else Deno.removeSync(abs);
+            if (c.newMode === "100755" || c.oldMode === "100755") setMode(abs, c.newMode);
+          }
+        } else {
+          for (const other of changes) {
+            if (other.newBlob && other.path !== c.path && other.path.toLowerCase() === c.path.toLowerCase() &&
+              sameFile(abs, join(root, other.path))) renamedCase.add(other.path.toLowerCase());
+          }
+          removed.add(abs);
+          if (!a.dryRun) {
+            Deno.removeSync(abs);
+            removeEmptyParents(root, c.path);
+          }
         }
         applied.push(`${c.status} ${c.path}`);
       } else if (cur === c.newBlob) {
@@ -3025,11 +3330,8 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
         const sides = [curBytes, await G.catFiltered(root, from, c.path), await G.catFiltered(root, to, c.path)];
         if (sides.some(isBinary)) {
           conflicts.push(`${c.path}: binary file changed on both sides; the harness version is at ${c.path}.harness-incoming`);
-          if (!a.dryRun) {
-            ensureDir(dirname(abs));
-            Deno.writeFileSync(`${abs}.harness-incoming`, sides[2]);
-          }
-          continue;
+          await incoming(c.path);
+          return;
         }
         const files = ["ours", "base", "theirs"].map((n) => join(tmp, `${n}-${k}`));
         k++;
@@ -3037,22 +3339,27 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
         const r = await exec("git", ["merge-file", "-p", "-L", "working tree", "-L", "harness base", "-L", "harness", ...files], { cwd: root });
         if (r.code < 0 || r.code >= 128) {
           conflicts.push(`${c.path}: git merge-file failed (${r.stderr.trim()}); the harness version is at ${c.path}.harness-incoming`);
-          if (!a.dryRun) {
-            ensureDir(dirname(abs));
-            Deno.writeFileSync(`${abs}.harness-incoming`, sides[2]);
-          }
-          continue;
+          await incoming(c.path);
+          return;
         }
-        if (!a.dryRun) Deno.writeFileSync(abs, withEol(r.bytes, eolOf(curBytes)));
+        if (!a.dryRun) {
+          Deno.writeFileSync(abs, withEol(r.bytes, eolOf(curBytes)));
+          if (c.newMode !== c.oldMode) setMode(abs, c.newMode);
+        }
         if (r.code === 0) merged.push(c.path);
         else conflicts.push(`${c.path}: ${r.code} conflict(s)${a.dryRun ? "" : ", markers written into the file"}`);
       } else {
         const why = !cur ? "deleted in the working tree" : !c.oldBlob ? "also created in the working tree" : "deleted by the harness but edited in the working tree";
         conflicts.push(`${c.path}: ${why}${c.newBlob ? `; the harness version is at ${c.path}.harness-incoming` : ""}`);
-        if (!a.dryRun && c.newBlob) {
-          ensureDir(dirname(abs));
-          Deno.writeFileSync(`${abs}.harness-incoming`, await G.catFiltered(root, to, c.path));
-        }
+        if (c.newBlob) await incoming(c.path);
+      }
+    };
+    for (const c of changes) {
+      try {
+        await apply(c);
+      } catch (e) {
+        // A read-only or locked file. Say so and go on: stopping here would hide what already changed.
+        conflicts.push(`${c.path}: could not be written (${(e as Error).message})`);
       }
     }
     try {

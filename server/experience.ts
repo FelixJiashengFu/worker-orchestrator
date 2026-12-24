@@ -76,6 +76,9 @@ export interface Retrospective {
 type Scope = { files?: string[]; role?: string; id: string };
 
 export const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+// A spent allowance or a closed session. Useful as advice, but no sign of risky code. Keep this list
+// to causes that cannot be mistaken for a crash: whatever is on it no longer raises the risk.
+const OUTAGES = new Set<Failure>(["quota", "interrupted"]);
 const failure = (v: unknown): v is Failure => typeof v === "string" && Object.hasOwn(advice, v);
 const enabled = () => Deno.env.get("DS_WORKERS_LESSONS") !== "off";
 
@@ -84,12 +87,16 @@ function category(t: Task, ran: boolean): Outcome["kind"] {
   if (t.state === "cancelled") return "cancelled";
   if (t.state === "timeout") return "timeout";
   if (t.state === "interrupted") return "interrupted";
-  const message = t.error ?? "";
-  if (/scope|report-only task changed/i.test(message)) return "scope";
-  if (/quota|balance|429|exhausted/i.test(message)) return "quota";
+  // The path of the log contains the run and task ids, which are only names.
+  const message = (t.error ?? "").replace(/ See .*\.stderr\.txt$/, "");
+  // Judge by which step failed first. Error texts quote the check command, and a test named
+  // scope.test.ts or a crate called balance says nothing about the cause.
+  if (/^Files outside scope|report-only task changed/i.test(message)) return "scope";
+  if (t.verifyResult?.ok === false) return "verify";
+  if (/scope/i.test(message)) return "scope";
+  if (/\bquota\b|insufficient[ _](?:balance|credit|funds)|\b429\b|rate.?limit|usage limit|resource.?exhausted/i.test(message)) return "quota";
   if (/conflict|stale (input|dependency)/i.test(message)) return "conflict";
   if (/setup command/i.test(message) || !ran) return "setup";
-  if (t.verifyResult?.ok === false) return "verify";
   if (t.role === "review") return "review";
   if (/ACP|protocol|handshake|RPC/i.test(message)) return "protocol";
   return "worker";
@@ -102,13 +109,16 @@ export function capture(t: Task, before: number, start: number, setupMs: number)
     for (const wt of new Set([t.worktree, t.worktree.replaceAll("\\", "/"), t.worktree.replaceAll("/", "\\")])) {
       if (wt) out = out.split(wt).join("<worktree>");
     }
-    return out.replace(/\b[0-9a-f]{32,64}\b/gi, "<id>").replace(/\b\d+(\.\d+)?(ms|s)\b/g, "<duration>").trim().slice(-512);
+    return out.replace(/\b[0-9a-f]{32,64}\b/gi, "<id>").replace(/\b\d+(\.\d+)? ?(ms|s)\b/g, "<duration>")
+      .replace(/\b\d{1,2}:\d{2}:\d{2}\b/g, "<time>").replace(/(thread '[^']*' )\(\d+\)/g, "$1(<id>)").trim().slice(-512);
   };
   const check = t.verifyResult;
   const hint = kind === "verify"
     ? [check?.code, check?.command, normalize(check?.tail ?? "")]
     : kind === "timeout"
     ? [t.engine]
+    : kind === "review"
+    ? [t.pins, current?.exitCode, normalize(t.error ?? "")] // a new verdict on changed code is not a repeat
     : [current?.exitCode, normalize(t.error ?? "")];
   const record: Outcome = {
     kind,
@@ -317,7 +327,7 @@ export function recall(
       for (const [key, value] of Object.entries(item.counts ?? {})) {
         if (!failure(key) || !Number.isSafeInteger(value) || value < 1) continue;
         totals.set(key, (totals.get(key) ?? 0) + value);
-        if (!solved) failures += value;
+        if (!solved && !OUTAGES.has(key)) failures += value;
       }
     }
     const most = [...totals.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -400,7 +410,7 @@ export function lessonStore(q: LessonQuery, task?: Task) {
   for (const v of [q.summary, q.evidence]) {
     if (
       typeof v !== "string" || !v.trim() || v.length > 600 ||
-      /[\p{Cc}]|(?:sk-|gh[pousr]_|github_pat_|hf_|npm_)[a-z0-9_-]{12}|AKIA[0-9A-Z]{16}|xox[baprs]-[a-z0-9-]{10,}|AIza[0-9A-Za-z_-]{32,}|bearer\s+|private key/iu.test(v)
+      /[\p{Cc}]|\b(?:sk-|gh[pousr]_|github_pat_|hf_|npm_(?!config_))[a-z0-9_-]{12}|AKIA[0-9A-Z]{16}|xox[baprs]-[a-z0-9-]{10,}|AIza[0-9A-Za-z_-]{32,}|bearer\s+(?!auth)[a-z0-9._~+\/-]{12}|begin [a-z ]*private key/iu.test(v)
     ) {
       throw new Error("Use short, single-line summary and evidence without credentials");
     }

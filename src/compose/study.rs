@@ -55,7 +55,8 @@ fn stages(
                 p == path
                     || p.starts_with(&format!("{path}/"))
                     || path.starts_with(&format!("{prefix}/"))
-                    || (p.contains(['*', '?']) && path.starts_with(prefix))
+                    || (p.contains(['*', '?'])
+                        && path.starts_with(p.split(['*', '?']).next().unwrap_or("")))
             };
             prefix.is_empty()
                 || p.split('/').any(|c| matches!(c, "." | ".." | ".git" | ""))

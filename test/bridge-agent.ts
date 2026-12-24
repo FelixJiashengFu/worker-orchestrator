@@ -34,6 +34,10 @@ for await (const line of createInterface({ input: stdin, crlfDelay: Infinity }))
       assert.equal(Deno.realPathSync(params.cwd), Deno.realPathSync("."));
       assert.deepEqual(params.mcpServers, []);
       resumed = method === "session/load";
+      if (resumed && Deno.args.includes("forgetful")) {
+        send({ id, error: { code: -32602, message: "unknown session" } });
+        break;
+      }
       if (resumed) {
         assert.equal(params.sessionId, sessionId);
         message("stale-approval");
@@ -83,7 +87,9 @@ for await (const line of createInterface({ input: stdin, crlfDelay: Infinity }))
       message([resumed, result.outcome.optionId, ...options.map((o) => o.currentValue)].join(" "));
       if (input.includes("review demo")) {
         assert.equal(Deno.readTextFileSync("demo").trimEnd(), "retry");
-        message("\nVERDICT: PASS");
+        // Agents send each message on its own, without a line break between them.
+        event({ sessionUpdate: "tool_call", title: "read demo again" });
+        message("VERDICT: PASS");
       }
       send({
         id: promptId,

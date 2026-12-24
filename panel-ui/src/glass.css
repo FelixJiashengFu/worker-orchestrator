@@ -199,6 +199,63 @@
   padding: 2px 9px;
 }
 
+#glass-runs .lg-pill-working {
+  color: #1d4ed8;
+  background: rgba(219, 234, 254, 0.9);
+}
+
+#glass-runs .lg-pill-failed {
+  color: #991b1b;
+  background: rgba(254, 226, 226, 0.95);
+}
+
+#glass-runs .lg-pill-resting {
+  color: #475569;
+  background: rgba(232, 237, 245, 0.95);
+}
+
+/* What happened, then what to do. Amber means someone has to act. */
+#glass-runs .lg-advice,
+#glass-runs .lg-summary {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(238, 243, 253, 0.92);
+  color: #2b3a5c;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+#glass-runs .lg-summary {
+  margin-top: 10px;
+  font-size: 13.5px;
+}
+
+#glass-runs .lg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+#glass-runs .lg-run-actions {
+  margin-top: 10px;
+}
+
+#glass-runs .lg-act {
+  background: rgba(255, 244, 224, 0.96);
+  color: #6b3a05;
+}
+
+#glass-runs .lg-example {
+  margin: 10px 0;
+  color: #16233f;
+  font-size: 15px;
+}
+
 #glass-runs .lg-ttitle {
   color: #2b3a5c;
 }
@@ -219,9 +276,9 @@
 }
 
 #glass-runs .lg-terr {
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: #b91c1c;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #4c5b78;
   overflow-wrap: anywhere;
 }
 
@@ -244,8 +301,30 @@
 }
 
 @media (max-width: 640px) {
+  #glass-runs .lg-task {
+    flex-wrap: wrap;
+  }
+
+  #glass-runs .lg-task-main {
+    flex-basis: calc(100% - 24px);
+  }
+
   #glass-runs .lg-task-meta {
-    max-width: 45%;
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+    padding-left: 19px;
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  #glass-runs .lg-actions {
+    justify-content: flex-start;
+  }
+
+  #glass-runs .lg-rhs {
+    width: 100%;
+    margin-left: 0;
   }
 }
 

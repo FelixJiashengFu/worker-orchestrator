@@ -877,8 +877,10 @@ Deno.test("panel recovers from bind conflict and sets security headers", async (
   const P = await import("../server/panel.ts");
   const busy = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, () => new Response("busy"));
   try {
-    const fallback = await P.ensurePanel({ port: busy.addr.port, open: false });
-    eq(fallback?.existed, true);
+    const own = await P.ensurePanel({ port: busy.addr.port, open: false });
+    ok(own && !own.existed && own.port !== busy.addr.port, "another program's page is never offered as the panel");
+    ok((await (await fetch(own!.baseUrl)).text()).includes("调度与工人"));
+    await P.shutdownPanel();
     const studio = await P.openStudio(false);
     ok(studio.url.includes("/studio#session="), "openStudio recovers on ephemeral port");
     const htmlResp = await fetch(new URL("/", studio.url));
