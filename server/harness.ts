@@ -71,6 +71,7 @@ import {
   redact,
   resolveWorkerModel,
   sandboxOn,
+  SEP,
   type SandboxSetting,
   shellArgs,
   stopGroup,
@@ -979,7 +980,7 @@ export function onOpencodeEvent(t: Task, a: Attempt, line: string) {
 async function makeLink(target: string, linkPath: string) {
   if (!exists(target)) throw new Error(`link: ${target} does not exist in the main checkout`);
   if (exists(linkPath)) throw new Error(`link: ${linkPath} already exists in the worktree (is it tracked by git?)`);
-  ensureDir(join(linkPath, ".."));
+  ensureDir(dirname(linkPath)); // not join(linkPath, ".."): creating that path creates linkPath itself
   if (IS_WIN) {
     const dir = Deno.statSync(target).isDirectory;
     const r = await exec("cmd", ["/c", "mklink", dir ? "/J" : "/H", linkPath, target]);
@@ -1242,7 +1243,8 @@ async function prepareInputs(run: Run, t: Task) {
     if (!reportOnly(t) && !t.refreshInputs) {
       throw new Error("Stale dependency. Retry with refreshInputs: true to rebuild from new inputs on a fresh branch.");
     }
-    if (t.merged || t.landed || await G.isDirty(t.worktree) || await G.headSha(t.worktree) !== (t.headSha ?? t.baseSha)) {
+    const edits = await G.changes(t.worktree, ".", ...run.link.map((l) => ":(exclude,literal)" + l));
+    if (t.merged || t.landed || edits.trim() || await G.headSha(t.worktree) !== (t.headSha ?? t.baseSha)) {
       throw new Error("Already integrated or non-clean worktree. Preserve this task and start a new run on current dependencies.");
     }
     // Keep the old branch in case its snapshot is still needed.
@@ -1266,10 +1268,15 @@ async function startTask(run: Run, t: Task) {
   try {
     await prepareInputs(run, t);
     if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
-    if (!exists(t.worktree)) {
+    const created = !exists(t.worktree);
+    if (created) {
       await repoLock(run.repo).run(() => G.worktreeAdd(run.repo, t.worktree, t.branch, t.baseSha));
-      for (const l of run.link) await makeLink(join(run.repo, l), join(t.worktree, l));
       t.prepared = false;
+    }
+    // A retry replaces links that are missing, so it never starts without its dependencies.
+    for (const l of run.link) {
+      const at = join(t.worktree, l);
+      if (created || !exists(at)) await makeLink(join(run.repo, l), at);
     }
     if (t.prepared === false) {
       if (run.setup) {
@@ -2032,7 +2039,7 @@ export function statusText(run: Run, note = ""): string {
       return advice && (advice.act || ["quiet", "blocked"].includes(advice.code)) ? [`- ${t.id}: ${advice.en.what}. Next: ${advice.en.next}.`] : [];
     });
     if (help.length) lines.push("Needs attention:", ...help);
-    const { en } = explainRun(run, acceptanceState(run));
+    const { en } = explainRun(run, acceptanceState(run), !exists(run.repo));
     lines.push(`Where it stands: ${en.what}. Next: ${en.next}.`);
   }
   if (note) lines.push("", note);
@@ -2107,6 +2114,11 @@ export interface PanelTask {
 
 export interface PanelRun {
   workflow?: ReturnType<typeof panelWorkflow>;
+  /** Whether it can be cleared from the panel, and which finished work would be lost with it. */
+  canClean: boolean;
+  unlanded: string[];
+  /** The project folder is gone or its disk is not connected. */
+  missing: boolean;
   /** Where the run stands and whose move it is. */
   summary: Words & { code: string; act: boolean };
   id: string;
@@ -2187,6 +2199,7 @@ export function panelSnapshot(): PanelSnapshot {
     generatedAt: Date.now(),
     runs: recent.map((run) => {
       const counts: Record<PanelPhase, number> = { working: 0, resting: 0, done: 0, failed: 0 };
+      const missing = !exists(run.repo);
       const tasks: PanelTask[] = run.tasks.map((t) => {
         const { phase, label } = panelPhase(t);
         const latest = t.attempts.at(-1);
@@ -2198,7 +2211,7 @@ export function panelSnapshot(): PanelSnapshot {
           latest?.remote?.acusConsumed != null ? latest.remote.acusConsumed + " ACU" : "",
         ];
         const advice = explainTask(t, engineLabel(t.engine));
-        const canRetry = panelRetryable(run, t);
+        const canRetry = !missing && panelRetryable(run, t);
         const next = pendingPanelSettings(run, t);
         const pendingSandbox = next && "sandbox" in next ? sandboxVocab(next.sandbox) : sandboxVocab(t.sandbox);
         const nextSettings = next && (next.model !== t.model || next.effort !== t.effort || pendingSandbox !== sandboxVocab(t.sandbox))
@@ -2239,11 +2252,14 @@ export function panelSnapshot(): PanelSnapshot {
       const ends = run.tasks.flatMap((t) => t.attempts.map((a) => a.endedAt ?? Date.now()));
       const wallMs = starts.length ? Math.max(...ends) - Math.min(...starts) : 0;
       const workerMs = run.tasks.reduce((s, t) => s + taskTime(t), 0);
-      const summary = explainRun(run, acceptanceState(run));
+      const summary = explainRun(run, acceptanceState(run), missing);
       return {
         id: run.id,
         repo: run.repo,
         workflow:panelWorkflow(run),
+        canClean: run.tasks.every((t) => TERMINAL.has(t.state)),
+        unlanded: unlandedTasks(run).map((t) => t.id),
+        missing,
         summary: { code: summary.code, act: summary.act, ...summary.zh },
         engine: run.engine,
         engines: runEngines(run),
@@ -2436,6 +2452,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
   // input fails identically on every machine (a missing dsh/claude must not mask a bad task id).
   const ids = new Set(run.tasks.map((t) => t.id));
   for (const s of a.tasks) {
+    if (!s || typeof s !== "object") throw new Error("Each task must be an object with an id and a prompt");
     if (s.dependsOn?.some(id=>run.tasks.some(t=>t.id===id && t.auditFor))) throw new Error("Final audit is not a data dependency");
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(s.id ?? "")) throw new Error(`Bad task id "${s.id}": use letters, digits, - and _ (max 40).`);
     if (ids.has(s.id)) throw new Error(`Duplicate task id ${s.id}`);
@@ -3395,12 +3412,30 @@ export async function cleanup(a: { runId: string; force?: boolean; deleteLogs?: 
   return await mutations.run(() => doCleanup(a));
 }
 
+/** Finished work that exists only on the run's own branches: neither landed nor part of what landed. */
+function unlandedTasks(run: Run): Task[] {
+  const integrationLanded = !!run.landedSha && run.landedSha === run.integration?.headSha;
+  return run.tasks.filter((t) => t.changed?.length && !t.landed && !(integrationLanded && t.merged && run.integration!.merged.includes(t.id)));
+}
+
+/** Clean up from the panel. `discard` must name exactly the unlanded work the user agreed to lose. */
+export async function cleanFromPanel(runId: string, discard: string[]): Promise<{ cleaned: string; missing: boolean }> {
+  return await mutations.run(async () => {
+    const run = await getRun(runId);
+    if (run.tasks.some((t) => !TERMINAL.has(t.state))) throw new Error("Tasks still active. Stop them first.");
+    const unlanded = unlandedTasks(run).map((t) => t.id).sort();
+    if (JSON.stringify(unlanded) !== JSON.stringify([...discard].sort())) throw new Error("Work not landed yet: " + unlanded.join(", "));
+    const missing = !exists(run.repo);
+    await doCleanup({ runId, force: true });
+    return { cleaned: runId, missing };
+  });
+}
+
 async function doCleanup(a: { runId: string; force?: boolean; deleteLogs?: boolean }): Promise<string> {
   const run = await getRun(a.runId);
   const busy = run.tasks.filter((t) => !TERMINAL.has(t.state));
   if (busy.length && !a.force) throw new Error(`Tasks still active: ${busy.map((t) => t.id).join(", ")}. Cancel them or pass force: true.`);
-  const integrationLanded = !!run.landedSha && run.landedSha === run.integration?.headSha;
-  const unlanded = run.tasks.filter((t) => t.changed?.length && !t.landed && !(integrationLanded && t.merged && run.integration!.merged.includes(t.id)));
+  const unlanded = unlandedTasks(run);
   if (unlanded.length && !a.force) {
     throw new Error(`Work not landed yet: ${unlanded.map((t) => t.id).join(", ")}. Land it first, or pass force: true to delete those branches anyway.`);
   }
@@ -3411,6 +3446,8 @@ async function doCleanup(a: { runId: string; force?: boolean; deleteLogs?: boole
   if (run.tasks.some((t) => ACTIVE.has(t.state))) throw new Error("Workers still shutting down; retry cleanup after they stop.");
   const notes: string[] = [];
   const trees = [...run.tasks.map((t) => t.worktree), ...(run.integration ? [run.integration.worktree] : [])];
+  // The project may be gone, or on a disk that is not connected. The run's own folder can still go.
+  const present = await G.isRepo(run.repo);
   await repoLock(run.repo).run(async () => {
     for (const wt of trees) {
       if (!exists(wt)) continue;
@@ -3420,8 +3457,23 @@ async function doCleanup(a: { runId: string; force?: boolean; deleteLogs?: boole
         notes.push(`Kept ${wt}: a shared link inside it could not be removed safely.`);
         continue;
       }
-      const r = await G.git(run.repo, ["worktree", "remove", "--force", wt], { check: false });
-      if (r.code !== 0) notes.push(`git worktree remove ${wt}: ${r.stderr.trim()}`);
+      const r = present ? await G.git(run.repo, ["worktree", "remove", "--force", wt], { check: false }) : null;
+      if (r?.code === 0) continue;
+      // Git no longer knows this folder (or there is no Git to ask). It is ours, so remove it directly.
+      // The shared links are gone, and removal never follows any other link out of it.
+      if (/locked/i.test(r?.stderr ?? "") || !wt.startsWith(wtDir(run.id) + SEP)) {
+        notes.push(`git worktree remove ${wt}: ${r?.stderr.trim() ?? "outside the run's folder"}`);
+        continue;
+      }
+      try {
+        Deno.removeSync(wt, { recursive: true });
+      } catch (e) {
+        notes.push(`Could not remove ${wt}: ${(e as Error).message}`);
+      }
+    }
+    if (!present) {
+      notes.push(`The project folder ${run.repo} was not found, so any dsh/${run.id}/* branches in it were left alone.`);
+      return;
     }
     await G.git(run.repo, ["worktree", "prune"], { check: false });
     for (const b of await G.listBranches(run.repo, `dsh/${run.id}`)) await G.git(run.repo, ["branch", "-D", b], { check: false });
@@ -3440,5 +3492,5 @@ async function doCleanup(a: { runId: string; force?: boolean; deleteLogs?: boole
       Deno.removeSync(runDir(run.id), { recursive: true });
     } catch { /* gone */ }
   } else save(run, true);
-  return [`Cleaned up run ${run.id}: worktrees and dsh/${run.id}/* branches removed${a.deleteLogs ? ", logs deleted" : `; logs kept in ${runDir(run.id)}`}.`, ...notes].join("\n");
+  return [`Cleaned up run ${run.id}: worktrees${present ? ` and dsh/${run.id}/* branches` : ""} removed${a.deleteLogs ? ", logs deleted" : `; logs kept in ${runDir(run.id)}`}.`, ...notes].join("\n");
 }

@@ -1,6 +1,7 @@
 // Git plumbing for worktrees, checkpoints, integration and landing.
 // Commits made here live only on the harness's own dsh/* branches; nothing is committed to the user's branch.
 
+import { dirname } from "node:path";
 import { ensureDir, exec, exists, IS_WIN, join, normPath } from "./util.ts";
 
 export const IDENTITY = {
@@ -19,6 +20,7 @@ const SETTINGS = ["core.quotepath=off", "core.hooksPath=/dev/null", "commit.gpgS
 const PLAIN_DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short"];
 
 export async function git(cwd: string, args: string[], o: { env?: Record<string, string>; input?: string; check?: boolean } = {}) {
+  if (!exists(cwd)) throw new Error(`Project folder not found: ${cwd}. It was moved or deleted, or its disk is not connected.`);
   const r = await exec("git", [...SETTINGS, ...args], { cwd, env: { GIT_TERMINAL_PROMPT: "0", ...o.env }, input: o.input });
   if (o.check !== false && r.code !== 0) {
     throw new Error(`git ${args.slice(0, 3).join(" ")} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 1500)}`);
@@ -31,6 +33,11 @@ export async function repoRoot(path: string): Promise<string> {
   const r = await git(path, ["rev-parse", "--show-toplevel"], { check: false });
   if (r.code !== 0) throw new Error(`${path} is not inside a git repository. Run git init (and commit) first.`);
   return normPath(r.stdout);
+}
+
+/** Whether a project is still where a run left it. */
+export async function isRepo(root: string): Promise<boolean> {
+  return exists(root) && (await git(root, ["rev-parse", "--git-dir"], { check: false })).code === 0;
 }
 
 export async function headSha(root: string): Promise<string | null> {
@@ -72,7 +79,7 @@ export async function snapshot(root: string, tmpIndex: string): Promise<string> 
 }
 
 export async function worktreeAdd(root: string, path: string, branch: string, sha: string) {
-  ensureDir(join(path, ".."));
+  ensureDir(dirname(path));
   await git(root, ["worktree", "add", "-b", branch, path, sha]);
 }
 

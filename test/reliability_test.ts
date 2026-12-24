@@ -36,6 +36,7 @@ case "$p" in
   *"do: rename case"*) git mv Foo.ts foo.ts;;
   *"do: long token"*) exec >&2; printf 'start\\nAuthorization: Bearer '; printf 'tok%05d' $(seq 1 2500); echo; echo "refused"; exit 1;;
   *"do: folder needed"*) rm old.ts; mkdir docs; echo guide > docs/guide.md; echo a > a.txt;;
+  *"do: use link"*) cat deps/keep.txt > made.txt; echo used;;
   *"do: many files"*) mkdir a zz; (cd a && seq 1 2600 | xargs touch); echo x > zz/auth.ts; echo done;;
   *"do: write"*) echo new > made.txt; echo wrote;;
   *"do: long report"*) printf '%03999d' 0; printf '\\360\\237\\230\\200'; echo;;
@@ -436,15 +437,82 @@ Deno.test("anyone at the panel can stop work, only a page we opened can start it
     assert.equal(read(runId).tasks[0].attempts.length, 2);
     assert.match((await post("/tasks/t/retry", { feedback: "again" }, { "x-panel-session": key })).body.error, /连续出现两次/);
     assert.deepEqual((await post("/stop", {})).body, { stopped: [] });
+    assert.equal((await post("/clean", { discard: [] })).status, 403, "cleaning up can delete work, so it takes the key too");
 
     await H.dispatch({ repo: read(runId).repo, runId, tasks: [{ id: "long", prompt: "do: slow", files: ["x"] }] });
     assert.deepEqual((await post("/stop", {})).body, { stopped: ["long"] });
     await H.wait({ runId, timeoutSec: 20 });
     assert.equal(read(runId).tasks[1].state, "cancelled");
-    await H.cleanup({ runId, force: true });
+    assert.equal((await post("/clean", { discard: ["t"] }, { "x-panel-session": key })).status, 409, "the list must match what would be lost");
+    assert.deepEqual((await post("/clean", { discard: [] }, { "x-panel-session": key })).body, { cleaned: runId, missing: false });
+    assert(!H.panelSnapshot().runs.some((r) => r.id === runId));
   } finally {
     await P.shutdownPanel();
   }
+});
+
+Deno.test("a shared folder is there for the worker, stays out of its commit and survives cleanup", async () => {
+  const repo = await project((d) => {
+    Deno.writeTextFileSync(d + "/.gitignore", "deps/\nnested/deps/\n"); // with a slash this ignores folders, not links
+    for (const dir of ["/deps", "/nested/deps"]) {
+      Deno.mkdirSync(d + dir, { recursive: true });
+      Deno.writeTextFileSync(d + dir + "/keep.txt", "shared\n");
+    }
+  });
+  const runId = await start(repo, [{ id: "t", prompt: "do: use link", files: ["made.txt"] }], { link: ["deps", "nested/deps"], verify: "test -f nested/deps/keep.txt" });
+  const task = read(runId).tasks[0];
+  assert.equal(task.state, "done", task.error);
+  assert.deepEqual(task.changed, ["made.txt"]);
+  await H.integrate({ runId });
+  assert.match(await H.land({ runId }), /^Landed/);
+  assert.equal(Deno.readTextFileSync(repo + "/made.txt"), "shared\n");
+  await H.cleanup({ runId });
+  assert(!U.exists(task.worktree));
+  for (const dir of ["/deps", "/nested/deps"]) assert.equal(Deno.readTextFileSync(repo + dir + "/keep.txt"), "shared\n");
+});
+
+Deno.test("a run can be cleaned up after its project was deleted", async () => {
+  const repo = await project((d) => {
+    Deno.writeTextFileSync(d + "/.gitignore", "deps\n");
+    Deno.mkdirSync(d + "/deps");
+    Deno.writeTextFileSync(d + "/deps/keep.txt", "shared");
+  });
+  const deps = Deno.makeTempDirSync({ dir: home, prefix: "deps-" });
+  Deno.writeTextFileSync(deps + "/keep.txt", "shared");
+  const runId = await start(repo, [{ id: "t", prompt: "do: write", files: ["made.txt"] }], { link: ["deps"] });
+  const tree = read(runId).tasks[0].worktree;
+  if (!U.IS_WIN) Deno.symlinkSync(deps, tree + "/elsewhere"); // removal must not follow this
+  Deno.renameSync(repo, repo + "-moved"); // the shared link in the worktree now points nowhere
+  const shown = () => H.panelSnapshot().runs.find((r) => r.id === runId);
+  assert.equal(shown()!.missing, true);
+  assert.equal(shown()!.summary.code, "missing-project");
+  assert.deepEqual(shown()!.unlanded, ["t"]);
+  await assert.rejects(() => H.land({ runId, source: "t" }), /Project folder not found/);
+
+  await assert.rejects(() => H.cleanup({ runId }), /not landed yet/);
+  await assert.rejects(() => H.cleanFromPanel(runId, []), /not landed yet/);
+  assert(U.exists(tree), "nothing is removed before the user agrees");
+  assert.deepEqual(await H.cleanFromPanel(runId, ["t"]), { cleaned: runId, missing: true });
+  assert(!U.exists(tree) && !U.exists(env.DS_WORKERS_HOME + "/wt/" + runId));
+  assert.equal(shown(), undefined);
+  assert.equal(Deno.readTextFileSync(repo + "-moved/deps/keep.txt"), "shared");
+  assert.equal(Deno.readTextFileSync(deps + "/keep.txt"), "shared");
+});
+
+Deno.test("cleaning up removes a work area Git has forgotten, and the branches it still has", async () => {
+  const repo = await project();
+  const runId = await start(repo, [{ id: "a", prompt: "do: write", files: ["made.txt"] }, { id: "b", role: "research", prompt: "read" }]);
+  const [a, b] = read(runId).tasks;
+  Deno.removeSync(repo + "/.git/worktrees/a", { recursive: true });
+  assert.match(await H.cleanup({ runId, force: true }), /branches removed/);
+  assert(!U.exists(a.worktree) && !U.exists(b.worktree));
+  assert.equal((await G.listBranches(repo, "dsh/" + runId)).length, 0);
+});
+
+Deno.test("a malformed task is named as such", async () => {
+  await assert.rejects(() => H.dispatch({ repo: home, tasks: [null] as never }), /not inside a git|must be an object/);
+  const repo = await project();
+  await assert.rejects(() => H.dispatch({ repo, tasks: [null] as never }), /must be an object/);
 });
 
 Deno.test("a task whose server is gone stops counting time", async () => {
