@@ -27,6 +27,11 @@ const say = (code: string, zh: [string, string], en: [string, string], act = tru
   en: { what: en[0], next: en[1] },
 });
 
+/** A check can be a whole script. Its beginning is enough to recognize it. */
+const short = (command: string) => {
+  const line = command.trim().replace(/\s+/g, " ");
+  return line.length > 60 ? line.slice(0, 60) + "…" : line;
+};
 const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 const list = (items: string[], max = 3) =>
   items.slice(0, max).join("、") + (items.length > max ? ` 等 ${items.length} 个` : "");
@@ -46,7 +51,7 @@ const CAUSES: [string, RegExp, (engine: string) => [[string, string], [string, s
     "quota",
     /usage limit|rate.?limit|too many requests|\b429\b|quota|insufficient[ _](?:balance|credit|quota|funds)|out of credits|billing/i,
     (e) => [
-      [`${e} 的额度用完了，或者请求太频繁`, "等额度恢复后再重试，或者让助手换一个你允许的引擎。"],
+      [`${e} 的额度用完了、账单有问题，或者请求太频繁`, "先到它的账户页看一眼额度和账单。恢复后再重试，或者让助手换一个你允许的引擎。"],
       [`${e} hit a usage or rate limit`, "check quota for the reset time, then retry or switch to an engine the user approves"],
     ],
   ],
@@ -189,7 +194,7 @@ function failure(t: Task, engine: string, error: string): Advice {
   if (/^Check `/.test(error)) {
     return say(
       "check",
-      [`改完了，但检查没通过：${t.verifyResult?.command ?? t.verify ?? ""}`, "让助手把报错交给它返工，改好后会再检查一遍。"],
+      [`改完了，但检查没通过：${short(t.verifyResult?.command ?? t.verify ?? "")}`, "让助手把报错交给它返工，改好后会再检查一遍。"],
       ["finished, but its check failed", "read the check output in result, then retry with specific feedback"],
     );
   }
@@ -281,10 +286,12 @@ export function explainRun(run: Run, gate?: Gate): Advice {
   }
   const writers = tasks.filter((t) => t.changed?.length && !t.auditFor);
   if (run.landedSha && run.landedSha === I?.headSha || writers.length && writers.every((t) => t.landed) && !stuck.length) {
+    // Nobody tells us when the user commits, so this must not read like an open task forever.
     return say(
       "landed",
-      ["改动已经写进你的项目，还没有提交", "看一眼 git diff，跑一遍测试，满意了再提交。"],
-      ["landed as uncommitted changes", "let the user review and commit, then cleanup"],
+      [`改动已经写进你的项目${stuck.length ? `，但 ${names} 没有完成` : ""}`, "还没提交的话，先看一眼 git diff，跑一遍测试，满意了再提交。"],
+      [`landed as uncommitted changes${stuck.length ? `; not finished: ${stuck.map((t) => t.id).join(", ")}` : ""}`, "let the user review and commit, then cleanup"],
+      false,
     );
   }
   if (stuck.length) {

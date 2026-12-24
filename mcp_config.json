@@ -10,7 +10,8 @@
         "${PLUGIN_ROOT}/server/main.ts"
       ],
       "env": {
-        "DENO_NO_UPDATE_CHECK": "1"
+        "DENO_NO_UPDATE_CHECK": "1",
+        "DS_WORKERS_PANEL_APP": "1"
       }
     }
   }

@@ -1,6 +1,6 @@
 # Worker Orchestrator
 
-[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.13.0](CHANGELOG.md)
+[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.14.0](CHANGELOG.md)
 
 Worker Orchestrator coordinates coding and research in a local workbench. Start with a question, a paired dataset or an existing Git project. Local workers use separate worktrees and reviews are tied to specific revisions and attempts.
 
@@ -73,6 +73,8 @@ Before calling `dispatch`, use `engines` to check the local tools and confirm pr
 The panel opens on its own after `dispatch`. Each run says how far it has come and what to do next. A task that stopped says why, for example a missing sign-in, a spent quota or a failed check, and how to continue. The panel is in Chinese, and `status` gives the assistant the same information in English.
 
 Use the pop-out button (弹出独立窗口) to move the panel into a window of its own, without tabs or an address bar. The checkbox next to it (以后都用独立窗口打开) makes that the default. This needs Chrome, Edge, Brave, Chromium or Vivaldi. Otherwise the panel stays in a normal tab. The reminder button (完成时提醒我) sends a system notification when work finishes or needs you.
+
+In Antigravity the same panel also opens in the sidebar (调度与工人).
 
 Stop one task or the whole run from the panel (停止, 全部停止). Edits are kept. Retry a failed task (重试) with a sentence on what to change. A panel opened by typing its address cannot start workers and copies the request for your assistant instead.
 

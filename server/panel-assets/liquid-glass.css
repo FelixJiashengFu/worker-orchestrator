@@ -644,42 +644,32 @@
     scale: var(--tw-scale-x) var(--tw-scale-y);
   }
 }
-@media (prefers-color-scheme: dark) {
-  .dark\:border-white\/15 {
-    border-color: color-mix(in srgb, #fff 15%, transparent);
-  }
+.dark\:border-white\/15:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *) {
+  border-color: color-mix(in srgb, #fff 15%, transparent);
   @supports (color: color-mix(in lab, red, red)) {
-    .dark\:border-white\/15 {
-      border-color: color-mix(in oklab, var(--color-white) 15%, transparent);
-    }
+    border-color: color-mix(in oklab, var(--color-white) 15%, transparent);
   }
-  .dark\:border-white\/45 {
-    border-color: color-mix(in srgb, #fff 45%, transparent);
-  }
+}
+.dark\:border-white\/45:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *) {
+  border-color: color-mix(in srgb, #fff 45%, transparent);
   @supports (color: color-mix(in lab, red, red)) {
-    .dark\:border-white\/45 {
-      border-color: color-mix(in oklab, var(--color-white) 45%, transparent);
-    }
+    border-color: color-mix(in oklab, var(--color-white) 45%, transparent);
   }
-  .dark\:bg-\[\#282828\]\/\(--glass-card-tint-dark\) {
-    background-color: #282828;
-  }
+}
+.dark\:bg-\[\#282828\]\/\(--glass-card-tint-dark\):where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *) {
+  background-color: #282828;
   @supports (color: color-mix(in lab, red, red)) {
-    .dark\:bg-\[\#282828\]\/\(--glass-card-tint-dark\) {
-      background-color: color-mix(in oklab, #282828 var(--glass-card-tint-dark), transparent);
-    }
+    background-color: color-mix(in oklab, #282828 var(--glass-card-tint-dark), transparent);
   }
-  .dark\:bg-white\/10 {
-    background-color: color-mix(in srgb, #fff 10%, transparent);
-  }
+}
+.dark\:bg-white\/10:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *) {
+  background-color: color-mix(in srgb, #fff 10%, transparent);
   @supports (color: color-mix(in lab, red, red)) {
-    .dark\:bg-white\/10 {
-      background-color: color-mix(in oklab, var(--color-white) 10%, transparent);
-    }
+    background-color: color-mix(in oklab, var(--color-white) 10%, transparent);
   }
-  .dark\:text-white {
-    color: var(--color-white);
-  }
+}
+.dark\:text-white:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *) {
+  color: var(--color-white);
 }
 .\[\&_svg\]\:size-3\.5 svg {
   width: calc(var(--spacing) * 3.5);
@@ -990,6 +980,77 @@
   margin-top: 10px;
   font-size: 13px;
   color: #b91c1c;
+}
+html[data-theme="dark"] #glass-stage, html[data-theme="dark"] #glass-runs, html[data-theme="dark"] #glass-dialog {
+  color: #edf2ff;
+}
+html[data-theme="dark"] #glass-runs .lg-run-head {
+  border-bottom-color: rgba(226, 232, 240, 0.14);
+}
+html[data-theme="dark"] #glass-runs .lg-tag {
+  color: #93c5fd;
+  background: rgba(37, 99, 235, 0.24);
+}
+html[data-theme="dark"] #glass-runs .lg-tag-ok {
+  color: #86efac;
+  background: rgba(22, 163, 74, 0.24);
+}
+html[data-theme="dark"] #glass-runs .lg-repo, html[data-theme="dark"] #glass-runs .lg-rhs, html[data-theme="dark"] #glass-runs .lg-task-meta, html[data-theme="dark"] #glass-runs .lg-tlast {
+  color: #a5b4d4;
+}
+html[data-theme="dark"] #glass-runs .lg-ttitle, html[data-theme="dark"] #glass-runs .lg-tnow {
+  color: #d9e3f8;
+}
+html[data-theme="dark"] #glass-runs .lg-task {
+  border-bottom-color: rgba(226, 232, 240, 0.1);
+}
+html[data-theme="dark"] #glass-runs .lg-pill {
+  color: #86efac;
+  background: rgba(22, 163, 74, 0.24);
+}
+html[data-theme="dark"] #glass-runs .lg-terr, html[data-theme="dark"] #glass-dialog .lg-dialog-error {
+  color: #fca5a5;
+}
+html[data-theme="dark"] #glass-runs .lg-next {
+  color: #c4b5fd;
+}
+html[data-theme="dark"] #glass-dialog .lg-dialog-field {
+  color: #edf2ff;
+}
+html[data-theme="dark"] #glass-dialog .lg-dialog-input {
+  background: rgba(255, 255, 255, 0.1);
+  color: #edf2ff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+html[data-theme="dark"] #glass-dialog .lg-dialog-input option {
+  background: #161d2d;
+  color: #edf2ff;
+}
+html[data-theme="dark"] #glass-runs .lg-pill-working {
+  color: #93c5fd;
+  background: rgba(37, 99, 235, 0.24);
+}
+html[data-theme="dark"] #glass-runs .lg-pill-failed {
+  color: #fca5a5;
+  background: rgba(220, 38, 38, 0.28);
+}
+html[data-theme="dark"] #glass-runs .lg-pill-resting {
+  color: #cbd5e1;
+  background: rgba(100, 116, 139, 0.3);
+}
+html[data-theme="dark"] #glass-runs .lg-advice, html[data-theme="dark"] #glass-runs .lg-summary {
+  color: #d9e3f8;
+  background: rgba(148, 163, 184, 0.16);
+}
+html[data-theme="dark"] #glass-runs .lg-act {
+  color: #fcd9a4;
+  background: rgba(217, 119, 6, 0.2);
+}
+html[data-theme="dark"] #glass-runs .lg-terr {
+  color: #a5b4d4;
+}
+html[data-theme="dark"] #glass-runs .lg-example {
+  color: #edf2ff;
 }
 @property --tw-rotate-x {
   syntax: "*";

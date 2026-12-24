@@ -447,6 +447,20 @@ Deno.test("anyone at the panel can stop work, only a page we opened can start it
   }
 });
 
+Deno.test("a task whose server is gone stops counting time", async () => {
+  const at = Date.now() - 600_000;
+  Deno.mkdirSync(env.DS_WORKERS_HOME + "/runs/orphan", { recursive: true });
+  Deno.writeTextFileSync(env.DS_WORKERS_HOME + "/runs/orphan/run.json", JSON.stringify({
+    id: "orphan", repo: "/x", createdAt: at, baseSha: "a", baseLabel: "HEAD", link: [], allowedTools: [], permissionMode: "acceptEdits", maxParallel: 1,
+    tasks: [{ id: "t", title: "t", prompt: "p", files: [], engine: "plain", model: "", effort: "max", timeoutMin: 30, branch: "b", worktree: "/w",
+      baseSha: "a", state: "running", attempts: [{ n: 1, startedAt: at }], progress: { turns: 1, tools: 0, at: at + 60_000 } }],
+  }));
+  await H.status({ runId: "orphan" });
+  const task = H.panelSnapshot().runs.find((r) => r.id === "orphan")!.tasks[0];
+  assert.equal(task.state, "interrupted");
+  assert.equal(task.elapsedMs, 60_000);
+});
+
 Deno.test("invalid requests get an answer, notifications do not, versions are negotiated", async () => {
   const c = client();
   const init = (protocolVersion: string) => c.request("initialize", { protocolVersion }).reply

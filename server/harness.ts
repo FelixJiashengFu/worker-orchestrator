@@ -369,6 +369,8 @@ async function adopt(run: Run): Promise<boolean> {
       t.state = "interrupted";
       publish(run, t);
       t.error = "The harness restarted while this task was queued or running. Use retry to continue it.";
+      const last = t.attempts.at(-1);
+      if (last) last.endedAt ??= t.progress.at ?? last.startedAt; // or its clock would run on forever
       if (run.workflow) {
         t.finishedAt = Date.now();
         capture(t, t.attempts.length, t.queuedAt ?? Date.now(), 0);

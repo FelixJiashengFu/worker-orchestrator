@@ -6,11 +6,12 @@
   "description": "Isolated build-time React 19 island that renders the upstream Liquid Glass GlassCard as the worker panel overview. Built output is checked in under server/panel-assets/; there are no runtime Node dependencies.",
   "scripts": {
     "fetch": "node scripts/fetch-upstream.mjs",
-    "build": "vite build && tailwindcss -i src/glass.css -o ../server/panel-assets/liquid-glass.css",
+    "build": "vite build && vite build --config vite.bridge.config.ts && tailwindcss -i src/glass.css -o ../server/panel-assets/liquid-glass.css",
     "typecheck": "tsc --noEmit",
     "verify": "node scripts/verify.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/ext-apps": "2.2.0",
     "@ui-sdk/core": "0.1.0-beta.13",
     "@ui-sdk/react": "0.1.0-beta.13",
     "react": "19.3.1",

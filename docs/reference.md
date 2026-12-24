@@ -116,6 +116,10 @@ flowchart TD
 - 重试需要由插件打开的面板。直接输入网址打开的页面没有启动工人的权限，「复制给助手」会生成一句可以直接发送的话。
 - 从面板重试的任务由提供面板的服务运行，那个会话关闭时任务会中断。研究课题、云端任务和最终审核请在各自的入口重试。
 
+### 嵌在宿主里的面板
+
+支持 MCP Apps 的宿主可以把面板直接显示在自己的侧栏里，目前在 Antigravity 的规范下实现。内容和按钮与网页版相同，数据经由宿主的 MCP 连接传递，不需要打开端口。宿主声明支持 `io.modelcontextprotocol/ui`，或设置 `DS_WORKERS_PANEL_APP=1` 时，会多出 `panel` 和仅供面板使用的 `panel_request` 两个工具。其他宿主的工具列表不变。侧栏里没有「完成时提醒我」和研究工作台入口。
+
 ### 独立窗口与提醒
 
 「弹出独立窗口」使用 Chrome、Edge、Brave、Chromium 或 Vivaldi 的应用模式，不需要另外安装。勾选「以后都用独立窗口打开」会记在 `DS_WORKERS_HOME/preferences.json`，对 `dispatch` 自动打开的面板和 `deno task studio --open` 都有效。没有这些浏览器时退回标签页。Safari 和 Firefox 不支持这种窗口。
@@ -156,6 +160,7 @@ flowchart TD
 | `DS_WORKERS_PANEL=0` | 完全关掉面板服务 |
 | `DS_WORKERS_PANEL_OPEN=0` | 服务照常提供，但 `dispatch` 时不自动打开 |
 | `DS_WORKERS_PANEL_OPEN=window` 或 `browser` | 固定用独立窗口或标签页打开，优先于页面上的选择 |
+| `DS_WORKERS_PANEL_APP=1` | 提供嵌在宿主里的面板。Antigravity 插件已默认开启 |
 | `DS_WORKERS_PANEL_PORT=<端口>` | 固定端口（默认 `37421`）。共用同一状态目录的面板已在运行时复用它。端口被其他程序占用时改用空闲端口，以 `dispatch` 返回的地址为准 |
 
 ## 用法
