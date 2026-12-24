@@ -1,6 +1,6 @@
 # Worker Orchestrator
 
-[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.12.0](CHANGELOG.md)
+[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.13.0](CHANGELOG.md)
 
 Worker Orchestrator coordinates coding and research in a local workbench. Start with a question, a paired dataset or an existing Git project. Local workers use separate worktrees and reviews are tied to specific revisions and attempts.
 

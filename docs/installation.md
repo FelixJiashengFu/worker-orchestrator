@@ -6,7 +6,7 @@
 
 ## 需要什么
 
-0.12.0 内置[研究工作台](research.md)和[数学研究](mathematics.md)。研究设计与配对计算使用 Deno 和随包提供的 Wasm。数学页按需启动 Node.js 22.19+（22.x）或 24+。实际启动数学成员还需要已登录的 Codex CLI。数学内核随插件交付，无需另装数学插件。
+0.13.0 内置[研究工作台](research.md)和[数学研究](mathematics.md)。研究设计与配对计算使用 Deno 和随包提供的 Wasm。数学页按需启动 Node.js 22.19+（22.x）或 24+。实际启动数学成员还需要已登录的 Codex CLI。数学内核随插件交付，无需另装数学插件。
 
 0.11.0 新增[风险调度、经验库与最终验收](workflow.md)。[连接指南](bridge.md)介绍 Hub、额度和云端使用。Hub 和云端会话需要 Deno 2.7+。额度检测按需启用。
 
@@ -153,9 +153,9 @@ codex plugin list --marketplace deepseek-harness
 codex mcp get harness
 ```
 
-若已显示 `0.12.0`、`installed, enabled`，且 `harness` 的工作目录为新版缓存，更新就已完成。只在仍未安装或仍指向旧版时使用 `codex plugin add deepseek-harness@deepseek-harness`。Windows 下重复安装同一版本可能因运行中的目录被占用而报缓存备份失败，先核对实际版本与路径。
+若已显示 `0.13.0`、`installed, enabled`，且 `harness` 的工作目录为新版缓存，更新就已完成。只在仍未安装或仍指向旧版时使用 `codex plugin add deepseek-harness@deepseek-harness`。Windows 下重复安装同一版本可能因运行中的目录被占用而报缓存备份失败，先核对实际版本与路径。
 
-其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.12.0 started`。确认 `math`、`sources` 和 `research` 都能列出。使用 [Hub](bridge.md#本机-hub) 时，一并重启同版本的服务。
+其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.13.0 started`。确认 `math`、`sources` 和 `research` 都能列出。使用 [Hub](bridge.md#本机-hub) 时，一并重启同版本的服务。
 
 以下提示仅做预演，预期先显示两个并行任务，再由一名负责人汇总。
 

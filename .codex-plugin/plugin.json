@@ -1,6 +1,6 @@
 {
   "name": "deepseek-harness",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Coordinate coding and research in Git worktrees. Compare paired experiments, draft reviewed papers and verify integration commits with CI and runtime checks.",
   "author": {
     "name": "Jiasheng Fu",
