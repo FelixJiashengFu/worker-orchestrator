@@ -441,7 +441,7 @@ const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 // Tool calls still running, by request id. A client that gives up on a call (Esc in most hosts) says
 // so; without this an abandoned wait would later mark results as read that nobody ever saw.
-const calls = new Map<string | number, { name: string; stop: AbortController }>();
+const calls = new Map<string | number, { waits: boolean; stop: AbortController }>();
 
 // deno-lint-ignore no-explicit-any
 async function handle(msg: any) {
@@ -468,7 +468,8 @@ async function handle(msg: any) {
       case "tools/call": {
         const { name, arguments: args, _meta } = msg.params ?? {};
         const stop = new AbortController();
-        if (isRequest) calls.set(msg.id, { name, stop });
+        const waits = name === "wait" || (name === "cloud" && args?.action === "wait");
+        if (isRequest) calls.set(msg.id, { waits, stop });
         try {
           const text = await callTool(name, args ?? {}, _meta?.progressToken, stop.signal);
           if (stop.signal.aborted) return;
@@ -569,7 +570,7 @@ async function main() {
   if (buf.trim()) dispatchLine(buf);
   // The host is gone. Finish the work it asked for, but don't sit out a wait (up to an hour) that
   // nobody reads. Without a Hub this server also owns the workers, and they stop with it.
-  for (const call of calls.values()) if (call.name === "wait") call.stop.abort();
+  for (const call of calls.values()) if (call.waits) call.stop.abort();
   await Promise.allSettled(pending);
   // A proxy only owns its stdio connection. Hub tasks outlive any one client.
   log("stdin closed; shutting down");

@@ -263,11 +263,15 @@ Deno.test("a rejected follow-up keeps the finished answer", async () => {
   const { cloudId } = await startCloud(target, "cursor", "first");
   assert.equal((await pollCloud(cloudId, Date.now())).output, "paid report");
   refuse = true;
-  await assert.rejects(() => cloud({ action: "followup", cloudId, prompt: "more", allowCloud: true }), /earlier result is unchanged/);
+  await assert.rejects(
+    () => cloud({ action: "followup", cloudId, prompt: "more", model: "mistyped", allowCloud: true }),
+    /earlier result is unchanged/,
+  );
   const kept = JSON.parse(receipt(cloudId));
   assert.equal(kept.state, "finished");
   assert.equal(kept.output, "paid report");
   assert.equal(kept.runId, run.id);
+  assert.equal(kept.model, undefined, "a refused model must not stick");
 });
 
 Deno.test("cancelling gets through while someone else is polling", async () => {

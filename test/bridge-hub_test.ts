@@ -210,7 +210,8 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
     stopped = true;
     assert(ready());
     env.DS_WORKERS_HUB = "auto";
-    assert.match(await proxy("result", { runId: id }), /fixture false deny/);
+    const together = await Promise.all([1, 2, 3].map(() => proxy("result", { runId: id })));
+    for (const text of together) assert.match(text, /fixture false deny/);
     assert(!ready());
   } finally {
     if (!stopped) {

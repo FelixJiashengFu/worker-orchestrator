@@ -300,9 +300,8 @@ async function refresh(r: Receipt, signal?: AbortSignal) {
   save(r);
 }
 
-async function submit(r: Receipt, prompt: string, input: Partial<Destination>, followup: boolean) {
+async function submit(r: Receipt, prompt: string, input: Partial<Destination>, followup: boolean, before = structuredClone(r)) {
   const { cursor, request, resource } = client(r);
-  const before = structuredClone(r);
   if (followup && !cursor) {
     r.priorEvents = [...(await devinMessages(r)).keys()];
     r.pendingReply = true;
@@ -413,12 +412,13 @@ export async function followCloud(cloudId: string, prompt: string, model?: strin
     if (!r.remoteId || !["finished", "waiting", "failed"].includes(r.state)) {
       throw new Error("Cloud session is busy, cancelled or unconfirmed. Check status first.");
     }
+    const before = structuredClone(r); // a refused follow-up must not leave its model behind either
     if (model && model !== r.model) {
       if (r.provider === "devin") throw new Error("Use a new Devin session to change mode");
       validateCloud(r.provider, { ...r, allowCloud: true }, model);
       r.model = model;
     }
-    return await submit(r, prompt, {}, true);
+    return await submit(r, prompt, {}, true, before);
   });
 }
 
@@ -437,7 +437,7 @@ export async function cancelCloud(cloudId: string) {
     r.detail = cursor ? "CANCELLED" : "session_terminated";
     save(r);
     return ticket(r);
-  }, 25_000);
+  }, 60_000); // one status check can take several provider requests
 }
 
 export async function pollCloud(cloudId: string, until: number, signal?: AbortSignal, progress?: (t: Ticket) => void) {

@@ -34,6 +34,8 @@ case "$p" in
   *"do: through link"*) rm shared; mkdir shared; echo planted > shared/evil.txt;;
   *"do: plain mode"*) chmod 644 run.sh;;
   *"do: rename case"*) git mv Foo.ts foo.ts;;
+  *"do: long token"*) exec >&2; printf 'start\\nAuthorization: Bearer '; printf 'tok%05d' $(seq 1 2500); echo; echo "refused"; exit 1;;
+  *"do: folder needed"*) rm old.ts; mkdir docs; echo guide > docs/guide.md; echo a > a.txt;;
   *"do: many files"*) mkdir a zz; (cd a && seq 1 2600 | xargs touch); echo x > zz/auth.ts; echo done;;
   *"do: write"*) echo new > made.txt; echo wrote;;
   *"do: long report"*) printf '%03999d' 0; printf '\\360\\237\\230\\200'; echo;;
@@ -172,6 +174,34 @@ Deno.test("landing can turn a folder into a file, and stops when something of th
   await H.cleanup({ runId: second, force: true });
 });
 
+Deno.test("a file of the user's where a folder is needed is a conflict, and the rest still lands", async () => {
+  const repo = await project((d) => Deno.writeTextFileSync(d + "/old.ts", "old\n"));
+  const runId = await start(repo, [{ id: "t", prompt: "do: folder needed" }]);
+  Deno.writeTextFileSync(repo + "/docs", "my own notes");
+  for (const dryRun of [true, false]) {
+    assert.match(await H.land({ runId, source: "t", dryRun }), /D old\.ts[\s\S]*A a\.txt[\s\S]*docs\/guide\.md: your file docs is/);
+    assert.equal(U.exists(repo + "/old.ts"), dryRun);
+  }
+  assert.equal(Deno.readTextFileSync(repo + "/docs"), "my own notes");
+  assert.equal(Deno.readTextFileSync(repo + "/docs.harness-incoming/guide.md"), "guide\n");
+  await H.cleanup({ runId, force: true });
+});
+
+Deno.test("slow handling of output never costs any of it", async () => {
+  const encoder = new TextEncoder();
+  const pipes = new U.Pipes();
+  let text = "", control!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(c) { control = c; } });
+  const reading = pipes.read(stream, async (chunk) => {
+    await new Promise((r) => setTimeout(r, 1200)); // longer than the quiet spell
+    text += new TextDecoder().decode(chunk);
+  });
+  for (const part of ["one ", "two ", "three"]) control.enqueue(encoder.encode(part));
+  await pipes.settle(Promise.resolve()); // never closed: a leftover process holds the pipe
+  await reading;
+  assert.equal(text, "one two three");
+});
+
 Deno.test({
   name: "landing never writes through a symlink, and carries file modes both ways",
   ...posix,
@@ -231,6 +261,14 @@ Deno.test("a failed worker says why in plain words, without credentials", async 
   await H.cleanup({ runId, force: true });
 });
 
+Deno.test("half a credential from a cut line does not reach the record", async () => {
+  const runId = await start(await project(), [{ id: "t", prompt: "do: long token" }]);
+  const saved = Deno.readTextFileSync(env.DS_WORKERS_HOME + "/runs/" + runId + "/run.json");
+  assert(!/tok\d{5}/.test(saved));
+  assert.equal(read(runId).tasks[0].attempts[0].stderr, "refused");
+  await H.cleanup({ runId, force: true });
+});
+
 const attempt = (over: Partial<Task>): Task =>
   ({ id: "t", files: [], attempts: [], outcomes: [], worktree: "/w", state: "failed", ...over }) as unknown as Task;
 const record = (t: Task, over: Partial<Task>) => {
@@ -257,6 +295,15 @@ Deno.test("only the same failure counts as a repeat", () => {
   record(review, { ...revise, pins: pins("v1") });
   assert.equal(record(review, { ...revise, pins: pins("v2") }), 1, "a new verdict on changed code is not a repeat");
   assert.equal(record(review, { ...revise, pins: pins("v2") }), 2);
+  assert.equal(record(review, { error: "Worker exited with code 139 and no result.", pins: pins("v2") }), 1, "a crash is no verdict");
+
+  const http = attempt({});
+  record(http, check("npm test", "HTTP error (404)"));
+  assert.equal(record(http, check("npm test", "HTTP error (500)")), 1);
+
+  const named = attempt({ id: "balance" });
+  record(named, { error: "Worker exited with code 139 and no result. See /runs/0429-1200-ab/balance.stderr.txt" });
+  assert.equal(named.outcomes![0].kind, "worker", "a task's name does not make its crash a billing problem");
 });
 
 Deno.test("a provider outage does not mark a file as risky, repeated test failures do", async () => {
@@ -350,7 +397,7 @@ Deno.test("the panel stops a task another server is running, but not a later att
   };
   await until(() => read(runId).tasks[0].state === "running");
   const note = env.DS_WORKERS_HOME + "/runs/" + runId + "/slow.stop";
-  Deno.writeTextFileSync(note, "7"); // meant for some other attempt
+  Deno.writeTextFileSync(note, String(read(runId).tasks[0].queuedAt! - 1)); // meant for an earlier try
   await until(() => !U.exists(note));
   assert.equal(read(runId).tasks[0].state, "running");
   assert.deepEqual(await H.stopFromPanel(runId, "slow"), { stopped: ["slow"] });
@@ -372,7 +419,7 @@ Deno.test("anyone at the panel can stop work, only a page we opened can start it
         method: "POST",
         headers: { "content-type": "application/json", origin: baseUrl.slice(0, -1), ...headers },
         body: JSON.stringify(body),
-      }).then(async (r) => ({ status: r.status, body: await r.json() }));
+      }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
     const shown = () => H.panelSnapshot().runs.find((r) => r.id === runId)!.tasks[0];
     assert.equal(shown().canRetry, true);
     assert.match(shown().advice!.next, /点「重试」/);
@@ -380,6 +427,7 @@ Deno.test("anyone at the panel can stop work, only a page we opened can start it
     assert(!page.includes(key), "the page must not hand out the key");
 
     assert.equal((await post("/tasks/t/retry", { feedback: "again" })).status, 403);
+    for (const path of ["/tasks/t/RETRY", "/tasks/t/Stop"]) assert.notEqual((await post(path, { feedback: "again" })).status, 200);
     assert.equal((await post("/tasks/t/retry", { feedback: "again" }, { "x-panel-session": key, origin: "http://evil.example" })).status, 403);
     assert.match((await post("/tasks/t/retry", { feedback: " " }, { "x-panel-session": key })).body.error, /想让它怎么改/);
     assert.equal(read(runId).tasks[0].attempts.length, 1);

@@ -66,13 +66,12 @@ import {
   log,
   museEffort,
   Mutex,
+  Pipes,
   positiveEnvInt,
-  readStream,
   redact,
   resolveWorkerModel,
   sandboxOn,
   type SandboxSetting,
-  settlePipes,
   shellArgs,
   stopGroup,
   Tail,
@@ -491,7 +490,8 @@ function panelRetryable(run: Run, t: Task): boolean {
 }
 
 // The server showing the panel is often not the one running the workers. Leave the owner a note
-// naming the attempt, so a late note can never stop a newer one.
+// saying which queueing it is about, so a late note can never stop a later retry.
+const stopKey = (t: Task) => String(t.queuedAt ?? 0);
 const stopNote = (runId: string, taskId: string) => join(runDir(runId), `${taskId}.stop`);
 let stopWatch: ReturnType<typeof setInterval> | undefined;
 let stopScan = false;
@@ -514,14 +514,14 @@ async function readStopNotes() {
       const hit: string[] = [];
       for (const t of run.tasks) {
         if (TERMINAL.has(t.state)) continue;
-        let attempt: string;
+        let key: string;
         try {
-          attempt = Deno.readTextFileSync(stopNote(run.id, t.id));
+          key = Deno.readTextFileSync(stopNote(run.id, t.id));
           Deno.removeSync(stopNote(run.id, t.id));
         } catch {
           continue;
         }
-        if (attempt === String(t.attempts.length)) hit.push(t.id);
+        if (key === stopKey(t)) hit.push(t.id);
       }
       if (hit.length) await cancel({ runId: run.id, taskIds: hit });
     }
@@ -549,7 +549,7 @@ export async function stopFromPanel(runId: string, taskId?: string): Promise<{ s
   if (!ids.length) return { stopped: [] };
   if (mine) await cancel({ runId, taskIds: ids });
   else if (await ownerAlive(run!.owner)) {
-    for (const t of tasks) Deno.writeTextFileSync(stopNote(runId, t.id), String(t.attempts.length), { mode: 0o600 });
+    for (const t of tasks) Deno.writeTextFileSync(stopNote(runId, t.id), stopKey(t), { mode: 0o600 });
   } else await getRun(runId); // the owner is gone: taking the run over marks its tasks as interrupted
   return { stopped: ids };
 }
@@ -1778,7 +1778,7 @@ async function runWorker(run: Run, t: Task) {
       off += n;
     }
   };
-  const errors = new Tail(2000);
+  const errors = new Tail(16_000);
   let logFile: Deno.FsFile | null = null;
   let errFile: Deno.FsFile | null = null;
   let status: Deno.CommandStatus;
@@ -1793,8 +1793,7 @@ async function runWorker(run: Run, t: Task) {
     } catch (e) {
       log("stderr log open failed", run.id, t.id, String(e));
     }
-    const stop = new AbortController();
-    let last = 0;
+    const pipes = new Pipes();
     // One event in an unexpected shape must not stop the reader: a worker whose pipe is full hangs.
     const onLine = (line: string) => {
       try { launch.onLine(line); } catch (e) { log("unreadable worker event", run.id, t.id, String(e)); }
@@ -1803,8 +1802,7 @@ async function runWorker(run: Run, t: Task) {
       const dec = new TextDecoder();
       let buf = "";
       let logOk = !!logFile;
-      await readStream(child.stdout, async (chunk) => {
-        last = Date.now();
+      await pipes.read(child.stdout, async (chunk) => {
         if (logOk) {
           try { await writeAll(logFile, chunk); } catch { logOk = false; }
         }
@@ -1814,18 +1812,18 @@ async function runWorker(run: Run, t: Task) {
           onLine(buf.slice(0, i));
           buf = buf.slice(i + 1);
         }
-      }, stop.signal);
+      });
       if (buf.trim()) onLine(buf);
     })();
     let errOk = !!errFile;
-    const readErr = readStream(child.stderr, async (chunk) => {
-      last = Date.now();
+    const readErr = pipes.read(child.stderr, async (chunk) => {
       errors.push(chunk);
       if (errOk) {
         try { await writeAll(errFile, chunk); } catch { errOk = false; }
       }
-    }, stop.signal);
-    await settlePipes(child.status, Promise.allSettled([readOut, readErr]), () => last, stop);
+    });
+    await pipes.settle(child.status);
+    await Promise.allSettled([readOut, readErr]);
     status = await child.status;
     stopGroup(child.pid);
   } finally {
@@ -1838,7 +1836,7 @@ async function runWorker(run: Run, t: Task) {
   a.endedAt = Date.now();
   a.exitCode = status.code;
   if (status.code !== 0 || a.isError) {
-    a.stderr = redact(tailText(new TextDecoder().decode(errors.bytes()), 6, 600)) || undefined;
+    a.stderr = tailText(redact(errors.wholeLines()), 6, 600) || undefined; // hide first, then shorten
   }
   t.state = "finishing";
   if (t.timedOut) t.error = `Timed out after ${t.timeoutMin} min; partial work is kept on the branch.`;
@@ -3167,11 +3165,14 @@ function lstat(path: string): Deno.FileInfo | null {
   }
 }
 
-function symlinkAbove(root: string, path: string): string | null {
+/** The first thing above a path that is no folder, apart from files this landing removes. */
+function notFolderAbove(root: string, path: string, removed: Set<string>): { path: string; symlink: boolean } | null {
   const parts = path.split("/").slice(0, -1);
   for (let i = 1; i <= parts.length; i++) {
     const folder = parts.slice(0, i).join("/");
-    if (lstat(join(root, folder))?.isSymlink) return folder;
+    const st = lstat(join(root, folder));
+    if (!st || removed.has(join(root, folder))) return null;
+    if (!st.isDirectory) return { path: folder, symlink: st.isSymlink };
   }
   return null;
 }
@@ -3270,24 +3271,34 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
       Deno.writeFileSync(target, await G.catFiltered(root, to, path));
     };
     let k = 0;
-    for (const c of changes) {
+    const apply = async (c: G.Change) => {
       const abs = join(root, c.path);
       if (c.oldMode === "160000" || c.newMode === "160000" || c.oldMode === "120000" || c.newMode === "120000") {
         skipped.push(`${c.path} (submodule or symlink: apply by hand)`);
-        continue;
+        return;
       }
       // Git refuses to write "beyond a symbolic link" and so do we: the target may be outside the project.
-      const link = symlinkAbove(root, c.path);
-      if (link) {
-        skipped.push(`${c.path} (${link} is a symlink in your working tree, so this would write to where it points: apply by hand)`);
-        continue;
+      const above = notFolderAbove(root, c.path, removed);
+      if (above?.symlink) {
+        skipped.push(`${c.path} (${above.path} is a symlink in your working tree, so this would write to where it points: apply by hand)`);
+        return;
+      }
+      if (above && c.newBlob) {
+        // Its folder cannot exist, so the copy goes next to the file that is in the way.
+        const copy = above.path + ".harness-incoming" + c.path.slice(above.path.length);
+        conflicts.push(`${c.path}: your file ${above.path} is where this needs a folder; the harness version is at ${copy}`);
+        if (!a.dryRun) {
+          ensureDir(dirname(join(root, copy)));
+          Deno.writeFileSync(join(root, copy), await G.catFiltered(root, to, c.path));
+        }
+        return;
       }
       const cur = renamedCase.has(c.path.toLowerCase()) ? null : current.get(c.path) ?? null;
       const inTheWay = !cur && !renamedCase.has(c.path.toLowerCase()) ? occupied(abs, removed) : null;
       if (inTheWay && c.newBlob) {
         conflicts.push(`${c.path}: ${inTheWay} with this name is in the way; the harness version is at ${c.path}.harness-incoming`);
         await incoming(c.path);
-        continue;
+        return;
       }
       const curBytes = cur ? Deno.readFileSync(abs) : null;
       if (cur === c.oldBlob) {
@@ -3320,7 +3331,7 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
         if (sides.some(isBinary)) {
           conflicts.push(`${c.path}: binary file changed on both sides; the harness version is at ${c.path}.harness-incoming`);
           await incoming(c.path);
-          continue;
+          return;
         }
         const files = ["ours", "base", "theirs"].map((n) => join(tmp, `${n}-${k}`));
         k++;
@@ -3329,7 +3340,7 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
         if (r.code < 0 || r.code >= 128) {
           conflicts.push(`${c.path}: git merge-file failed (${r.stderr.trim()}); the harness version is at ${c.path}.harness-incoming`);
           await incoming(c.path);
-          continue;
+          return;
         }
         if (!a.dryRun) {
           Deno.writeFileSync(abs, withEol(r.bytes, eolOf(curBytes)));
@@ -3341,6 +3352,14 @@ async function doLand(a: { runId: string; source?: string; dryRun?: boolean }): 
         const why = !cur ? "deleted in the working tree" : !c.oldBlob ? "also created in the working tree" : "deleted by the harness but edited in the working tree";
         conflicts.push(`${c.path}: ${why}${c.newBlob ? `; the harness version is at ${c.path}.harness-incoming` : ""}`);
         if (c.newBlob) await incoming(c.path);
+      }
+    };
+    for (const c of changes) {
+      try {
+        await apply(c);
+      } catch (e) {
+        // A read-only or locked file. Say so and go on: stopping here would hide what already changed.
+        conflicts.push(`${c.path}: could not be written (${(e as Error).message})`);
       }
     }
     try {

@@ -67,9 +67,14 @@ function hubAlive() {
   if (!exists(discovery)) return false;
   try {
     using lock = Deno.openSync(join(dir, "hub.lock"), { create: true, write: true, read: true, mode: 0o600 });
-    if (typeof lock.tryLockSync !== "function" || !lock.tryLockSync(true)) return true;
-    Deno.removeSync(discovery);
-    log("Removed the address of a Hub that is no longer running");
+    // Shared: several sessions may check at once, but only a living Hub holds the lock exclusively.
+    if (typeof lock.tryLockSync !== "function" || !lock.tryLockSync(false)) return true;
+    try {
+      Deno.removeSync(discovery);
+      log("Removed the address of a Hub that is no longer running");
+    } catch (e) {
+      if (!(e instanceof Deno.errors.NotFound)) throw e; // another session was faster
+    }
     return false;
   } catch {
     return true; // let connect() report what is wrong

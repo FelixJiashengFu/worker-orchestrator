@@ -82,7 +82,7 @@ export const controlPage = "#session=" + CONTROL_KEY;
 async function taskAction(req: Request, url: URL, runId: string, taskId: string | undefined, action: string): Promise<Response> {
   const rejected = rejectForeign(req, url, "POST");
   if (rejected) return rejected;
-  if (action === "retry" && req.headers.get("X-Panel-Session") !== CONTROL_KEY) {
+  if (action !== "stop" && req.headers.get("X-Panel-Session") !== CONTROL_KEY) {
     return settingsError(403, "这个页面只能查看和停止。请点「复制给助手」，把要求发给助手。");
   }
   try {
@@ -191,7 +191,7 @@ function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
   if (url.pathname === "/api/window") return windowSettings(req, url);
-  const action = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,79})(?:\/tasks\/([a-z0-9][a-z0-9_-]{0,39}))?\/(stop|retry)$/i.exec(url.pathname);
+  const action = /^\/api\/runs\/([A-Za-z0-9][\w-]{0,79})(?:\/tasks\/([A-Za-z0-9][\w-]{0,39}))?\/(stop|retry)$/.exec(url.pathname);
   if (action && (action[2] || action[3] === "stop")) return taskAction(req, url, action[1], action[2], action[3]);
   if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
   const visit = visitHandler(url.pathname);

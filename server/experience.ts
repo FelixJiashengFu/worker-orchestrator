@@ -76,8 +76,9 @@ export interface Retrospective {
 type Scope = { files?: string[]; role?: string; id: string };
 
 export const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
-// The provider or this computer was unavailable. Useful as advice, but no sign of risky code.
-const OUTAGES = new Set<Failure>(["quota", "protocol", "interrupted"]);
+// A spent allowance or a closed session. Useful as advice, but no sign of risky code. Keep this list
+// to causes that cannot be mistaken for a crash: whatever is on it no longer raises the risk.
+const OUTAGES = new Set<Failure>(["quota", "interrupted"]);
 const failure = (v: unknown): v is Failure => typeof v === "string" && Object.hasOwn(advice, v);
 const enabled = () => Deno.env.get("DS_WORKERS_LESSONS") !== "off";
 
@@ -86,13 +87,14 @@ function category(t: Task, ran: boolean): Outcome["kind"] {
   if (t.state === "cancelled") return "cancelled";
   if (t.state === "timeout") return "timeout";
   if (t.state === "interrupted") return "interrupted";
-  const message = t.error ?? "";
+  // The path of the log contains the run and task ids, which are only names.
+  const message = (t.error ?? "").replace(/ See .*\.stderr\.txt$/, "");
   // Judge by which step failed first. Error texts quote the check command, and a test named
   // scope.test.ts or a crate called balance says nothing about the cause.
   if (/^Files outside scope|report-only task changed/i.test(message)) return "scope";
   if (t.verifyResult?.ok === false) return "verify";
   if (/scope/i.test(message)) return "scope";
-  if (/quota|balance|429|exhausted/i.test(message)) return "quota";
+  if (/\bquota\b|insufficient[ _](?:balance|credit|funds)|\b429\b|rate.?limit|usage limit|resource.?exhausted/i.test(message)) return "quota";
   if (/conflict|stale (input|dependency)/i.test(message)) return "conflict";
   if (/setup command/i.test(message) || !ran) return "setup";
   if (t.role === "review") return "review";
@@ -108,7 +110,7 @@ export function capture(t: Task, before: number, start: number, setupMs: number)
       if (wt) out = out.split(wt).join("<worktree>");
     }
     return out.replace(/\b[0-9a-f]{32,64}\b/gi, "<id>").replace(/\b\d+(\.\d+)? ?(ms|s)\b/g, "<duration>")
-      .replace(/\b\d{1,2}:\d{2}:\d{2}\b/g, "<time>").replace(/\(\d{3,}\)/g, "(<id>)").trim().slice(-512);
+      .replace(/\b\d{1,2}:\d{2}:\d{2}\b/g, "<time>").replace(/(thread '[^']*' )\(\d+\)/g, "$1(<id>)").trim().slice(-512);
   };
   const check = t.verifyResult;
   const hint = kind === "verify"
@@ -116,7 +118,7 @@ export function capture(t: Task, before: number, start: number, setupMs: number)
     : kind === "timeout"
     ? [t.engine]
     : kind === "review"
-    ? [t.pins] // a new verdict on changed code is not the same failure again
+    ? [t.pins, current?.exitCode, normalize(t.error ?? "")] // a new verdict on changed code is not a repeat
     : [current?.exitCode, normalize(t.error ?? "")];
   const record: Outcome = {
     kind,

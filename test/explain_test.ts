@@ -40,6 +40,13 @@ Deno.test("each way to stop has its own reason and next step", () => {
     assert.match(advice.zh.what + advice.zh.next, /\p{Script=Han}/u);
   }
   assert.match(explainTask(failed("Segmentation fault"), "Codex CLI")!.zh.what, /Segmentation fault/);
+  // Names in paths and topics in a report are not causes.
+  const crash = task({
+    id: "rate-limit", worktree: "/wt/r/rate-limit", state: "failed",
+    error: "Worker exited with code 139 and no result. See /runs/r/rate-limit.stderr.txt",
+    attempts: [{ n: 1, startedAt: 1, exitCode: 139, stderr: "at /wt/r/rate-limit/a.ts", resultText: "Please log in first, then run the login tests." }],
+  });
+  assert.equal(explainTask(crash, "x")!.code, "worker");
   assert.match(explainTask(cases[8][0], "x")!.zh.next, /先修好 base/);
 });
 
@@ -64,9 +71,13 @@ Deno.test("a run says whose move it is, from start to landing", () => {
   assert.equal(many.zh.what, "a、b、c 等 4 个没有完成");
   assert.equal(code(run([task({ state: "done", role: "research" })])), "reports");
   assert.equal(code(run([done()])), "integrate");
-  const integration = { merged: ["t"], headSha: "h" } as Run["integration"];
+  const integration = { merged: ["t"], headSha: "h", verifyResult: { ok: true } } as Run["integration"];
   const merged = [done({ merged: true })];
   assert.equal(code(run(merged, { integration })), "land");
+  assert.equal(code(run(merged, { integration: { ...integration!, verifyResult: undefined } })), "unchecked", "nothing was checked");
+  const half = [done({ id: "a", landed: true }), done({ id: "b" })];
+  assert.equal(code(run(half)), "integrate", "one of two changes is still outside the project");
+  assert.equal(code(run([half[0]])), "landed");
   const pending = explainRun(run(merged, { integration, requireAcceptance: true }), { missing: ["ci"] });
   assert.match(pending.zh.what, /还差：CI/);
   assert.equal(code(run(merged, { integration: { ...integration!, conflict: { taskId: "t", files: ["a"] } } })), "conflict");
@@ -84,6 +95,9 @@ Deno.test("workbench errors are in Chinese and keep unknown messages searchable"
 Deno.test("credentials are hidden, ordinary words are not", () => {
   const out = redact("key sk-abcdefghijklmnop Bearer abc.def api_key=12345 on task-scheduler-refactor npm_config_registry");
   for (const secret of ["abcdefghijklmnop", "abc.def", "12345"]) assert(!out.includes(secret), out);
+  const more = redact("unable to access 'https://bob:s3cret@git.example.com/x.git' Authorization: Basic Ym9iOnB3 eyJhbGciOiJIUzI1NiJ9.e30.abc");
+  for (const secret of ["s3cret", "Ym9iOnB3", "eyJhbGci"]) assert(!more.includes(secret), more);
+  assert(more.includes("git.example.com/x.git"));
   assert(out.includes("task-scheduler-refactor") && out.includes("npm_config_registry"));
 });
 

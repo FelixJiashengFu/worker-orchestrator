@@ -97,30 +97,51 @@ export async function readStream(
 
 // A child's pipes normally close when it exits. A background process it started (a dev server, a
 // watcher) can inherit them and keep them open forever, so once the child is gone read only what
-// is still arriving: stop after a quiet spell, or at the hard limit if the leftover keeps talking.
+// is still arriving: stop after a quiet spell, or at the limit if the leftover keeps talking.
+// Time spent handling a chunk is ours, not the child's: a slow log disk must not cost any output.
 const PIPE_QUIET_MS = 750;
 const PIPE_LIMIT_MS = 5000;
-export async function settlePipes(
-  exited: Promise<unknown>,
-  reading: Promise<unknown>,
-  lastData: () => number,
-  stop: AbortController,
-) {
-  let open = true;
-  const closed = reading.then(() => {}, () => {}).then(() => { open = false; });
-  await exited;
-  const from = Date.now();
-  while (open) {
-    const now = Date.now();
-    if (now - Math.max(from, lastData()) >= PIPE_QUIET_MS || now - from >= PIPE_LIMIT_MS) {
-      stop.abort();
-      break;
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([closed, new Promise((r) => timer = setTimeout(r, 50))]);
-    clearTimeout(timer);
+const PIPE_CAP_MS = 60_000;
+export class Pipes {
+  #stop = new AbortController();
+  #reading: Promise<unknown>[] = [];
+  #busy = 0;
+  #last = 0;
+  read(s: ReadableStream<Uint8Array>, onChunk: (chunk: Uint8Array) => void | Promise<void>): Promise<void> {
+    const reading = readStream(s, async (chunk) => {
+      this.#busy++;
+      try {
+        await onChunk(chunk);
+      } finally {
+        this.#busy--;
+        this.#last = Date.now();
+      }
+    }, this.#stop.signal);
+    this.#reading.push(reading.catch(() => {}));
+    return reading;
   }
-  await closed;
+  /** Resolves when everything the child wrote has been handled. */
+  async settle(exited: Promise<unknown>) {
+    let open = true;
+    const closed = Promise.all(this.#reading).then(() => { open = false; });
+    await exited;
+    const from = Date.now();
+    let seen = from, waited = 0;
+    while (open) {
+      const now = Date.now();
+      if (!this.#busy) waited += now - seen;
+      seen = now;
+      const quiet = !this.#busy && now - Math.max(from, this.#last) >= PIPE_QUIET_MS;
+      if (quiet || waited >= PIPE_LIMIT_MS || now - from >= PIPE_CAP_MS) {
+        this.#stop.abort();
+        break;
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([closed, new Promise((r) => timer = setTimeout(r, 50))]);
+      clearTimeout(timer);
+    }
+    await closed;
+  }
 }
 
 // Keep the last `maxBytes`, so a failing check still shows its final diagnostics.
@@ -136,6 +157,11 @@ export class Tail {
       this.#kept -= this.#chunks.shift()!.byteLength;
       this.#truncated = true;
     }
+  }
+  /** Text without the partial first line that cutting leaves: half a credential is hard to recognize. */
+  wholeLines(): string {
+    const text = dec.decode(this.bytes());
+    return this.#truncated || this.#kept > this.maxBytes ? text.split("\n").slice(3).join("\n") : text;
   }
   bytes(): Uint8Array {
     const extra = Math.max(0, this.#kept - this.maxBytes);
@@ -199,17 +225,9 @@ export async function exec(
     }, clampTimeout(o.timeoutMs))
     : undefined;
   const out = new Tail(o.maxOutputBytes), err = new Tail(o.maxOutputBytes);
-  const stop = new AbortController();
-  let last = 0;
-  const into = (tail: Tail) => (chunk: Uint8Array) => {
-    last = Date.now();
-    tail.push(chunk);
-  };
-  const reading = Promise.all([
-    readStream(child.stdout, into(out), stop.signal),
-    readStream(child.stderr, into(err), stop.signal),
-  ]);
-  await settlePipes(child.status, reading, () => last, stop);
+  const pipes = new Pipes();
+  const reading = Promise.all([pipes.read(child.stdout, (c) => out.push(c)), pipes.read(child.stderr, (c) => err.push(c))]);
+  await pipes.settle(child.status);
   await reading;
   const status = await child.status;
   clearTimeout(timer);
@@ -775,7 +793,10 @@ export function withEol(b: Uint8Array, style: "crlf" | "lf" | null): Uint8Array 
 export function redact(s: string): string {
   return s
     .replace(/\b(?:sk-|gh[pousr]_|github_pat_|hf_|npm_(?!config_)|xox[baprs]-|AIza|AKIA)[A-Za-z0-9_-]{8,}/g, "[hidden]")
+    .replace(/\beyJ[\w-]{10,}(?:\.[\w-]+)*/g, "[hidden]")
+    .replace(/(authorization["']?\s*[:=]\s*["']?(?:\w+\s+)?)[^\s"',]+/gi, "$1[hidden]")
     .replace(/\b(bearer\s+)[^\s"',]+/gi, "$1[hidden]")
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[hidden]@")
     .replace(/((?:api[_-]?key|token|secret|password)["']?\s*[=:]\s*["']?)[^\s"',]+/gi, "$1[hidden]");
 }
 

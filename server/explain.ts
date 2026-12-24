@@ -36,7 +36,7 @@ const list = (items: string[], max = 3) =>
 const CAUSES: [string, RegExp, (engine: string) => [[string, string], [string, string]]][] = [
   [
     "login",
-    /not (?:logged|signed) in|(?:please|must|need to) (?:log|sign) ?in|login required|run\b.{0,30}\blogin|unauthori[sz]ed|\b401\b|invalid (?:api|x-api)[- ]key|authentication[ _](?:failed|error|required)|token (?:has )?expired/i,
+    /not (?:logged|signed) in|(?:please|must|need to) (?:log|sign) ?in|login required|unauthori[sz]ed|\b401\b|invalid (?:api|x-api)[- ]key|authentication[ _](?:failed|error|required)|token (?:has )?expired/i,
     (e) => [
       [`${e} 还没登录，或者登录已过期`, `在终端里打开 ${e} 登录一次，再让助手重试。`],
       [`${e} is not signed in`, "ask the user to sign in to that CLI, then retry"],
@@ -201,7 +201,11 @@ function failure(t: Task, engine: string, error: string): Advice {
     );
   }
   const last = t.attempts.at(-1);
-  const said = [error, last?.isError || last?.exitCode ? last?.resultText?.slice(-2000) : "", last?.stderr].filter(Boolean).join("\n");
+  // Only what the CLI reported as an error counts. A report may well discuss logins and rate limits,
+  // and paths contain task names.
+  const reason = error.replace(/ See .*\.stderr\.txt$/, "");
+  const said = [reason, last?.isError ? last.resultText?.slice(-2000) : "", last?.stderr].filter(Boolean).join("\n")
+    .replaceAll(t.worktree || "\0", "");
   for (const [code, pattern, words] of CAUSES) {
     if (pattern.test(said)) {
       const [zh, en] = words(engine);
@@ -215,7 +219,7 @@ function failure(t: Task, engine: string, error: string): Advice {
       [`${engine} is not installed`, "install it or retry with another engine"],
     );
   }
-  const line = lastWords(last?.stderr) ?? lastWords(error);
+  const line = lastWords(last?.stderr) ?? lastWords(last?.resultText) ?? lastWords(reason);
   return say(
     "worker",
     [`${engine} 中途退出了${line ? `，最后一句是「${line}」` : ""}`, "让助手查看日志后重试。连续失败就换个做法或换个引擎。"],
@@ -265,7 +269,8 @@ export function explainRun(run: Run, gate?: Gate): Advice {
       [`merge conflict in ${I.conflict.taskId}`, "resolve it in the integration worktree, then integrate with continue: true"],
     );
   }
-  if (run.landedSha && run.landedSha === I?.headSha || tasks.some((t) => t.landed) && !stuck.length) {
+  const writers = tasks.filter((t) => t.changed?.length && !t.auditFor);
+  if (run.landedSha && run.landedSha === I?.headSha || writers.length && writers.every((t) => t.landed) && !stuck.length) {
     return say(
       "landed",
       ["改动已经写进你的项目，还没有提交", "看一眼 git diff，跑一遍测试，满意了再提交。"],
@@ -283,18 +288,17 @@ export function explainRun(run: Run, gate?: Gate): Advice {
     );
   }
   if (!done) return say("stopped", ["这次运行已经停下", "想继续就让助手重试。"], ["the run was stopped", "retry only if the user asks"], false);
-  const writers = tasks.filter((t) => t.changed?.length && !t.auditFor);
   if (!writers.length) {
     return say("reports", ["报告都交齐了，没有改动文件", "让助手把结论讲给你听。"], ["all reports are in; no files changed", "summarize the results for the user"]);
   }
-  if (!I?.merged.length || writers.some((t) => !t.merged)) {
+  if (writers.some((t) => !t.landed && !(t.merged && I?.merged.includes(t.id)))) {
     return say(
       "integrate",
       [`${done} 个任务都完成了，改动还在各自的工作区`, "让助手看过补丁后合并到一起检查。你的项目文件还没动。"],
       ["all tasks are done but not merged", "review the patches, then integrate"],
     );
   }
-  if (I.verifyResult && !I.verifyResult.ok) {
+  if (I?.verifyResult && !I.verifyResult.ok) {
     return say(
       "joint-check",
       ["合到一起后，检查没通过", "让助手找出是哪个改动引起的并返工。你的项目文件还没动。"],
@@ -307,6 +311,13 @@ export function explainRun(run: Run, gate?: Gate): Advice {
       "acceptance",
       [`已经合并，写回之前还差：${missing.map((k) => GATES[k]?.[0] ?? k).join("、")}`, "这次改动风险较高，让助手把这几项做完。"],
       [`merged; acceptance still needs ${missing.join(", ")}`, "use acceptance to finish them before land"],
+    );
+  }
+  if (!I?.verifyResult && !run.requireAcceptance) {
+    return say(
+      "unchecked",
+      ["已经合并到一起，但还没有跑过检查", "建议让助手先跑一遍测试，再写进你的项目。"],
+      ["merged, but no check was run on the combined result", "run integrate with taskIds: [] and verify, then preview land"],
     );
   }
   return say(

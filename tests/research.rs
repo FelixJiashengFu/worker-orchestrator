@@ -303,11 +303,22 @@ fn missing_unpaired_changed_or_nonfinite_evidence_blocks_a_paper() {
     input["rounds"].as_array_mut().unwrap().push(second);
     input["manuscript"] = json!("[S1] [R1] [R2]");
     assert!(execute("research", input.clone()).is_ok());
-    for bad in ["[S1] [R1] [R2] and [S99, p. 3]", "[S1、S99] [R1] [R2]"] {
+    for bad in [
+        "[S1] [R1] [R2] and [S99, p. 3]",
+        "[S1、S99] [R1] [R2]",
+        "[S1] [R1] [R2] [S99 p. 3]",
+        "[S1] [R1] [R2] [S99: p. 3]",
+        "[S1] [R1] [R2] [S99 第3页]",
+        "[S1] [R1] [R2] [R1, R9]",
+    ] {
         input["manuscript"] = json!(bad);
         assert!(execute("research", input.clone()).is_err(), "{bad}");
     }
-    for good in ["见 [S1, p. 3]，结果 [R1、R2]", "[S1，R1] [R2；图 2]"] {
+    for good in [
+        "见 [S1, p. 3]，结果 [R1、R2]",
+        "[S1，R1] [R2；图 2]",
+        "[S1 p. 3] [R1] [R2] fit [R9, 95% CI 0.81-0.93], [R9 = 0.95], [S9 = 2]",
+    ] {
         input["manuscript"] = json!(good);
         assert!(execute("research", input.clone()).is_ok(), "{good}");
     }
