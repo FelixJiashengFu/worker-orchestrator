@@ -256,7 +256,7 @@ const GATES: Record<string, [string, string]> = {
 };
 
 /** One line for the whole run: where it stands and whose move it is. */
-export function explainRun(run: Run, gate?: Gate): Advice {
+export function explainRun(run: Run, gate?: Gate, gone = false): Advice {
   const tasks = run.tasks;
   const count = (...states: string[]) => tasks.filter((t) => states.includes(t.state)).length;
   const working = count("preparing", "running", "finishing"), queued = count("queued"), done = count("done");
@@ -277,6 +277,14 @@ export function explainRun(run: Run, gate?: Gate): Advice {
     }
     return say("working", [parts.join("，"), "不用守着，做完这里会更新。"], ["still working", "wait"], false);
   }
+  if (gone) {
+    return say(
+      "missing-project",
+      ["找不到这个项目的文件夹", "它可能被移动或删除了，也可能是所在的磁盘没有接上。不再需要的话，可以清理这条记录。"],
+      ["the project folder was not found", "ask whether it was moved, deleted or is on a disconnected disk; cleanup works without it"],
+      false,
+    );
+  }
   if (I?.conflict) {
     return say(
       "conflict",
@@ -289,7 +297,7 @@ export function explainRun(run: Run, gate?: Gate): Advice {
     // Nobody tells us when the user commits, so this must not read like an open task forever.
     return say(
       "landed",
-      [`改动已经写进你的项目${stuck.length ? `，但 ${names} 没有完成` : ""}`, "还没提交的话，先看一眼 git diff，跑一遍测试，满意了再提交。"],
+      [`改动已经写进你的项目${stuck.length ? `，但 ${names} 没有完成` : ""}`, "还没提交的话，先看一眼 git diff，跑一遍测试，满意了再提交。之后可以清理这条记录。"],
       [`landed as uncommitted changes${stuck.length ? `; not finished: ${stuck.map((t) => t.id).join(", ")}` : ""}`, "let the user review and commit, then cleanup"],
       false,
     );
@@ -384,6 +392,9 @@ const PLAIN: [RegExp, string | ((m: RegExpExecArray) => string)][] = [
   [/^feedback is required/, "请写一句想让它怎么改。"],
   [/^Stale dependency|Already integrated or non-clean/, "它依据的上一步已经更新，请让助手用最新内容重做。"],
   [/ is blocked; |cannot be retried/, "这个任务现在不能重试，请让助手来处理。"],
+  [/^Project folder not found/, "找不到这个项目的文件夹。它可能被移动或删除了，也可能是所在的磁盘没有接上。"],
+  [/^Work not landed yet/, "没写回的改动和刚才显示的不一样了。请重新点「清理」确认一次。"],
+  [/^Tasks still active/, "还有任务在进行，请先停止它们。"],
   [/^Unknown run/, "找不到这次研究，它的记录可能已经清理。"],
   [/is being driven by another harness server/, "这项研究正由另一个窗口或应用运行，请到那边操作。"],
   [/^This run was cleaned up/, "这次研究已经清理，不能再继续。"],

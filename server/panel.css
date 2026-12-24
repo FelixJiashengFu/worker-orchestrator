@@ -497,6 +497,20 @@ main {
   overflow-wrap: anywhere;
 }
 
+.agree {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.agree[hidden] {
+  display: none;
+}
+
 .settings-fields[hidden] {
   display: none;
 }

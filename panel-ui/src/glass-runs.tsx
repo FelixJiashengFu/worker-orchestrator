@@ -47,6 +47,7 @@ export type TaskSnapshot = {
 
 export type RunSnapshot = {
   summary?: Advice
+  canClean?: boolean
   createdAt?: number
   id: string
   engineLabel?: string
@@ -109,7 +110,7 @@ function verifyLabel(verify?: string): string {
 }
 
 /** panel.ts owns the confirmation dialog and the request; the board only says what was pressed. */
-function startAction(kind: 'stop' | 'retry', runId: string, taskId?: string) {
+function startAction(kind: 'stop' | 'retry' | 'clean', runId: string, taskId?: string) {
   document.dispatchEvent(new CustomEvent('worker-action', { detail: { kind, runId, taskId } }))
 }
 
@@ -244,7 +245,18 @@ export function GlassRuns() {
             </span>
           </div>
           <AdviceBox advice={run.summary} className="lg-summary" />
-          {(run.tasks || []).filter((task) => task.canStop).length > 1 ? (
+          {run.canClean ? (
+            <div className="lg-run-actions">
+              <GlassButton
+                size="sm"
+                tint={0.3}
+                aria-label={'清理 ' + repoBase(run.repo) + ' ' + run.id}
+                onClick={() => startAction('clean', run.id)}
+              >
+                清理
+              </GlassButton>
+            </div>
+          ) : (run.tasks || []).filter((task) => task.canStop).length > 1 ? (
             <div className="lg-run-actions">
               <GlassButton size="sm" tint={0.3} onClick={() => startAction('stop', run.id)}>
                 全部停止

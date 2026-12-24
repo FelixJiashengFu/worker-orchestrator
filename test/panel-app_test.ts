@@ -13,7 +13,7 @@ const task = (id: string, over: Record<string, unknown>) => ({
 });
 Deno.mkdirSync(home + "/runs/app-1", { recursive: true });
 Deno.writeTextFileSync(home + "/runs/app-1/run.json", JSON.stringify({
-  id: "app-1", repo: "/tmp/demo", createdAt: Date.now(), baseSha: "a", baseLabel: "HEAD", link: [], allowedTools: [],
+  id: "app-1", repo: home + "/demo", createdAt: Date.now(), baseSha: "a", baseLabel: "HEAD", link: [], allowedTools: [],
   permissionMode: "acceptEdits", maxParallel: 2, engine: "codex",
   tasks: [task("bad", { state: "failed", error: "Worker exited with code 1 and no result." }), task("study-like", { state: "failed", cloud: {} })],
 }));
@@ -83,7 +83,8 @@ Deno.test("the embedded page sees and does what the web page can, and nothing el
     const status = await ask(peer, { path: "/api/status" });
     const run = list(status.body.runs)[0];
     assert.equal(run.id, "app-1");
-    assert.equal(list(run.tasks)[0].canRetry, true);
+    assert.equal(run.missing, true, "its project folder does not exist");
+    assert.equal(list(run.tasks)[0].canRetry, false, "nothing to retry in without the project");
     assert.equal(list(run.tasks)[1].canRetry, false, "cloud work needs its own authorization");
 
     const settings = { path: "/api/runs/app-1/tasks/bad/settings", method: "PUT" };
@@ -95,6 +96,8 @@ Deno.test("the embedded page sees and does what the web page can, and nothing el
     const retry = { path: "/api/runs/app-1/tasks/bad/retry", method: "POST" };
     assert.match(String((await ask(peer, { ...retry, body: { feedback: " " } })).body.error), /想让它怎么改/);
     assert.deepEqual((await ask(peer, { path: "/api/runs/app-1/stop", method: "POST", body: {} })).body, { stopped: [] });
+    assert.deepEqual((await ask(peer, { path: "/api/runs/app-1/clean", method: "POST", body: { discard: [] } })).body, { cleaned: "app-1", missing: true });
+    assert.deepEqual((await ask(peer, { path: "/api/status" })).body.runs, []);
     for (const path of ["/", "/studio", "/studio/api/info", "/assets/panel.css", "/api/../studio", "/api/nothing", "http://example.com/api/status", 7]) {
       assert.equal((await ask(peer, { path })).status, 404, String(path));
     }

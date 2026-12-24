@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "deepseek-harness",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "description": "在独立 Git 工作树中协作编程与研究。检索资料、复算实验、复核论文，并在写回前核验集成版本。",
       "source": {
         "source": "local",
