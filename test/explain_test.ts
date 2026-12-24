@@ -47,6 +47,8 @@ Deno.test("each way to stop has its own reason and next step", () => {
     attempts: [{ n: 1, startedAt: 1, exitCode: 139, stderr: "at /wt/r/rate-limit/a.ts", resultText: "Please log in first, then run the login tests." }],
   });
   assert.equal(explainTask(crash, "x")!.code, "worker");
+  const script = task({ state: "failed", error: "Check `x` failed (exit 1).", verify: "python3 - <<'PY'\n" + "import os\n".repeat(40) });
+  assert(explainTask(script, "x")!.zh.what.length < 90, "a long check command must not fill the page");
   const silent = (exitCode: number) =>
     explainTask(task({ state: "failed", error: `Worker exited with code ${exitCode} and no result. See /r/t.stderr.txt`, attempts: [{ n: 1, startedAt: 1, exitCode }] }), "Codex CLI")!;
   assert.equal(silent(139).zh.what, "Codex CLI 中途退出了，没有留下说明（退出码 139）");
@@ -83,6 +85,9 @@ Deno.test("a run says whose move it is, from start to landing", () => {
   assert.equal(code(run(half)), "integrate", "one of two changes is still outside the project");
   assert.equal(explainRun(run(half)).zh.what, "a 已经写进你的项目，b 还没有");
   assert.equal(code(run([half[0]])), "landed");
+  const partly = explainRun(run([...merged, task({ id: "x", state: "failed" })], { integration, landedSha: "h" }));
+  assert.equal(partly.zh.what, "改动已经写进你的项目，但 x 没有完成");
+  assert.equal(partly.act, false, "we never learn that the user committed, so do not nag");
   const pending = explainRun(run(merged, { integration, requireAcceptance: true }), { missing: ["ci"] });
   assert.match(pending.zh.what, /还差：CI/);
   assert.equal(code(run(merged, { integration: { ...integration!, conflict: { taskId: "t", files: ["a"] } } })), "conflict");

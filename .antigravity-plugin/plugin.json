@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "deepseek-harness",
   "displayName": "调度与工人",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "用多个引擎协作编程和研究。检索资料、比较实验、复核论文，写回前核对同一提交上的证据。",
   "logo": "icon.svg",
   "author": {
