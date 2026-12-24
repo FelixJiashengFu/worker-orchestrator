@@ -4,18 +4,40 @@
 
 ## [Unreleased]
 
+### 更好懂，更顺手
+
+- 面板和 `status` 用大白话说明每个任务为什么停下、下一步怎么办，并给每次运行一句总的进展。能认出未登录、额度用完、模型名不对、网络不通和命令行版本不匹配。
+- 面板和研究工作台可以弹出独立窗口，没有地址栏和标签页，并能记住选择。终端用 `deno task studio:window`，对话里可说「用独立窗口打开」。
+- 面板新增「完成时提醒我」，标签页标题会显示工作中或需要处理。窄屏下任务信息不再被截断。
+- 研究工作台的英文报错改为中文说明。每个阶段写明卡在哪里，断线后保留内容并自动重连，展开的复核意见不再自己收起。
+
+### 修复
+
+- 取消一次 `wait`（例如按 Esc）或中途断开，不再丢掉之后完成的报告。宿主关闭后，等待中的服务不再滞留。
+- 检查命令或工人留下后台进程时不再一直挂起，超时重新有效，留下的进程会一并停止。
+- `land` 不再顺着符号链接写到项目外面。文件夹改成文件、仅改大小写的重命名、去掉可执行权限都能正确写回，被你的文件挡住时会列为冲突。
+- `commit.gpgsign`、外部 diff 工具、`status.showUntrackedFiles=no`、会失败的 `post-checkout` 钩子以及继承的 `GIT_DIR` 不再影响工作树、补丁和快照。GBK 等编码的补丁可以正常应用。
+- 工人上报小数或文本形式的用量、改动数万个文件时，服务不再退出。报告在表情符号中间截断时，下游任务和复核不再失败。
+- 重复失败按检查输出判断，不再被命令里的 `scope`、`balance` 等字样误导，也不受线程编号和时间影响。作者改过代码后的再次复核不算重复。服务商限流不再把文件标成高风险。
+- 稿件中带页码或中文标点的引用会逐个核对，`[S99, p. 3]` 这类未登记的来源不再漏过。合并复核会列出全部上游提交。摘要里的 `p<0.01` 不再被当成标签删掉。
+- 风险识别补上 `oauth2`、`@auth`、`(auth)`、`OpenAPI`、`Gemfile`、`Pipfile` 等写法，说明文档不再误报。`files: ["."]` 表示整个仓库。
+- Hub 被强行结束后，新会话会自动改用本地模式。关闭终端时会正常停止工人。
+- 云端追问被拒绝时保留原来的结果。取消云端任务会等待轮询让出，不再直接失败。
+- ACP 会话失效时自动重新开始。工具调用前后的消息不再粘在一起，避免合格的复核被判失败。
+- 面板端口被其他程序占用时改用空闲端口，不再把你带到别人的页面。数学研究的暂停和关闭始终有效。
+
 ### Added
 
 - **Rust 核心与风险识别增强**：`src/plan.rs` 文件重叠检测归一化重复斜杠与 `./` 段；`src/workflow.rs` 新增驼峰分词与更多发布/依赖/凭据敏感路径（如 `Dockerfile.*`、`*.tf`、`bun.lock`、`requirements*.txt`、`id_rsa`、`authService.ts`、`usePayments.ts` 等），保持 `author.ts` 不误报；`src/research.rs` 支持 `[S1, S2]` / `[R1; R2]` 组合引用校验并忽略非引用方括号表达式，同步重建 `server/worker_orchestrator.wasm`。
 - **研究工作台多引擎开放**：`server/studio.ts` 与前端改为动态读取全部本地非云端引擎（不再硬编码仅 `codex` / `muse` / `dsh`），同时在 `panel-ui/src/glass-runs.tsx` 补齐任务引擎标签展示并重新构建 `server/panel-assets/liquid-glass.js`。
-- **回归测试扩充**：Deno 离线测试增至 105 项，Rust 测试增至 49 项，覆盖远端 URL 归一化、Codex/Muse 瞬时错误恢复、自定义引擎文件热更新、`files` 越界拒绝、`exec` 输出截断排水、面板端口冲突恢复与安全响应头、`.harness-incoming` 父目录自动创建与冲突保留、POSIX 孙进程树清理、Hub 头大小写与幂等键排序、CSV 引号内制表符检测、`acceptance` 审计前 `maxTokens` 校验等。
+- **回归测试扩充**：Deno 离线测试增至 134 项，Rust 测试增至 53 项，覆盖远端 URL 归一化、Codex/Muse 瞬时错误恢复、自定义引擎文件热更新、`files` 越界拒绝、`exec` 输出截断排水、面板端口冲突恢复与安全响应头、`.harness-incoming` 父目录自动创建与冲突保留、POSIX 孙进程树清理、Hub 头大小写与幂等键排序、CSV 引号内制表符检测、`acceptance` 审计前 `maxTokens` 校验等。
 
 ### Fixed
 
 - **进程树与跨平台可靠性**：POSIX `killTree()` 递归终止子进程树并在宽限期后升级 `SIGKILL`；`exec()` 支持尾窗口输出上限并持续排水防止死锁；Windows PowerShell 回退 `shellArgs()` 正确透传 `$LASTEXITCODE` / `$?`；`findOnPath()` 过滤目录与非执行文件；`deepseekKey()` 优先读取当前环境变量。
 - **Git、验收与落地安全**：`acceptance.ts` 对并行 `ci`/`smoke` 的 `git worktree add/remove` 加锁并保留脱敏错误原因，消除并发锁竞态；`prepareInputs()` 的 `G.combine` 加仓库锁；`doLand()` 写入 `.harness-incoming` 前补齐父目录，且存在冲突或跳过项时标记为部分落地，防止 `cleanup` 无 `force` 误删分支；`doCleanup()` 先清理防抖 `save()` 定时器；`save()` 改用唯一临时文件并在 Windows 上有限重试；`newRunId()` 改用随机 UUID 片段防碰撞；`runWorker()` 安全管理日志文件句柄、完整写入并钳制 `setTimeout` 溢出。
 - **安全与权限**：`dispatch()`/`retry()` 统一校验 `files` 相对路径边界，拒绝越界/绝对/`.git` 路径及跨波次篡改 `link` 或转写 `study`；`panel.ts` 转义内联 JSON 并补齐 CSP/`nosniff` 头；运行日志与临时提示文件统一 `0o600` 权限，`server.log` 支持 5 MiB 轮转；`experience.ts` 扩展密钥检测正则并跨斜杠归一化路径。
-- **Hub、引擎、云端、数学与前端体验**：`hub.ts` 规范化 `Content-Type`/`Accept` 解析、幂等键 canonical JSON 摘要与 15 分钟 TTL 回收；`engines.ts` 支持单对象 JSON 并按 `mtime`/大小失效文件缓存，校验全类型参数数组；`quota.ts` 覆盖 `minimax-acp` 并显式提示损坏的 `DS_WORKERS_QUOTA_COMMANDS`；`cloud.ts` 调整轮询退避并清理遗留 `.lock`；`mathematics.ts` 清理初始化失败的半成品会话，`math-engine.ts` 支持路径回退定位 `node`；`studio/app.js` 与 `math.js` 修复文件总大小累计校验、搜索取消竞态、`<select>` 事件、短标签截断与轮询失败断连；修正 `lib/client.js`、`locale/*.json`、`.antigravity-plugin/plugin.json`、`skills/harness-review/SKILL.md` 及 `kimi` 说明中的过时文案。
+- **Hub、引擎、云端、数学与前端体验**：`hub.ts` 规范化 `Content-Type`/`Accept` 解析与幂等键 canonical JSON 摘要；`engines.ts` 支持单对象 JSON 并按 `mtime`/大小失效文件缓存，校验全类型参数数组；`quota.ts` 覆盖 `minimax-acp` 并显式提示损坏的 `DS_WORKERS_QUOTA_COMMANDS`；`cloud.ts` 调整轮询退避并清理遗留 `.lock`；`mathematics.ts` 清理初始化失败的半成品会话，`math-engine.ts` 支持路径回退定位 `node`；`studio/app.js` 与 `math.js` 修复文件总大小累计校验、搜索取消竞态、`<select>` 事件、短标签截断与轮询失败断连；修正 `lib/client.js`、`locale/*.json`、`.antigravity-plugin/plugin.json`、`skills/harness-review/SKILL.md` 及 `kimi` 说明中的过时文案。
 - **DSH 0.2/0.3+ 双向兼容（PR #1）**：`lib/index.js` 动态探测 `@deepseek-ai/dsh-session-store` 与 `@deepseek-ai/dsh-session`，任一包缺省均可正常加载，两个 peer dependency 均设为可选。
 
 ## [0.12.0] - 2026-12-19

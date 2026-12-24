@@ -52,7 +52,7 @@ export function GlassOverview() {
     { key: 'working', label: '工作中', className: 'lg-work' },
     { key: 'resting', label: '待命', className: 'lg-rest' },
     { key: 'done', label: '已完工', className: 'lg-done' },
-    { key: 'failed', label: '异常', className: 'lg-fail' },
+    { key: 'failed', label: '需要处理', className: 'lg-fail' },
   ]
 
   return (

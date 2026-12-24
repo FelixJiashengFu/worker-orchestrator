@@ -235,7 +235,9 @@ fn normalize_prefix(file: &str) -> (String, bool) {
     let normalized = parts.join("/");
     let wildcard = normalized.find(['*', '?']);
     let prefix = normalized[..wildcard.unwrap_or(normalized.len())].to_owned();
-    (prefix, wildcard.is_some())
+    // "." and "./" name the whole repository.
+    let whole = normalized.is_empty();
+    (prefix, whole || wildcard.is_some())
 }
 fn overlaps(tasks: &[Task]) -> Overlaps {
     let mut entries = Vec::new();

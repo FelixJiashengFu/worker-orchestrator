@@ -1,7 +1,7 @@
 // ACP v1 client. The worker owns its filesystem and terminal; this client
 // advertises neither capability. Only explicit, local presets may approve tools.
 import { type EngineSpec, requireEngineBinary, workerDepth } from "./engines.ts";
-import { list, object, type Peer, type Row, withPeer } from "./rpc.ts";
+import { list, object, type Peer, type Row, RpcError, withPeer } from "./rpc.ts";
 import { cleanEnv, sandboxOn } from "./util.ts";
 
 interface Input {
@@ -72,6 +72,7 @@ export async function runAcp(input: Input) {
   let sessionId = "";
   let live = false;
   let text = "";
+  let interrupted = false; // a tool ran since the last text, so what follows is a new message
   let denied = 0;
   const env: Record<string, string> = {
     ...cleanEnv(),
@@ -117,9 +118,12 @@ export async function runAcp(input: Input) {
         update.sessionUpdate === "agent_message_chunk" && content.type === "text" && typeof content.text === "string"
       ) {
         if (content.text.length + text.length > 2_000_000) throw new Error("ACP report too large");
+        if (interrupted && text && !text.endsWith("\n") && !content.text.startsWith("\n")) text += "\n\n";
+        interrupted = false;
         text += content.text;
         input.progress("text", text.slice(-240));
       } else if (update.sessionUpdate === "tool_call") {
+        interrupted = true;
         input.progress("tool", String(update.title ?? update.kind ?? "tool").slice(0, 120));
       }
     },
@@ -132,12 +136,19 @@ export async function runAcp(input: Input) {
     if (init.protocolVersion !== 1) throw new Error("Incompatible ACP protocol version. Expected v1.");
     const capabilities = object(init.agentCapabilities);
     const base = { cwd, mcpServers: [] };
-    let info: Row;
-    const resume = input.session && capabilities.loadSession === true;
-    if (resume) {
-      sessionId = input.session!;
-      info = await peer.request("session/load", { ...base, sessionId });
-    } else {
+    let info: Row | undefined;
+    if (input.session && capabilities.loadSession === true) {
+      try {
+        sessionId = input.session;
+        info = await peer.request("session/load", { ...base, sessionId });
+      } catch (e) {
+        // The agent has forgotten this session. The prompt carries the whole assignment, so start over.
+        if (!(e instanceof RpcError)) throw e;
+        info = undefined;
+      }
+    }
+    const resume = info !== undefined;
+    if (!info) {
       info = await peer.request("session/new", base);
       if (
         typeof info.sessionId !== "string" || !info.sessionId || info.sessionId.length > 512 ||
@@ -166,6 +177,6 @@ export async function runAcp(input: Input) {
       ["end_turn", "cancelled", "max_tokens", "max_turn_requests", "refusal"].includes(String(result.stopReason))
         ? String(result.stopReason)
         : "invalid_stop_reason";
-    return { sessionId, ...settings, usage: consumed, text, stop, denied, resumed: !!resume };
+    return { sessionId, ...settings, usage: consumed, text, stop, denied, resumed: resume };
   });
 }

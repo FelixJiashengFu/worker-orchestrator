@@ -303,10 +303,28 @@ fn missing_unpaired_changed_or_nonfinite_evidence_blocks_a_paper() {
     input["rounds"].as_array_mut().unwrap().push(second);
     input["manuscript"] = json!("[S1] [R1] [R2]");
     assert!(execute("research", input.clone()).is_ok());
+    for bad in ["[S1] [R1] [R2] and [S99, p. 3]", "[S1、S99] [R1] [R2]"] {
+        input["manuscript"] = json!(bad);
+        assert!(execute("research", input.clone()).is_err(), "{bad}");
+    }
+    for good in ["见 [S1, p. 3]，结果 [R1、R2]", "[S1，R1] [R2；图 2]"] {
+        input["manuscript"] = json!(good);
+        assert!(execute("research", input.clone()).is_ok(), "{good}");
+    }
     input["manuscript"] = json!("Grouped citations [S1, R1; R2] with note [R2 = 0.95].");
     assert!(execute("research", input.clone()).is_ok());
     input["manuscript"] = json!("Invalid grouped citation [S1, S99] [R1, R2].");
     assert!(execute("research", input.clone()).is_err());
     input["rounds"][1]["observations"][1]["baseline"] = json!(5.0);
     assert!(execute("research", input).is_err());
+}
+
+#[test]
+fn scopes_overlap_sources_by_path_not_by_spelling() {
+    let mut r = recipe();
+    r["study"]["sources"] = json!([{"kind":"dataset","ref":"repo:src_data.csv"}]);
+    r["files"] = json!(["src/**"]);
+    execute("compose", r.clone()).unwrap();
+    r["files"] = json!(["src*"]);
+    assert!(execute("compose", r).is_err());
 }

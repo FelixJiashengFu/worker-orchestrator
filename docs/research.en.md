@@ -2,7 +2,7 @@
 
 [Home](../README.en.md) · [中文](research.md) · [Mathematics details](mathematics.md)
 
-Run `deno task studio --open` in the plugin root, or call `research` with `{"action":"studio"}`. Keep the returned loopback URL private. Its fragment enables project controls. Keep the owning process running. The regular panel also links to a preview and analysis view.
+Run `deno task studio --open` in the plugin root (`deno task studio:window` for a standalone window), or call `research` with `{"action":"studio"}`. Add `"open":"window"` or `"open":"browser"` to open it right away. Keep the returned loopback URL private. Its fragment enables project controls. Keep the owning process running. The regular panel also links to a preview and analysis view.
 
 ## Study design
 

@@ -244,6 +244,11 @@ Deno.test("manual lessons are scoped, opt-in, deletable and never become worker 
   try {
     await assert.rejects(() => H.lessons(note), /confirmation/i);
     await assert.rejects(() => H.lessons({ ...note, confirm: true, summary: "Bearer exampletoken" }), /credential/i);
+    for (const summary of ["Split the task-scheduler-refactor branch", "Set npm_config_registry before installing",
+      "A 401 means the Bearer token was missing", "Never commit a private key"]) {
+      const saved = await H.lessons({ ...note, confirm: true, summary });
+      await H.lessons({ action: "forget", repo: other, id: saved.items[0].id, confirm: true });
+    }
     const saved = await H.lessons({ ...note, confirm: true });
     assert.equal(saved.items[0].summary, note.summary);
     const again = await H.lessons({ ...note, confirm: true });

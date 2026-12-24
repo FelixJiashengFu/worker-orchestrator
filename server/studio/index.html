@@ -35,13 +35,14 @@
     <button data-tab="compare"><svg><use href="#i-compare"/></svg>数据分析</button>
     <button data-tab="history"><svg><use href="#i-time"/></svg>运行与稿件</button>
   </nav>
+  <button type="button" id="pop-out" class="quiet" hidden>弹出独立窗口</button>
   <a href="/" class="panel-link">工人面板<svg><use href="#i-external"/></svg></a>
  </div>
 </header>
 <main>
  <section id="design" aria-labelledby="design-heading">
   <div class="page-heading">
-    <div><h1 id="design-heading">研究工作台</h1><p>先检查研究路线和资料范围，再决定是否派工。</p></div>
+    <div><h1 id="design-heading">研究工作台</h1><p>写下问题，看一眼右边的执行路线，满意了再开始。点“确认派工”之前不会调用模型。</p></div>
     <div class="buttons"><button class="quiet" id="reset">清空</button><button id="sample">载入配对实验示例</button></div>
   </div>
   <div class="design-layout">
@@ -71,7 +72,7 @@
         <label>研究与实现<select id="lead"></select></label>
         <label>调查与复核<select id="reviewer"></select></label>
       </div>
-      <p class="hint">按引擎上报的用量控制新任务，已在运行的任务仍会继续。</p>
+      <p class="hint">用量到达预算后不再开始新任务，正在进行的会做完，所以实际用量可能略超。</p>
     </section>
    </div>
    <aside class="route sheet">
@@ -208,6 +209,7 @@
   <div class="analysis-layout">
    <div class="sheet history-entry">
      <label class="heading" for="runs">本机研究</label><select id="runs"></select>
+     <p id="study-next" class="next" role="status" hidden></p>
      <div id="progress"></div>
      <div class="buttons" id="run-controls" hidden><button id="resume">继续未启动阶段</button><button id="stop" class="danger">停止运行</button></div>
    </div>

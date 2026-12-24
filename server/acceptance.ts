@@ -194,6 +194,7 @@ async function verify(
     const res = await exec(cmd, args, {
       cwd: path,
       clearEnv: true,
+      group: true,
       maxOutputBytes: 4 * 1024 * 1024,
       timeoutMs: positiveEnvInt("DS_WORKERS_VERIFY_TIMEOUT_MIN", 15) * 60_000,
       env: {

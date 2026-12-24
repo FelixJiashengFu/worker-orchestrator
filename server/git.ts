@@ -10,9 +10,16 @@ export const IDENTITY = {
   GIT_COMMITTER_EMAIL: "harness@deepseek-harness.local",
 };
 
+// Our commits live on throwaway dsh/* branches, so a project's hooks and the user's signing key have
+// no business there: a failing post-checkout hook would block every worktree, and gpg would wait for
+// a passphrase nobody can type.
+const SETTINGS = ["core.quotepath=off", "core.hooksPath=/dev/null", "commit.gpgSign=false", "merge.verifySignatures=false",
+  ...(IS_WIN ? ["core.longpaths=true"] : [])].flatMap((v) => ["-c", v]);
+// Plain `git diff` output, whatever diff tool, colors or prefixes the user configured.
+const PLAIN_DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short"];
+
 export async function git(cwd: string, args: string[], o: { env?: Record<string, string>; input?: string; check?: boolean } = {}) {
-  const pre = ["-c", "core.quotepath=off", ...(IS_WIN ? ["-c", "core.longpaths=true"] : [])];
-  const r = await exec("git", [...pre, ...args], { cwd, env: { GIT_TERMINAL_PROMPT: "0", ...o.env }, input: o.input });
+  const r = await exec("git", [...SETTINGS, ...args], { cwd, env: { GIT_TERMINAL_PROMPT: "0", ...o.env }, input: o.input });
   if (o.check !== false && r.code !== 0) {
     throw new Error(`git ${args.slice(0, 3).join(" ")} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 1500)}`);
   }
@@ -37,8 +44,13 @@ export async function resolveCommit(root: string, ref: string): Promise<string> 
   return r.stdout.trim();
 }
 
+// Always count untracked files, even when the user hides them with status.showUntrackedFiles=no.
+export async function changes(root: string, ...paths: string[]): Promise<string> {
+  return (await git(root, ["status", "--porcelain", "--untracked-files=normal", ...(paths.length ? ["--", ...paths] : [])])).stdout;
+}
+
 export async function isDirty(root: string): Promise<boolean> {
-  return (await git(root, ["status", "--porcelain"])).stdout.trim() !== "";
+  return (await changes(root)).trim() !== "";
 }
 
 // Commit the whole working tree (tracked changes and non-ignored untracked files) without touching
@@ -119,11 +131,12 @@ export async function rawDiff(root: string, a: string, b: string): Promise<Chang
 }
 
 export async function diffStat(root: string, a: string, b: string): Promise<string> {
-  return (await git(root, ["diff", "--stat=110", a, b])).stdout.trimEnd();
+  return (await git(root, ["diff", ...PLAIN_DIFF, "--stat=110", a, b])).stdout.trimEnd();
 }
 
-export async function patch(root: string, a: string, b: string): Promise<string> {
-  return (await git(root, ["diff", "--binary", a, b])).stdout;
+// Bytes, not text: decoding would corrupt files in GBK and other encodings, and the patch would not apply.
+export async function patch(root: string, a: string, b: string): Promise<Uint8Array> {
+  return (await git(root, ["diff", ...PLAIN_DIFF, "--binary", "--src-prefix=a/", "--dst-prefix=b/", a, b])).bytes;
 }
 
 export async function unmergedFiles(wt: string): Promise<string[]> {
@@ -149,7 +162,7 @@ export async function hashWorkingFiles(root: string, paths: string[]): Promise<M
   const m = new Map<string, string>();
   const present = paths.filter((p) => {
     try {
-      return Deno.statSync(join(root, p)).isFile;
+      return Deno.lstatSync(join(root, p)).isFile;
     } catch {
       return false;
     }
@@ -162,8 +175,7 @@ export async function hashWorkingFiles(root: string, paths: string[]): Promise<M
 
 // Blob content as it would be checked out at `path` (smudge filters, line endings).
 export async function catFiltered(root: string, rev: string, path: string): Promise<Uint8Array> {
-  const pre = ["-c", "core.quotepath=off", ...(IS_WIN ? ["-c", "core.longpaths=true"] : [])];
-  const r = await exec("git", [...pre, "cat-file", "--filters", `${rev}:${path}`], {
+  const r = await exec("git", [...SETTINGS, "cat-file", "--filters", `${rev}:${path}`], {
     cwd: root,
     env: { GIT_TERMINAL_PROMPT: "0" },
   });

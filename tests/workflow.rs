@@ -64,6 +64,36 @@ fn classify_only_writers_from_declared_and_observed_paths() {
 }
 
 #[test]
+fn sensitive_names_match_in_every_spelling_but_documents_do_not() {
+    for (file, kind) in [
+        ("src/oauth2/client.ts", "security"),
+        ("src/OAuth2Client.ts", "security"),
+        ("app/(auth)/login/page.tsx", "security"),
+        ("src/@auth/core.ts", "security"),
+        ("api/OpenAPI.yaml", "contract"),
+        ("Gemfile", "dependencies"),
+        ("Pipfile", "dependencies"),
+        ("app/build.gradle.kts", "dependencies"),
+        (".", "broadScope"),
+        ("./", "broadScope"),
+    ] {
+        let p = plan(json!([{"id":"t","files":[file]}]));
+        assert_eq!(p["risk"]["reasons"], json!([kind]), "{file}");
+    }
+    for file in ["SECURITY.md", "docs/authentication.md", "docs/database.rst"] {
+        let p = plan(json!([{"id":"t","files":[file]}]));
+        assert_eq!(p["risk"]["level"], "low", "{file}");
+    }
+}
+
+#[test]
+fn a_dot_covers_the_whole_repository() {
+    let p = plan(json!([{"id":"all","files":["."]},{"id":"one","files":["src/a.ts"]}]));
+    assert_eq!(p["start"], json!(["all"]));
+    assert_eq!(p["waiting"][0]["id"], "one");
+}
+
+#[test]
 fn concurrent_overlapping_writers_wait_but_other_work_runs() {
     let tasks = json!([{"id":"first","files":["web/**"],"priority":4},{"id":"second","files":["WEB/ui.ts"]},
                      {"id":"third","files":["api.rs"]},{"id":"study","role":"research","files":["web/**"]}]);

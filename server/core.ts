@@ -12,7 +12,8 @@ interface Core {
 }
 
 export function core<T>(op: string, input: unknown): T {
-  const bytes = encoder.encode(JSON.stringify([op, input]));
+  // A report cut in the middle of an emoji leaves half a character, which is not valid JSON text.
+  const bytes = encoder.encode(JSON.stringify([op, input], (_key, v) => typeof v === "string" ? v.toWellFormed() : v));
   // Fresh linear memory isolates snapshots and releases high-water allocations.
   const wasm = new WebAssembly.Instance(module).exports as unknown as Core;
   const ptr = wasm.reserve(bytes.length);

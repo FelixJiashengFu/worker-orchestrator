@@ -23,8 +23,12 @@ export function bindMath(
   const issue = (e) => {
     $("math-notice").textContent = e.message || String(e);
   };
-  const run = async (fn) => {
-    if (busy) return;
+  // Pausing and closing stop spending, so they always go through, even while a tool call is pending.
+  const run = async (fn, urgent = false) => {
+    if (busy && !urgent) {
+      toast("上一步还没做完，请稍等一下再试。");
+      return;
+    }
     busy = true;
     $("math-notice").textContent = "";
     $("math").setAttribute("aria-busy", "true");
@@ -323,6 +327,7 @@ export function bindMath(
       run(async () => {
         if (id !== active?.id) throw new Error("课题已切换，请重新确认。");
         const result = await invoke(action, { ...params, confirm: true });
+        if (id !== active?.id) return; // closed while this was running
         if (action === "close") {
           fresh("");
           await refreshProjects();
@@ -333,7 +338,7 @@ export function bindMath(
         if (action !== "call") await display("events");
         $("math-message").textContent = label + "已完成。";
         output(result);
-      }));
+      }, action === "pause" || action === "close"));
   }
   $("math-budget").onclick = () => {
     const turns = Number($("math-turns").value);

@@ -22,7 +22,7 @@ Open a new session in the plugin repository. Try the [offline plan](examples/csv
 
 ## Research workbench
 
-Ask the plugin to open the research workbench without starting workers, or run `deno task studio --open` from the repository root. Keep the private loopback link to yourself. The interface is in Chinese. The [English guide](docs/research.en.md) maps the controls and includes tool examples.
+Ask the plugin to open the research workbench without starting workers, or run `deno task studio --open` from the repository root. Use `deno task studio:window` for a window of its own, without tabs or an address bar. Keep the private loopback link to yourself. The interface is in Chinese. The [English guide](docs/research.en.md) maps the controls and includes tool examples.
 
 | Area | What you can do |
 |---|---|
@@ -70,7 +70,11 @@ Before calling `dispatch`, use `engines` to check the local tools and confirm pr
 
 ## Worker panel
 
-Open the local address returned by `dispatch`. Select a run in the review and acceptance section (复盘与验收) to see risk factors, the retry rate, verified fixes and checks for the integrated commit. Closing the page leaves workers running.
+The panel opens on its own after `dispatch`. Each run says how far it has come and what to do next. A task that stopped says why, for example a missing sign-in, a spent quota or a failed check, and how to continue. The panel is in Chinese, and `status` gives the assistant the same information in English.
+
+Use the pop-out button (弹出独立窗口) to move the panel into a window of its own, without tabs or an address bar. The checkbox next to it (以后都用独立窗口打开) makes that the default. This needs Chrome, Edge, Brave, Chromium or Vivaldi. Otherwise the panel stays in a normal tab. The reminder button (完成时提醒我) sends a system notification when work finishes or needs you.
+
+Select a run in the review and acceptance section (复盘与验收) to see risk factors, the retry rate, verified fixes and checks for the integrated commit. Closing the page leaves workers running.
 
 <details>
 <summary>View the 0.11.0 panel and interpret its metrics</summary>

@@ -3,12 +3,15 @@
 // worker's working/resting state. Data comes from harness.panelSnapshot() (in-memory runs merged
 // with the shared state folder, so one panel covers servers driven by other hosts too).
 // Controlled by env: DS_WORKERS_PANEL=0 disables, DS_WORKERS_PANEL_OPEN=0 keeps it headless,
+// DS_WORKERS_PANEL_OPEN=window|browser picks how it opens (otherwise the choice saved on the page),
 // DS_WORKERS_PANEL_PORT picks the port (default 37421; 0 = ephemeral, for tests).
 
 import { allEngines, BUILTIN_ENGINES, type EngineSpec } from "./engines.ts";
 import { panelSnapshot, setPanelWorkerSettings } from "./harness.ts";
 import { clearStudio, enableStudio, studioHandler } from "./studio.ts";
-import { cleanEnv, EFFORT_TIERS, log, MUSE_MODEL_ALIASES, resolveWorkerModel } from "./util.ts";
+import { createHash } from "node:crypto";
+import { EFFORT_TIERS, log, MUSE_MODEL_ALIASES, resolveWorkerModel, STATE_HOME } from "./util.ts";
+import { openIn, type OpenIn, openPage, rememberOpenIn, visitHandler, windowAvailable } from "./window.ts";
 
 export interface PanelInfo {
   port: number;
@@ -31,33 +34,45 @@ function envPort(): number {
   return Number.isFinite(n) && n >= 0 && n <= 65535 ? Math.floor(n) : DEFAULT_PORT;
 }
 
-function openBrowser(url: string): boolean {
-  try {
-    const [cmd, args]: [string, string[]] = Deno.build.os === "windows"
-      ? ["cmd", ["/c", "start", "", url]]
-      : Deno.build.os === "darwin"
-      ? ["open", [url]]
-      : ["xdg-open", [url]];
-    new Deno.Command(cmd, { args, env: cleanEnv(), clearEnv: true, stdout: "null", stderr: "null", stdin: "null" }).spawn();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function settingsError(status: number, error: string): Response {
   return Response.json({ error }, { status });
 }
 
-async function updateSettings(req: Request, url: URL, runId: string, taskId: string): Promise<Response> {
-  if (req.method !== "PUT") return settingsError(405, "请使用 PUT 保存设置。");
-  // The browser may only save from this loopback page. Reject other origins and DNS rebinding.
+// The browser may only change things from this loopback page. Reject other origins and DNS rebinding.
+function rejectForeign(req: Request, url: URL, method: string): Response | null {
+  if (req.method !== method) return settingsError(405, `请使用 ${method} 提交。`);
   if (!["127.0.0.1", "localhost"].includes(url.hostname) || req.headers.get("Origin") !== url.origin) {
-    return settingsError(403, "请从本机工人面板保存设置。");
+    return settingsError(403, "请在本机的工人面板里操作。");
   }
   if (req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     return settingsError(415, "设置必须以 JSON 提交。");
   }
+  return null;
+}
+
+// {"action":"open"} pops the panel out into its own window, {"action":"remember","openIn":...} saves the choice.
+async function windowSettings(req: Request, url: URL): Promise<Response> {
+  const rejected = rejectForeign(req, url, "POST");
+  if (rejected) return rejected;
+  try {
+    const raw = await req.text();
+    const body = raw.length <= 256 ? JSON.parse(raw) : null;
+    if (body?.action === "remember") {
+      rememberOpenIn(body.openIn);
+      return Response.json({ openIn: openIn() });
+    }
+    if (body?.action !== "open") return settingsError(400, "没看懂这个操作，请刷新页面再试。");
+    const opened = openPage(url.origin + "/", "", "window");
+    return opened ? Response.json({ opened }) : settingsError(500, "窗口没有打开。可以继续用这个标签页。");
+  } catch (e) {
+    log("panel window failed", String(e));
+    return settingsError(400, "没有保存成功，请重试。");
+  }
+}
+
+async function updateSettings(req: Request, url: URL, runId: string, taskId: string): Promise<Response> {
+  const rejected = rejectForeign(req, url, "PUT");
+  if (rejected) return rejected;
   let body: { model?: unknown; effort?: unknown; sandbox?: unknown } | null;
   try {
     const raw = await req.text();
@@ -119,18 +134,37 @@ function safeInlineJson(value: unknown): string {
     .replaceAll("\u2029", "\\u2029");
 }
 
+// Identifies the state folder without revealing its path, so two servers can tell whether they
+// show the same workers.
+const HOME_ID = createHash("sha256").update(STATE_HOME).digest("hex").slice(0, 16);
+
+/** Is the server on this port another worker panel for the same state folder? */
+async function samePanel(port: number): Promise<boolean> {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/status`, { redirect: "error", signal: AbortSignal.timeout(1500) });
+    const body = await r.json();
+    // Panels from older versions do not send an id.
+    return r.ok && Array.isArray(body?.runs) && typeof body.generatedAt === "number" && (body.home ?? HOME_ID) === HOME_ID;
+  } catch {
+    return false;
+  }
+}
+
 function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<Response> {
   const url = new URL(req.url);
   if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return new Response("Forbidden", { status: 403 });
   if (url.pathname === "/studio" || url.pathname.startsWith("/studio/")) return studioHandler(req, url, info);
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
+  if (url.pathname === "/api/window") return windowSettings(req, url);
   if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
+  const visit = visitHandler(url.pathname);
+  if (visit) return visit;
   if (url.pathname === "/" || url.pathname === "/index.html") {
     return new Response(HTML, { headers: PANEL_HEADERS });
   }
   if (url.pathname === "/api/status") {
-    return Response.json({ ...panelSnapshot(), hub: Deno.args[0] === "--hub" }, {
+    return Response.json({ ...panelSnapshot(), home: HOME_ID, hub: Deno.args[0] === "--hub", window: { available: windowAvailable(), openIn: openIn() } }, {
       headers: {
         "cache-control": "no-store",
         "cross-origin-resource-policy": "same-origin",
@@ -145,8 +179,8 @@ function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<
 
 /**
  * Start the panel server if needed. Returns null when disabled via DS_WORKERS_PANEL=0.
- * If another harness server already holds the port, that panel is serving the same state
- * folder, so we simply point at it instead of failing the dispatch.
+ * If another harness server already shows the same state folder on that port, point at it. If the
+ * port belongs to any other program, use a free one.
  */
 export function ensurePanel(opts: { port?: number; open?: boolean } = {}): Promise<PanelInfo | null> {
   if (!panelEnabled() && opts.port === undefined && opts.open === undefined) return Promise.resolve(null);
@@ -155,32 +189,39 @@ export function ensurePanel(opts: { port?: number; open?: boolean } = {}): Promi
     return Promise.resolve({ port, baseUrl: `http://127.0.0.1:${port}/`, opened: false, existed: true });
   }
   if (starting) return starting;
-  const attempt = ((): Promise<PanelInfo | null> => {
+  const attempt = (async (): Promise<PanelInfo | null> => {
+    const listen = (port: number) => server = Deno.serve({ hostname: "127.0.0.1", port, onListen: () => {} }, handler);
     const wanted = opts.port ?? envPort();
     try {
-      server = Deno.serve({ hostname: "127.0.0.1", port: wanted, onListen: () => {} }, handler);
+      listen(wanted);
     } catch (e) {
-      log("panel: port", String(wanted), "unavailable, assuming another harness panel is serving:", String(e));
-      // Do not cache a failed bind so a later openStudio({ port: 0 }) or retry can start cleanly.
-      starting = null;
-      return Promise.resolve(wanted ? { port: wanted, baseUrl: `http://127.0.0.1:${wanted}/`, opened: false, existed: true } : null);
+      if (await samePanel(wanted)) return { port: wanted, baseUrl: `http://127.0.0.1:${wanted}/`, opened: false, existed: true };
+      // Some other program has the port. Never send the user there: take a free one.
+      log("panel: port", String(wanted), "belongs to another program, using a free one:", String(e));
+      listen(0);
     }
-    const port = (server.addr as Deno.NetAddr).port;
+    const port = (server!.addr as Deno.NetAddr).port;
     const baseUrl = `http://127.0.0.1:${port}/`;
     log(`panel: 调度与工人 board at ${baseUrl}`);
     const wantOpen = opts.open ?? Deno.env.get("DS_WORKERS_PANEL_OPEN") !== "0";
-    const opened = wantOpen ? openBrowser(baseUrl) : false;
-    return Promise.resolve({ port, baseUrl, opened, existed: false });
+    const opened = wantOpen ? openPage(baseUrl, "") !== null : false;
+    return { port, baseUrl, opened, existed: false };
   })();
-  if (server) starting = attempt;
+  starting = attempt;
+  // Only a running server is worth remembering. Later calls look again after anything else.
+  const forget = () => { if (starting === attempt) starting = null; };
+  attempt.then(forget, forget);
   return attempt;
 }
 
-export async function openStudio(open=false) {
-  const info=await ensurePanel({port:0,open:false});
+/** Pass true to open it the way the user prefers, or name "window" / "browser" for this time. */
+export async function openStudio(open: boolean | OpenIn = false) {
+  let info=await ensurePanel({port:0,open:false});
+  if (info?.existed && !server) info=await ensurePanel({port:0,open:false});
   if (!info || !server) throw new Error("Start a dedicated workbench with deno task studio.");
-  const url=info.baseUrl+"studio"+enableStudio();
-  return {url,opened:open?openBrowser(url):false};
+  const page="studio"+enableStudio();
+  const opened=open?openPage(info.baseUrl,page,open===true?openIn():open):null;
+  return {url:info.baseUrl+page,opened:opened??false};
 }
 
 export async function shutdownPanel(): Promise<void> {
@@ -234,7 +275,7 @@ const HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>调度与工人 · 工人面板</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="/studio/icon.svg">
 <link rel="stylesheet" href="/assets/panel.css">
 <link rel="stylesheet" href="/assets/liquid-glass.css">
 <script defer src="/assets/liquid-glass.js"></script>
@@ -243,9 +284,15 @@ const HTML = `<!doctype html>
 <header>
 <div class="hrow">
 <div><h1>调度与工人</h1><div class="sub">工人面板 · <span id="connection-mode">本地会话</span> · DeepSeek Harness</div></div>
-<a href="/studio" style="color:inherit" title="预览与数据分析模式（启动研究需使用带会话令牌的专用链接）">研究工作台</a>
-<div id="updated"><span class="conn" id="conn"></span>连接中…</div>
+<div class="tools">
+<a id="studio-link" href="/studio" title="在这里可以预览计划和分析数据。要启动研究，请对助手说「打开研究工作台」。">研究工作台</a>
+<button type="button" id="notify" aria-pressed="false" hidden>完成时提醒我</button>
+<button type="button" id="pop-out" hidden>弹出独立窗口</button>
+<label id="remember-window" hidden><input type="checkbox">以后都用独立窗口打开</label>
 </div>
+<div id="updated" role="status"><span class="conn" id="conn"></span><span id="conn-text">连接中…</span></div>
+</div>
+<p id="notice" role="status" hidden></p>
 <div class="overview"><div id="summary"></div><div id="glass-stage"></div></div>
 </header>
 <section id="workflow" aria-labelledby="flow-title" hidden>
@@ -266,16 +313,16 @@ const HTML = `<!doctype html>
 <main id="runs"></main>
 <div id="glass-runs"></div>
 <div id="glass-dialog"></div>
-<footer>面板由 harness 服务在本机提供（127.0.0.1），数据每秒刷新；关闭网页不会影响工人，浏览器里重新打开本页即可。</footer>
+<footer>这个页面只在你的电脑上运行，每秒自动更新。关掉它不影响工人干活，随时可以再打开。</footer>
 <dialog id="settings" aria-labelledby="settings-title" aria-describedby="settings-note">
 <form id="settings-form">
 <h2 id="settings-title">更换模型和档位</h2>
-<p id="settings-note">设置在工人下一次启动或重试时生效。</p>
+<p id="settings-note">正在跑的这一次不受影响，下次启动或重试时生效。</p>
 <div class="settings-fields">
 <label>模型<input name="model" list="worker-models" maxlength="128" required autofocus></label>
 <datalist id="worker-models"></datalist>
 <label>推理档位<select name="effort" required></select></label>
-<label>沙箱<select name="sandbox"><option value="default">跟随默认（审批模式）</option><option value="on">开启</option><option value="off">关闭</option></select></label>
+<label>沙箱<select name="sandbox"><option value="default">跟随默认</option><option value="on">开启（只能改自己的工作区）</option><option value="off">关闭（可以运行任何命令）</option></select></label>
 </div>
 <div class="settings-error" id="settings-error" role="alert"></div>
 <div class="settings-actions">
@@ -285,7 +332,7 @@ const HTML = `<!doctype html>
 </form>
 </dialog>
 <script>
-var updated=document.getElementById('updated');
+var connText=document.getElementById('conn-text');
 var runsEl=document.getElementById('runs');
 var dialog=document.getElementById('settings');
 var form=document.getElementById('settings-form');
@@ -295,13 +342,17 @@ var sandboxField=form.elements.namedItem('sandbox');
 var saveButton=document.getElementById('settings-save');
 var cancelButton=document.getElementById('settings-cancel');
 var errorEl=document.getElementById('settings-error');
-var latest, editor, previousMarkup, pollId=0;
+var latest, editor, previousMarkup, pollId=0, waiting=false, ticks=0;
 var modelOptions=${safeInlineJson(MODEL_OPTIONS)};
 var effortOptions=${safeInlineJson(EFFORT_TIERS)};
 effortOptions.forEach(function(e){effortField.add(new Option(e,e));});
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-function fmtMs(ms){if(!ms)return '0s';var s=Math.round(ms/1000);if(s<60)return s+'s';var m=Math.floor(s/60);if(m<60)return m+'m'+String(s%60).padStart(2,'0')+'s';return Math.floor(m/60)+'h'+String(m%60).padStart(2,'0')+'m';}
-function verifyLabel(v){return v==='passed'?' <span class="vok">检查通过</span>':v==='failed'?' <span class="vbad">检查失败</span>':v==='skipped'?' <span class="vskip">检查跳过</span>':'';}
+function fmtMs(ms){var s=Math.round((ms||0)/1000);if(s<60)return s+' 秒';var m=Math.floor(s/60);if(m<60)return m+' 分'+(s%60?' '+s%60+' 秒':'');return Math.floor(m/60)+' 小时'+(m%60?' '+m%60+' 分':'');}
+function fmtWhen(at){if(!at)return '';var d=new Date(at),now=new Date(),day=function(x){return new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime();};
+  var gap=Math.round((day(now)-day(d))/864e5),time=d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+  return (gap===0?'今天 ':gap===1?'昨天 ':(d.getMonth()+1)+' 月 '+d.getDate()+' 日 ')+time;}
+function verifyLabel(v){return v==='passed'?' <span class="vok">检查通过</span>':v==='failed'?' <span class="vbad">检查没通过</span>':v==='skipped'?' <span class="vskip">没有运行检查</span>':'';}
+function adviceHtml(a){return a?'<div class="advice'+(a.act?' act':'')+'"><b>'+esc(a.what)+'</b><span>'+esc(a.next)+'</span></div>':'';}
 var picker=document.getElementById('flow-picker');
 var flowSignature='',pickerSignature='';
 var reasonNames={security:'权限与凭据',release:'发布',contract:'接口契约',dependencies:'依赖变更',
@@ -361,34 +412,37 @@ picker.addEventListener('change',function(){if(latest)renderWorkflow(latest);});
 function render(snap){
   latest=snap;
   renderWorkflow(snap);
+  renderTools(snap);
+  announce(snap);
   document.getElementById('connection-mode').textContent=snap.hub?'共享 Hub':'本地会话';
   var totals={working:0,resting:0,done:0,failed:0};
   (snap.runs||[]).forEach(function(r){['working','resting','done','failed'].forEach(function(k){totals[k]+=r.counts[k]||0;});});
-  document.getElementById('summary').innerHTML='<span class="chip work">工作中 '+totals.working+'</span><span class="chip rest">休息待命 '+totals.resting+'</span><span class="chip done">已完工 '+totals.done+'</span><span class="chip fail">异常 '+totals.failed+'</span>';
+  document.getElementById('summary').innerHTML='<span class="chip work">工作中 '+totals.working+'</span><span class="chip rest">休息待命 '+totals.resting+'</span><span class="chip done">已完工 '+totals.done+'</span><span class="chip fail">需要处理 '+totals.failed+'</span>';
   document.dispatchEvent(new CustomEvent('worker-panel-summary',{detail:totals}));
   document.dispatchEvent(new CustomEvent('worker-panel-snapshot',{detail:snap}));
   if(dialog.open)return;
   var markup=(snap.runs||[]).map(function(r){
     var repoBase=String(r.repo||'').replace(/\\\\/g,'/').replace(/\\/+$/,'').split('/').pop()||r.repo;
-    var head='<div class="run-head"><span class="run-id">'+esc(r.id)+'</span><span class="tag">'+esc(r.engineLabel)+' 工人</span><span class="repo">'+esc(repoBase)+'</span>'+(r.landed?'<span class="tag ok">已落地</span>':'')+'<span class="rhs">墙钟 '+fmtMs(r.wallMs)+' · 工人合计 '+fmtMs(r.workerMs)+(r.ratio?' · '+r.ratio.toFixed(1)+'x 并行':'')+'</span></div>';
+    var head='<div class="run-head"><span class="run-id">'+esc(repoBase)+'</span><span class="repo">'+esc(fmtWhen(r.createdAt))+' · '+esc(r.id)+'</span><span class="tag">'+esc(r.engineLabel)+'</span>'+(r.landed?'<span class="tag ok">已写回项目</span>':'')+'<span class="rhs">用时 '+fmtMs(r.wallMs)+(r.ratio>1.05?' · 一个一个做要 '+fmtMs(r.workerMs):'')+'</span></div>'+
+      (r.summary?'<div class="run-summary'+(r.summary.act?' act':'')+'"><b>'+esc(r.summary.what)+'</b><span>'+esc(r.summary.next)+'</span></div>':'');
     var rows=r.tasks.map(function(t){
       var meta=[];
-      if(t.attempts)meta.push('第 '+t.attempts+' 次 · '+fmtMs(t.elapsedMs));
+      if(t.attempts)meta.push((t.attempts>1?'第 '+t.attempts+' 次 · ':'')+fmtMs(t.elapsedMs));
       if(t.turns)meta.push(t.turns+' 步');
       if(t.tools)meta.push(t.tools+' 次工具');
       if(t.changed)meta.push(t.changed+' 文件');
       if(t.engineLabel||t.engine)meta.push(esc(t.engineLabel||t.engine));
       if(t.model)meta.push(esc(t.model));
-      if(t.effort)meta.push('请求档位 '+esc(t.effort));
+      if(t.effort)meta.push('推理档位 '+esc(t.effort));
       if(t.sandbox&&t.sandbox!=='default')meta.push('沙箱'+(t.sandbox==='on'?'开':'关'));
       var next=t.nextSettings;
       var pending=next?'<div class="next-settings">下次启动：'+esc(next.model)+' · '+esc(next.effort)+(next.sandbox?' · 沙箱'+(next.sandbox==='on'?'开':next.sandbox==='off'?'关':'跟随默认'):'')+'</div>':'';
       var edit='<button type="button" class="settings-open" data-run="'+esc(r.id)+'" data-task="'+esc(t.id)+'" aria-label="'+esc(t.id)+' 更换模型和档位">更换模型和档位</button>';
-      return '<div class="task phase-'+esc(t.phase)+'"><span class="dot"></span><div><div class="tline"><span class="pill">'+esc(t.phaseLabel)+'</span><b>'+esc(t.id)+'</b><span class="ttitle">'+esc(t.title)+'</span></div><div class="tnow">'+esc(t.now)+'</div>'+(t.lastText?'<div class="tlast">'+esc(t.lastText)+'</div>':'')+(t.error?'<div class="terr">'+esc(t.error)+'</div>':'')+'</div><div class="tmeta">'+meta.join(' · ')+verifyLabel(t.verify)+(t.outOfScope?' · <span class="vbad">'+t.outOfScope+' 越界文件</span>':'')+pending+'<div>'+edit+'</div></div></div>';
+      return '<div class="task phase-'+esc(t.phase)+'"><span class="dot"></span><div><div class="tline"><span class="pill">'+esc(t.phaseLabel)+'</span><b>'+esc(t.id)+'</b><span class="ttitle">'+esc(t.title)+'</span></div><div class="tnow">'+esc(t.now)+'</div>'+adviceHtml(t.advice)+(t.lastText&&!t.error?'<div class="tlast">'+esc(t.lastText)+'</div>':'')+(t.error?'<div class="terr">原始信息：'+esc(t.error)+'</div>':'')+'</div><div class="tmeta">'+meta.join(' · ')+verifyLabel(t.verify)+(t.outOfScope?' · <span class="vbad">'+t.outOfScope+' 越界文件</span>':'')+pending+'<div>'+edit+'</div></div></div>';
     }).join('');
     return '<section class="run">'+head+rows+'</section>';
   }).join('');
-  if(!markup)markup='<div class="empty"><div class="empty-title">还没有工人开工</div><div>调度方发出 dispatch 后，这里会立刻出现工人们的工作与休息情况。</div></div>';
+  if(!markup)markup='<div class="empty"><div class="empty-title">还没有工人开工</div><div>回到助手的对话里，说清楚要做什么就行，例如：</div><p class="empty-example">「派两个工人，一个修登录报错，一个补测试，做完复核再合并。」</p><div>工人一开工，这里就会显示进展。</div></div>';
   if(markup===previousMarkup)return;
   var active=document.activeElement?.closest('.settings-open');
   var focus=active&&active.dataset;
@@ -435,23 +489,103 @@ form.addEventListener('submit',async function(event){
     if(!r.ok){errorEl.textContent=reply.error;return;}
     dialog.close();
     await tick();
-  }catch(e){errorEl.textContent='无法保存，请检查面板连接后重试。';}
+  }catch(e){errorEl.textContent='没有保存成功，面板可能断开了。等上方显示已连接后再试一次。';}
   finally{saveButton.disabled=false;cancelButton.disabled=false;}
 });
 async function tick(){
   var poll=++pollId;
+  waiting=true;
   try{
-    var r=await fetch('/api/status');
+    var r=await fetch('/api/status',{signal:AbortSignal.timeout(10000)});
     var s=await r.json();
     if(poll!==pollId)return;
+    waiting=false;
     render(s);
     document.getElementById('conn').className='conn ok';
-    updated.childNodes[1].textContent='更新于 '+new Date().toLocaleTimeString();
+    if(failures)say('');
+    failures=0;
+    connText.textContent='已连接 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
   }catch(e){
     if(poll!==pollId)return;
+    waiting=false;
     document.getElementById('conn').className='conn bad';
-    updated.childNodes[1].textContent='连接中断，重试中…';
+    connText.textContent='连接断开，正在重试';
+    if(++failures===5)say('面板断开了，多半是助手的会话已经关闭。下面是断开前的情况。重新打开会话并派一次工，这里会自动恢复。');
   }
+}
+var failures=0;
+var notice=document.getElementById('notice');
+function say(text){notice.textContent=text;notice.hidden=!text;}
+
+// ---- its own window ----
+var standalone=new URLSearchParams(location.search).has('window');
+var popOut=document.getElementById('pop-out');
+var remember=document.getElementById('remember-window');
+var rememberBox=remember.querySelector('input');
+if(standalone)document.getElementById('studio-link').href='/studio?window=1';
+function renderTools(snap){
+  var w=snap.window||{};
+  popOut.hidden=standalone||!w.available;
+  remember.hidden=!w.available;
+  if(document.activeElement!==rememberBox)rememberBox.checked=w.openIn==='window';
+}
+async function windowApi(body){
+  var r=await fetch('/api/window',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  var reply=await r.json();
+  if(!r.ok)throw new Error(reply.error);
+  return reply;
+}
+popOut.addEventListener('click',async function(){
+  popOut.disabled=true;
+  try{
+    var reply=await windowApi({action:'open'});
+    say(reply.opened==='window'?'已经在独立窗口打开，这个标签页可以关掉了。':'没有找到能弹出独立窗口的浏览器，已改用标签页打开。');
+  }catch(e){say(e.message||'窗口没有打开，请重试。');}
+  finally{popOut.disabled=false;}
+});
+rememberBox.addEventListener('change',async function(){
+  try{
+    var reply=await windowApi({action:'remember',openIn:rememberBox.checked?'window':'browser'});
+    var kept=(reply.openIn==='window')===rememberBox.checked;
+    say(!kept?'环境变量 DS_WORKERS_PANEL_OPEN 已经指定了打开方式，这里的选择暂时不起作用。':rememberBox.checked?'记住了，下次会直接弹出独立窗口。':'记住了，下次会在浏览器标签页里打开。');
+    rememberBox.checked=reply.openIn==='window';
+  }catch(e){rememberBox.checked=!rememberBox.checked;say(e.message||'没有保存成功，请重试。');}
+});
+
+// ---- tell the user when it is their turn, even from another tab ----
+var notifyButton=document.getElementById('notify');
+var wantsNotice=false,lastSummaries=null;
+try{wantsNotice=localStorage.getItem('panel-notify')==='on';}catch(e){}
+function notifyReady(){return wantsNotice&&'Notification' in window&&Notification.permission==='granted';}
+function renderNotify(){
+  notifyButton.hidden=!('Notification' in window)||Notification.permission==='denied';
+  notifyButton.setAttribute('aria-pressed',String(notifyReady()));
+  notifyButton.textContent=notifyReady()?'✓ 完成时提醒我':'完成时提醒我';
+}
+notifyButton.addEventListener('click',async function(){
+  if(notifyReady())wantsNotice=false;
+  else{
+    wantsNotice=await Notification.requestPermission()==='granted';
+    say(wantsNotice?'好的。工人做完或需要你处理时，会弹出系统提醒。':'浏览器没有允许提醒。可以在地址栏左侧的网站设置里打开。');
+  }
+  try{localStorage.setItem('panel-notify',wantsNotice?'on':'off');}catch(e){}
+  renderNotify();
+});
+renderNotify();
+function announce(snap){
+  var now={},working=0,waiting=0;
+  (snap.runs||[]).forEach(function(r){
+    if(!r.summary)return;
+    now[r.id]=r.summary.code;
+    if(r.summary.code==='working'||r.summary.code==='mixed')working++;
+    else if(['stuck','conflict','joint-check'].includes(r.summary.code))waiting++;
+    var before=lastSummaries&&lastSummaries[r.id];
+    if(before&&before!==r.summary.code&&r.summary.act&&notifyReady()&&!document.hasFocus()){
+      new Notification(r.summary.what,{body:r.summary.next,tag:'run-'+r.id});
+    }
+  });
+  lastSummaries=now;
+  document.title=(working?'工作中 · ':waiting?'需要处理 · ':'')+'调度与工人';
 }
 document.addEventListener('worker-settings-open',function(event){
   var d=event.detail||{};
@@ -470,7 +604,8 @@ document.addEventListener('worker-settings-open',function(event){
 });
 document.addEventListener('worker-panel-refresh',function(){tick();});
 document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
-tick();setInterval(function(){if(!document.hidden)tick();},1000);
+// In the background, look less often but keep looking: reminders and the tab title depend on it.
+tick();setInterval(function(){if(!waiting&&(!document.hidden||++ticks%5===0))tick();},1000);
 </script>
 </body>
 </html>

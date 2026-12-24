@@ -55,11 +55,11 @@ const states = {
   running: "执行中",
   finishing: "记录结果",
   done: "已完成",
-  blocked: "等待上游",
+  blocked: "还没开始",
   cancelled: "已取消",
   interrupted: "已中断",
-  timeout: "已超时",
-  failed: "未通过",
+  timeout: "超时停下",
+  failed: "没通过",
 };
 const names = {
   codex: "Codex",
@@ -83,8 +83,19 @@ function stageName(id) {
       peer: "论文复核 " + index,
     }[kind] ?? id);
 }
+// The page outlives the service: closing the assistant or the terminal stops it.
+async function reach(url, options) {
+  try {
+    return await fetch(url, options);
+  } catch (e) {
+    if (options.signal?.aborted) throw e;
+    throw Object.assign(new Error(
+      "工作台已经断开，可能是助手的会话或终端关闭了。请重新打开工作台，已创建的研究都还在。",
+    ), { offline: true });
+  }
+}
 async function api(action, body = {}, signal) {
-  const response = await fetch("/studio/api/" + action, {
+  const response = await reach("/studio/api/" + action, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -96,7 +107,7 @@ async function api(action, body = {}, signal) {
   });
   if (response.ok && action === "archive") return await response.blob();
   const value = await response.json();
-  if (!response.ok) throw new Error(value.error || "请求未完成");
+  if (!response.ok) throw new Error(value.error || "没有成功，请再试一次。");
   return value;
 }
 function toast(message) {
@@ -480,11 +491,11 @@ $("prepare").onclick = () => {
         ) ?? [];
       $("launch").disabled = missing.length > 0;
       $("launch-note").textContent = !job.ticket
-        ? "从专用工作台链接启动模型，或把派工参数交给 dispatch。"
+        ? "这个页面只能做计划。要启动研究，请对助手说“打开研究工作台”，或者把下载的派工参数交给助手。"
         : missing.length
-        ? "未找到 " + missing.map((e) => e.label).join("、") +
-          "，可换用其他引擎。"
-        : "计划在 15 分钟内有效，只能启动一次。";
+        ? "这台电脑上没有找到 " + missing.map((e) => e.label).join("、") +
+          "。请先装好并登录，或者在“任务设置”里换一个引擎。"
+        : "请在 15 分钟内点“确认派工”，过期需要重新创建。";
       $("workspace").scrollIntoView({ block: "nearest" });
     },
   );
@@ -510,7 +521,8 @@ $("launch").onclick = () => {
         selectedRun = started.runId;
         selectTab("history");
       } catch (e) {
-        $("launch-note").textContent = "启动未确认，请先在运行记录中核对。";
+        $("launch-note").textContent =
+          "没有确认是否启动成功。请先到“运行与稿件”看一眼，避免重复派工。";
         throw e;
       }
     },
@@ -856,10 +868,10 @@ new ResizeObserver(() => {
   }
 }).observe($("plot"));
 
-let selectedRun = "";
+let selectedRun = "", shownRun = "";
 function clearReport() {
   report = null;
-  $("report-export").hidden = $("manuscript").hidden = true;
+  $("report-export").hidden = $("manuscript").hidden = $("study-next").hidden = true;
   $("manuscript").textContent = "";
   $("run-controls").hidden = true;
   $("readiness").textContent = "";
@@ -876,7 +888,7 @@ async function loadRuns() {
         " · " + (r.rounds ? r.rounds + " 轮" : "开题") + " · " + r.id,
       ],
     );
-    setOptions($("runs"), options.length ? options : [["", "暂无研究记录"]]);
+    setOptions($("runs"), options.length ? options : [["", "还没有研究"]]);
     if (options.some(([id]) => id === selectedRun)) {
       $("runs").value = selectedRun;
     }
@@ -885,6 +897,41 @@ async function loadRuns() {
   } catch (e) {
     toast(e.message);
   }
+}
+// The server names stages by id and assumes an assistant is at hand. Here people see stage names,
+// and a study started in this window has its own retry button.
+function advice({ what, next, act }, control) {
+  const named = (s) =>
+    s.replace(
+      / ?\b(?:(?:survey|experiment|check|peer)-\d+|hypothesis|protocol|proposal|analysis|manuscript)\b ?/g,
+      (id) => "“" + stageName(id.trim()) + "”",
+    );
+  const box = text("div", "", "advice" + (act ? " act" : ""));
+  box.append(
+    text("strong", named(what)),
+    text("span", named(control ? next.replace("让助手重试", "点旁边的“重试”") : next)),
+  );
+  return box;
+}
+// One line on where the study stands, so nobody has to read every stage to find out.
+function showNext(status, active, control) {
+  const done = status.stages.filter((t) => t.state === "done").length;
+  const stuck = status.stages.find((t) =>
+    ["failed", "timeout", "interrupted", "cancelled"].includes(t.state)
+  ) ?? status.stages.find((t) => status.stale.includes(t.id));
+  const waiting = status.stages.some((t) => t.state === "blocked");
+  const where = "共 " + status.stages.length + " 步，已完成 " + done + " 步。";
+  $("study-next").textContent = status.ready
+    ? "全部完成，可以在右边查看和下载稿件。"
+    : active
+    ? where + "正在进行，可以先去忙别的，这里会自动更新。"
+    : stuck
+    ? where + "停在“" + stageName(stuck.id) + "”。" +
+      (control ? "看完原因后点它旁边的“重试”。" : "这项研究不是在这个窗口启动的，请让助手来重试。")
+    : waiting
+    ? where + "前面的问题已经解决，点“继续未启动阶段”接着做。"
+    : where;
+  $("study-next").hidden = false;
 }
 function startRetry(id) {
   const runId = selectedRun;
@@ -911,8 +958,16 @@ async function loadStatus() {
   if (!runId) {
     clearReport();
     $("report-note").textContent =
-      "还没有运行记录。在研究设计中创建项目并启动任务，或通过宿主派工。";
-    $("run-results").append(button("新建研究", () => selectTab("design")));
+      "还没有研究记录。写下一个问题就能开始，也可以先用示例走一遍，不花钱。";
+    const start = text("div", "", "buttons");
+    start.append(
+      button("写一个研究问题", () => {
+        selectTab("design");
+        $("study-goal").focus();
+      }, "primary"),
+      button("用示例试试", () => useForStudy(true)),
+    );
+    $("run-results").append(start);
     return;
   }
   const current = () =>
@@ -920,7 +975,12 @@ async function loadStatus() {
   try {
     const status = await api("status", { runId });
     if (!current()) return;
+    // The list is redrawn on every update. Keep open what the reader has opened.
+    const open = new Set(
+      Array.from(document.querySelectorAll("#progress details[open]"), (d) => d.dataset.key),
+    );
     clearReport();
+    shownRun = runId;
     const active = status.stages.some((t) =>
       ["queued", "preparing", "running", "finishing"].includes(t.state)
     );
@@ -933,10 +993,11 @@ async function loadStatus() {
       ? "证据已过期"
       : "需要检查";
     $("report-note").textContent = active
-      ? "新结果会自动显示。"
+      ? "新结果会自动显示在这里。"
       : status.ready
-      ? "正在核对提交并读取稿件…"
-      : "请查看未通过的阶段和复核意见。修正后，再继续尚未启动的任务。";
+      ? "正在核对版本并读取稿件…"
+      : "稿件还没有准备好，左边写明了卡在哪一步。";
+    showNext(status, active, control);
     for (const task of status.stages) {
       const stage = text("div", "", "stage");
       const stale = status.stale.includes(task.id);
@@ -956,14 +1017,36 @@ async function loadStatus() {
       stage.append(
         text(
           "small",
-          task.engine +
+          engineLabel(task.engine) +
             (task.attempt ? " · 第 " + task.attempt + " 次" : " · 尚未运行") +
             (task.head ? " · " + task.head.slice(0, 10) : ""),
         ),
       );
-      if (task.error) stage.append(text("small", task.error, "error"));
+      if (stale) {
+        stage.append(advice({
+          act: true,
+          what: "它依据的上一步已经更新，这份结果过期了",
+          next: "点“重试”，它会按最新的内容重做。",
+        }));
+      } else if (task.advice) {
+        stage.append(advice({
+          ...task.advice,
+          ...(control && task.state === "blocked"
+            ? { next: "先处理好前面那一步，再点“继续未启动阶段”。" }
+            : {}),
+        }, control));
+      }
+      if (task.error) {
+        const raw = document.createElement("details");
+        raw.dataset.key = task.id + ":error";
+        raw.open = open.has(raw.dataset.key);
+        raw.append(text("summary", "原始信息"), text("p", task.error, "hint"));
+        stage.append(raw);
+      }
       if (task.review) {
         const info = document.createElement("details");
+        info.dataset.key = task.id + ":review";
+        info.open = open.has(info.dataset.key);
         info.append(
           text("summary", "复核意见"),
           text("p", task.review, "hint"),
@@ -997,8 +1080,10 @@ async function loadStatus() {
     } else if (active) historyTimer = setTimeout(loadStatus, 2300);
   } catch (e) {
     if (current()) {
-      clearReport();
-      $("report-note").textContent = e.message;
+      // One failed update is no reason to throw away what is on screen or to stop trying.
+      if (shownRun !== runId) clearReport();
+      $("report-note").textContent = e.message + (shownRun === runId ? " 左边是断开前的情况，正在自动重试。" : "");
+      historyTimer = setTimeout(loadStatus, 5000);
     }
   }
 }
@@ -1075,10 +1160,31 @@ async function init() {
     );
     for (const id of ["lead", "reviewer"]) setOptions($(id), options);
     if (!info.launch) $("preview-badge").textContent = "仅规划与分析";
+    $("pop-out").hidden = standalone || !info.window;
   } catch (e) {
     toast(e.message);
   }
 }
+const standalone = new URLSearchParams(location.search).has("window");
+if (standalone) document.querySelector(".panel-link").href = "/?window=1";
+$("pop-out").onclick = () => {
+  const open = async () => {
+    const { opened } = await api("window");
+    toast(
+      opened === "window"
+        ? "已经在独立窗口打开，这个标签页可以关掉了。"
+        : "没有找到能弹出独立窗口的浏览器，已改用标签页打开。",
+    );
+  };
+  if ($("study-goal").value.trim() || sources.length || inputs.length) {
+    confirmAction(
+      "在独立窗口打开？",
+      "新窗口从空白开始，这里填写的内容不会带过去。已经创建的研究在两边都能看到。",
+      "打开新窗口",
+      open,
+    );
+  } else open().catch((e) => toast(e.message));
+};
 const mathematics = bindMath({
   $,
   api,

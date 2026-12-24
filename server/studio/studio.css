@@ -1244,3 +1244,47 @@ input[type=checkbox] {
     display: none;
   }
 }
+
+/* What happened, then what to do. */
+.advice,
+.next {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.next {
+  margin: 12px 0;
+  font-size: 14px;
+}
+
+.next[hidden] {
+  display: none;
+}
+
+.advice.act {
+  background: color-mix(in srgb, var(--red) 12%, var(--surface));
+}
+
+.stage .advice,
+.stage details {
+  width: 100%;
+}
+
+#pop-out {
+  align-self: center;
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+#pop-out:not([hidden]) + .panel-link {
+  margin-left: 0;
+}

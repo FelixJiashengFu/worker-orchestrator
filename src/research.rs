@@ -361,11 +361,12 @@ fn check_paper(paper: &str, study: &Study, protocol: &Protocol) -> Result<(), St
     let mut cited = BTreeSet::new();
     for part in paper.split('[').skip(1) {
         if let Some((inside, _)) = part.split_once(']') {
-            let tokens: Vec<&str> = inside.split([',', ';']).map(str::trim).collect();
-            if tokens.is_empty() || !tokens.iter().all(|t| is_citation_token(t)) {
-                continue;
-            }
-            for id in tokens {
+            // A group may carry locators: [S1, p. 3]. Check every identifier in it, ignore the rest.
+            for id in inside
+                .split([',', ';', '，', '；', '、'])
+                .map(str::trim)
+                .filter(|t| is_citation_token(t))
+            {
                 if !citation(id, 'S', study.sources.len()) && !citation(id, 'R', study.rounds) {
                     return Err(format!(
                         "Unknown source or round citation [{}]",

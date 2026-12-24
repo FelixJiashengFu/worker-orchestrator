@@ -1,6 +1,8 @@
 // Local study workspaces use the regular worktree scheduler. Evidence is read
 // from recorded Git objects, never through a worker-controlled symlink or filter.
 import { core } from "./core.ts";
+import { getEngine } from "./engines.ts";
+import { explainTask } from "./explain.ts";
 import * as G from "./git.ts";
 import type { DispatchInput, Run, Task } from "./harness.ts";
 import type { Source } from "./sources.ts";
@@ -365,6 +367,11 @@ export async function recordStudyStage(run: Run, t: Task) {
   if (trial) t.measurement = summary.rounds.at(-1);
 }
 
+function advice(t: Task) {
+  const found = explainTask(t, getEngine(t.engine)?.label ?? t.engine);
+  return found && { act: found.act, ...found.zh };
+}
+
 export function progress(run: Run) {
   if (!run.study) throw new Error("This run has no study");
   const tasks = run.tasks.filter((t) => !t.auditFor);
@@ -417,6 +424,7 @@ export function progress(run: Run) {
       engine: t.engine,
       head: t.headSha,
       ...(t.error ? { error: t.error.slice(0, 400) } : {}),
+      ...(advice(t) ? { advice: advice(t) } : {}),
     })),
   };
 }

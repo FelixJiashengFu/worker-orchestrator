@@ -16,7 +16,11 @@ import { GlassCard } from './components/liquid-glass/glass-card'
  * dialog (glass-settings-dialog.tsx) answers.
  */
 
+/** What happened and what to do about it, written by server/explain.ts. */
+export type Advice = { what: string; next: string; act?: boolean; code?: string }
+
 export type TaskSnapshot = {
+  advice?: Advice
   id: string
   title?: string
   phase?: string
@@ -40,6 +44,8 @@ export type TaskSnapshot = {
 }
 
 export type RunSnapshot = {
+  summary?: Advice
+  createdAt?: number
   id: string
   engineLabel?: string
   repo?: string
@@ -55,12 +61,30 @@ export type PanelSnapshotData = {
 }
 
 function fmtMs(ms?: number): string {
-  if (!ms) return '0s'
-  const s = Math.round(ms / 1000)
-  if (s < 60) return s + 's'
+  const s = Math.round((ms || 0) / 1000)
+  if (s < 60) return s + ' 秒'
   const m = Math.floor(s / 60)
-  if (m < 60) return m + 'm' + String(s % 60).padStart(2, '0') + 's'
-  return Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0') + 'm'
+  if (m < 60) return m + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : '')
+  return Math.floor(m / 60) + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '')
+}
+
+function fmtWhen(at?: number): string {
+  if (!at) return ''
+  const d = new Date(at)
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const gap = Math.round((day(new Date()) - day(d)) / 864e5)
+  const time = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  return (gap === 0 ? '今天 ' : gap === 1 ? '昨天 ' : d.getMonth() + 1 + ' 月 ' + d.getDate() + ' 日 ') + time
+}
+
+function AdviceBox({ advice, className }: { advice?: Advice; className: string }) {
+  if (!advice) return null
+  return (
+    <div className={className + (advice.act ? ' lg-act' : '')}>
+      <b>{advice.what}</b>
+      <span>{advice.next}</span>
+    </div>
+  )
 }
 
 function repoBase(repo?: string): string {
@@ -77,20 +101,20 @@ const PHASE_DOT: Record<string, string> = {
 
 function verifyLabel(verify?: string): string {
   if (verify === 'passed') return '检查通过'
-  if (verify === 'failed') return '检查失败'
-  if (verify === 'skipped') return '检查跳过'
+  if (verify === 'failed') return '检查没通过'
+  if (verify === 'skipped') return '没有运行检查'
   return ''
 }
 
 function TaskRow({ runId, task }: { runId: string; task: TaskSnapshot }) {
   const meta: string[] = []
-  if (task.attempts) meta.push('第 ' + task.attempts + ' 次 · ' + fmtMs(task.elapsedMs))
+  if (task.attempts) meta.push((task.attempts > 1 ? '第 ' + task.attempts + ' 次 · ' : '') + fmtMs(task.elapsedMs))
   if (task.turns) meta.push(task.turns + ' 步')
   if (task.tools) meta.push(task.tools + ' 次工具')
   if (task.changed) meta.push(task.changed + ' 文件')
   if (task.engineLabel || task.engine) meta.push(task.engineLabel || task.engine || '')
   if (task.model) meta.push(task.model)
-  if (task.effort) meta.push('请求档位 ' + task.effort)
+  if (task.effort) meta.push('推理档位 ' + task.effort)
   if (task.sandbox && task.sandbox !== 'default') meta.push('沙箱' + (task.sandbox === 'on' ? '开' : '关'))
   const verify = verifyLabel(task.verify)
   const openSettings = () => {
@@ -107,13 +131,14 @@ function TaskRow({ runId, task }: { runId: string; task: TaskSnapshot }) {
       />
       <div className="lg-task-main">
         <div className="lg-tline">
-          <span className="lg-pill">{task.phaseLabel || task.phase || ''}</span>
+          <span className={'lg-pill lg-pill-' + (task.phase || 'resting')}>{task.phaseLabel || task.phase || ''}</span>
           <b>{task.id}</b>
           {task.title ? <span className="lg-ttitle">{task.title}</span> : null}
         </div>
         {task.now ? <div className="lg-tnow">{task.now}</div> : null}
-        {task.lastText ? <div className="lg-tlast">{task.lastText}</div> : null}
-        {task.error ? <div className="lg-terr">{task.error}</div> : null}
+        <AdviceBox advice={task.advice} className="lg-advice" />
+        {task.lastText && !task.error ? <div className="lg-tlast">{task.lastText}</div> : null}
+        {task.error ? <div className="lg-terr">原始信息：{task.error}</div> : null}
       </div>
       <div className="lg-task-meta">
         <span>
@@ -170,7 +195,9 @@ export function GlassRuns() {
     return (
       <GlassCard tint={0.62} blur={2.5} className="lg-run lg-empty">
         <div className="lg-empty-title">还没有工人开工</div>
-        <div>调度方发出 dispatch 后，这里会立刻出现工人们的工作与休息情况。</div>
+        <div>回到助手的对话里，说清楚要做什么就行，例如：</div>
+        <p className="lg-example">「派两个工人，一个修登录报错，一个补测试，做完复核再合并。」</p>
+        <div>工人一开工，这里就会显示进展。</div>
       </GlassCard>
     )
   }
@@ -185,15 +212,18 @@ export function GlassRuns() {
           className="lg-run"
         >
           <div className="lg-run-head">
-            <span className="lg-run-id">{run.id}</span>
-            <span className="lg-tag">{run.engineLabel || ''} 工人</span>
-            <span className="lg-repo">{repoBase(run.repo)}</span>
-            {run.landed ? <span className="lg-tag lg-tag-ok">已落地</span> : null}
+            <span className="lg-run-id">{repoBase(run.repo)}</span>
+            <span className="lg-repo">
+              {fmtWhen(run.createdAt)} · {run.id}
+            </span>
+            <span className="lg-tag">{run.engineLabel || ''}</span>
+            {run.landed ? <span className="lg-tag lg-tag-ok">已写回项目</span> : null}
             <span className="lg-rhs">
-              墙钟 {fmtMs(run.wallMs)} · 工人合计 {fmtMs(run.workerMs)}
-              {run.ratio ? ' · ' + run.ratio.toFixed(1) + 'x 并行' : ''}
+              用时 {fmtMs(run.wallMs)}
+              {run.ratio && run.ratio > 1.05 ? ' · 一个一个做要 ' + fmtMs(run.workerMs) : ''}
             </span>
           </div>
+          <AdviceBox advice={run.summary} className="lg-summary" />
           {(run.tasks || []).map((task) => (
             <TaskRow key={task.id} runId={run.id} task={task} />
           ))}

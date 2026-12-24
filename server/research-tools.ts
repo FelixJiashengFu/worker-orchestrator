@@ -109,6 +109,12 @@ export const researchTools = [
           type: "string",
           enum: ["studio", "create", "assess", "status", "report", "resume"],
         },
+        open: {
+          type: "string",
+          enum: ["window", "browser"],
+          description:
+            "studio only. Open it for the user now, in a window of its own or in a browser tab. Omit to only return the link.",
+        },
         goal: { type: "string" },
         sources,
         inputs: {

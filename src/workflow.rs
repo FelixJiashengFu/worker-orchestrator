@@ -34,7 +34,7 @@ fn identifier_words(file: &str) -> Vec<String> {
     let mut current = String::new();
     let chars: Vec<char> = file.chars().collect();
     for (idx, &ch) in chars.iter().enumerate() {
-        if matches!(ch, '/' | '.' | '-' | '_') {
+        if !ch.is_alphanumeric() {
             if !current.is_empty() {
                 words.push(std::mem::take(&mut current));
             }
@@ -54,6 +54,15 @@ fn identifier_words(file: &str) -> Vec<String> {
     }
     if !current.is_empty() {
         words.push(current);
+    }
+    // Names such as OpenAPI only match whole, and a version suffix (oauth2) is not part of the word.
+    words.extend(
+        file.split(|c: char| !c.is_alphanumeric())
+            .map(str::to_lowercase),
+    );
+    for word in &mut words {
+        let stem = word.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        word.truncate(stem);
     }
     words
 }
@@ -99,9 +108,12 @@ fn sensitive_path(raw_file: &str) -> Option<&'static str> {
             | "pyproject.toml"
             | "uv.lock"
             | "poetry.lock"
+            | "gemfile"
             | "gemfile.lock"
+            | "pipfile"
             | "pom.xml"
             | "build.gradle"
+            | "build.gradle.kts"
     ) || (name.starts_with("requirements") && name.ends_with(".txt"))
     {
         return Some("dependencies");
@@ -123,8 +135,12 @@ fn sensitive_path(raw_file: &str) -> Option<&'static str> {
     if name.ends_with(".sql") {
         return Some("data");
     }
-    if file.starts_with('*') || file.starts_with('?') {
+    if matches!(file.as_str(), "" | ".") || file.starts_with('*') || file.starts_with('?') {
         return Some("broadScope");
+    }
+    // Writing about authentication is not changing it.
+    if name.ends_with(".md") || name.ends_with(".rst") {
+        return None;
     }
     // Match path components and camelCase/delimited words. author.ts is unrelated to auth.
     for word in identifier_words(raw_file) {

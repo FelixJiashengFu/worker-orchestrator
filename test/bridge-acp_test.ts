@@ -13,7 +13,7 @@ const args = [
 ];
 Deno.env.set(
   "DS_WORKERS_CUSTOM_ENGINES",
-  JSON.stringify(["fixture", "permit", "bad"].map((id) => ({
+  JSON.stringify(["fixture", "permit", "bad", "forgetful"].map((id) => ({
     id,
     label: id,
     kind: "acp",
@@ -96,6 +96,20 @@ Deno.test("ACP denies by default, validates configuration, and fails closed on e
     assert.match(rpc.error!, /-32001/);
     assert(!JSON.stringify(read(runId)).includes("provider-private-error"));
     assert.match(reason.error!, /refusal/);
+  } finally {
+    await H.cleanup({ runId, force: true });
+  }
+});
+
+Deno.test("ACP retry starts over when the agent no longer has the session", async () => {
+  const runId = idOf(await H.dispatch({ repo, engine: "forgetful", tasks: [{ id: "t", prompt: "look around" }] }));
+  try {
+    await wait(runId);
+    await H.retry({ runId, taskId: "t", feedback: "look again" });
+    await wait(runId);
+    const task = read(runId).tasks[0];
+    assert.equal(task.state, "done", task.error);
+    assert.equal(task.attempts[1].resumed, false);
   } finally {
     await H.cleanup({ runId, force: true });
   }

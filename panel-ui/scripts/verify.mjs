@@ -30,7 +30,7 @@ const js = readFileSync(jsPath, 'utf8')
 const css = readFileSync(cssPath, 'utf8')
 const license = readFileSync(licensePath, 'utf8')
 
-for (const needle of ['glass-stage', 'glass-ready', 'worker-panel-summary', 'worker-panel-snapshot', 'worker-settings-dialog', '更换模型和档位', '保存设置', '工作中', '待命', '已完工', '异常']) {
+for (const needle of ['glass-stage', 'glass-ready', 'worker-panel-summary', 'worker-panel-snapshot', 'worker-settings-dialog', '更换模型和档位', '保存设置', '工作中', '待命', '已完工', '需要处理']) {
   check(js.includes(needle), `bundle contains ${needle}`)
 }
 check(css.includes('#glass-stage'), 'css styles #glass-stage')

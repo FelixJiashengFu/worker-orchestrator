@@ -47,6 +47,25 @@ Deno.test("one transient catalog failure gets one retry; rate limits and malform
   assert.deepEqual([...count.values()], [1, 2, 1]);
 });
 
+Deno.test("titles and abstracts lose their markup, not their comparisons", async () => {
+  const { sources } = await findSources(
+    { query: "trial", providers: ["crossref"], allowNetwork: true },
+    undefined,
+    () =>
+      Promise.resolve(Response.json({
+        message: {
+          items: [{
+            DOI: "10.1234/trial",
+            title: ["Yield at T<300 K and P>5 bar"],
+            abstract: "<jats:p>Mortality fell (p<0.01) in the <i>treated</i> arm. No benefit for bleeding (OR>2).</jats:p>",
+          }],
+        },
+      })),
+  );
+  assert.equal(sources[0].title, "Yield at T<300 K and P>5 bar");
+  assert.match(sources[0].note!, /p<0\.01\) in the treated arm\. No benefit for bleeding \(OR>2\)/);
+});
+
 Deno.test("offline catalog is first-wins, rejects bad inputs and makes no requests", async () => {
   const fail = () => {
     throw new Error("Unexpected request");

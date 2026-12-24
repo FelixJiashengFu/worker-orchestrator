@@ -152,11 +152,18 @@ function ticket(receipt: Receipt): Ticket {
   } = receipt;
   return visible;
 }
-async function exclusive<T>(cloudId: string, fn: () => Promise<T>): Promise<T> {
+async function exclusive<T>(cloudId: string, fn: () => Promise<T>, patienceMs = 0, signal?: AbortSignal): Promise<T> {
   Deno.mkdirSync(root, { recursive: true, mode: 0o700 });
   using lock = Deno.openSync(path(cloudId) + ".lock", { read: true, write: true, create: true, mode: 0o600 });
   if (typeof lock.tryLockSync !== "function") throw new Error("Cloud receipts require Deno 2.7 or newer");
-  if (!lock.tryLockSync(true)) throw new Error("Cloud request in progress. Check status before retrying.");
+  // Each status check holds the lock for one provider request. Stopping paid work has to get
+  // through while someone else is polling, so callers may wait for their turn.
+  const deadline = Date.now() + patienceMs;
+  while (!lock.tryLockSync(true)) {
+    signal?.throwIfAborted();
+    if (Date.now() >= deadline) throw new Error("Cloud request in progress. Check status before retrying.");
+    await new Promise((r) => setTimeout(r, 50 + Math.random() * 100));
+  }
   return await fn();
 }
 function validatePrompt(prompt: unknown): asserts prompt is string {
@@ -295,6 +302,7 @@ async function refresh(r: Receipt, signal?: AbortSignal) {
 
 async function submit(r: Receipt, prompt: string, input: Partial<Destination>, followup: boolean) {
   const { cursor, request, resource } = client(r);
+  const before = structuredClone(r);
   if (followup && !cursor) {
     r.priorEvents = [...(await devinMessages(r)).keys()];
     r.pendingReply = true;
@@ -341,6 +349,11 @@ async function submit(r: Receipt, prompt: string, input: Partial<Destination>, f
     return ticket(r);
   } catch (e) {
     const rejected = e instanceof ProviderError && e.status >= 400 && e.status < 500 && e.status !== 408;
+    if (rejected && followup) {
+      // Nothing was started. Keep the finished session and the answer already paid for.
+      save(before);
+      throw new Error(e.message + ". cloudId=" + r.cloudId + ". The follow-up was not sent; the earlier result is unchanged.");
+    }
     r.state = rejected ? "failed" : "uncertain";
     r.detail = e instanceof ProviderError ? e.message : "Remote session response unavailable";
     save(r);
@@ -424,7 +437,7 @@ export async function cancelCloud(cloudId: string) {
     r.detail = cursor ? "CANCELLED" : "session_terminated";
     save(r);
     return ticket(r);
-  });
+  }, 25_000);
 }
 
 export async function pollCloud(cloudId: string, until: number, signal?: AbortSignal, progress?: (t: Ticket) => void) {
@@ -436,7 +449,7 @@ export async function pollCloud(cloudId: string, until: number, signal?: AbortSi
         const r = read(cloudId);
         await refresh(r, signal);
         return ticket(r);
-      });
+      }, 25_000, signal);
       progress?.(snapshot);
       failures = 0;
       if (!["running", "starting"].includes(snapshot.state) || !snapshot.remoteId || Date.now() >= until) {

@@ -41,7 +41,7 @@ function endpoint(provider: Provider, query: string, limit: number) {
 
 function clean(value: unknown, max = 280) {
   if (typeof value !== "string") return "";
-  const plain = value.replace(/<[^>]{1,300}>/g, " ").replace(/\s+/g, " ")
+  const plain = value.replace(/<\/?[a-z][^<>]{0,300}>/gi, " ").replace(/\s+/g, " ")
     .trim();
   const data = new TextEncoder().encode(plain);
   if (data.length <= max) return plain;
