@@ -184,22 +184,14 @@ async function samePanel(port: number): Promise<boolean> {
   }
 }
 
-function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<Response> {
-  const url = new URL(req.url);
-  if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return new Response("Forbidden", { status: 403 });
-  if (url.pathname === "/studio" || url.pathname.startsWith("/studio/")) return studioHandler(req, url, info);
+/** Everything the panel page asks for. The web page gets here over HTTP, the embedded one over MCP. */
+function api(req: Request, url: URL): Response | Promise<Response> | null {
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
   if (url.pathname === "/api/window") return windowSettings(req, url);
   const action = /^\/api\/runs\/([A-Za-z0-9][\w-]{0,79})(?:\/tasks\/([A-Za-z0-9][\w-]{0,39}))?\/(stop|retry)$/.exec(url.pathname);
   if (action && (action[2] || action[3] === "stop")) return taskAction(req, url, action[1], action[2], action[3]);
-  if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
-  const visit = visitHandler(url.pathname);
-  if (visit) return visit;
-  if (url.pathname === "/" || url.pathname === "/index.html") {
-    return new Response(HTML, { headers: PANEL_HEADERS });
-  }
-  if (url.pathname === "/api/status") {
+  if (req.method === "GET" && url.pathname === "/api/status") {
     return Response.json({ ...panelSnapshot(), home: HOME_ID, hub: Deno.args[0] === "--hub", window: { available: windowAvailable(), openIn: openIn() } }, {
       headers: {
         "cache-control": "no-store",
@@ -208,9 +200,65 @@ function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<
       },
     });
   }
+  return null;
+}
+
+function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<Response> {
+  const url = new URL(req.url);
+  if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return new Response("Forbidden", { status: 403 });
+  if (url.pathname === "/studio" || url.pathname.startsWith("/studio/")) return studioHandler(req, url, info);
+  const answer = api(req, url);
+  if (answer) return answer;
+  if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
+  const visit = visitHandler(url.pathname);
+  if (visit) return visit;
+  if (url.pathname === "/" || url.pathname === "/index.html") {
+    return new Response(HTML, { headers: PANEL_HEADERS });
+  }
   const asset = ASSETS.get(url.pathname);
   if (asset) return serveAsset(asset);
   return new Response("not found", { status: 404 });
+}
+
+// ---- the panel inside a host that shows MCP Apps, such as Antigravity's side pane ----
+
+export const PANEL_APP_URI = "ui://deepseek-harness/panel.html";
+
+/** One self-contained document: the host's frame may not load anything else. */
+export async function panelAppPage(): Promise<string> {
+  const read = (path: string) => Deno.readTextFile(new URL(path, import.meta.url));
+  const [css, glassCss, glass, bridge] = await Promise.all(
+    ["./panel.css", "./panel-assets/liquid-glass.css", "./panel-assets/liquid-glass.js", "./panel-assets/mcp-app-bridge.js"].map(read),
+  );
+  // Inside a script element these two sequences would end it early or change how it is parsed.
+  const script = (code: string) =>
+    `<script>${code.replace(/<\/(script)/gi, "<\\/$1").replaceAll("<!--", "<\\!--")}</script>`;
+  return page({ head: `<style>${css}</style>\n<style>${glassCss}</style>`, tail: script(glass) + "\n" + script(bridge) });
+}
+
+/**
+ * A request from the embedded panel. It arrives over the host's own MCP connection, which can already
+ * dispatch and retry, so it needs no key of its own.
+ */
+export async function panelRequest(path: unknown, method: unknown, body: unknown): Promise<{ status: number; body: unknown }> {
+  const unknown = { status: 404, body: { error: "没看懂这个操作，请重新打开面板再试。" } };
+  if (typeof path !== "string" || !/^\/api\/[\w/-]{1,160}$/.test(path)) return unknown;
+  const verb = method === "POST" || method === "PUT" ? method : "GET";
+  let origin = "http://127.0.0.1";
+  let key: string = CONTROL_KEY;
+  if (path === "/api/window" && (body as { action?: unknown } | null)?.action === "open") {
+    const info = await ensurePanel({ open: false });
+    if (!info) return unknown;
+    origin = info.baseUrl.slice(0, -1);
+    if (!server) key = ""; // another server shows that page and has a key of its own
+  }
+  const request = new Request(origin + path, {
+    method: verb,
+    headers: { origin, "content-type": "application/json", "x-panel-session": key },
+    ...(verb === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
+  });
+  const answer = await api(request, new URL(request.url));
+  return answer ? { status: answer.status, body: await answer.json() } : unknown;
 }
 
 /**
@@ -305,23 +353,24 @@ function buildModelOptions(): Record<string, string[]> {
 
 const MODEL_OPTIONS = buildModelOptions();
 
-const HTML = `<!doctype html>
+/** The panel page. `app` holds the inlined assets when it runs inside a host instead of a browser. */
+const page = (app?: { head: string; tail: string }) => `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>调度与工人 · 工人面板</title>
-<link rel="icon" href="/studio/icon.svg">
+${app ? app.head : `<link rel="icon" href="/studio/icon.svg">
 <link rel="stylesheet" href="/assets/panel.css">
 <link rel="stylesheet" href="/assets/liquid-glass.css">
-<script defer src="/assets/liquid-glass.js"></script>
+<script defer src="/assets/liquid-glass.js"></script>`}
 </head>
 <body>
 <header>
 <div class="hrow">
 <div><h1>调度与工人</h1><div class="sub">工人面板 · <span id="connection-mode">本地会话</span> · DeepSeek Harness</div></div>
 <div class="tools">
-<a id="studio-link" href="/studio" title="在这里可以预览计划和分析数据。要启动研究，请对助手说「打开研究工作台」。">研究工作台</a>
+<a id="studio-link" href="/studio"${app ? " hidden" : ""} title="在这里可以预览计划和分析数据。要启动研究，请对助手说「打开研究工作台」。">研究工作台</a>
 <button type="button" id="notify" aria-pressed="false" hidden>完成时提醒我</button>
 <button type="button" id="pop-out" hidden>弹出独立窗口</button>
 <label id="remember-window" hidden><input type="checkbox">以后都用独立窗口打开</label>
@@ -349,7 +398,7 @@ const HTML = `<!doctype html>
 <main id="runs"></main>
 <div id="glass-runs"></div>
 <div id="glass-dialog"></div>
-<footer>这个页面只在你的电脑上运行，每秒自动更新。关掉它不影响工人干活，随时可以再打开。</footer>
+<footer>面板只在你的电脑上运行，会自动更新。关掉它不影响工人干活，随时可以再打开。</footer>
 <dialog id="settings" aria-labelledby="settings-title" aria-describedby="settings-note">
 <form id="settings-form">
 <h2 id="settings-title">更换模型和档位</h2>
@@ -379,11 +428,16 @@ const HTML = `<!doctype html>
 <div class="settings-actions">
 <button id="action-cancel" type="button">取消</button>
 <button id="action-copy" type="button">复制给助手</button>
-<button id="action-go" type="submit"></button>
+<button id="action-go" type="button"></button>
 </div>
 </form>
 </dialog>
 <script>
+// Inside a host there is no server to fetch from: the bridge script hands over a function that asks
+// through the host instead. Until it is connected, requests wait.
+var embedded=${!!app};
+var bridge=embedded?new Promise(function(resolve){window.panelBridge=resolve;}):null;
+window.panelRequest=async function(path,options){return embedded?(await bridge)(path,options):fetch(path,options);};
 var connText=document.getElementById('conn-text');
 var runsEl=document.getElementById('runs');
 var dialog=document.getElementById('settings');
@@ -394,7 +448,7 @@ var sandboxField=form.elements.namedItem('sandbox');
 var saveButton=document.getElementById('settings-save');
 var cancelButton=document.getElementById('settings-cancel');
 var errorEl=document.getElementById('settings-error');
-var latest, editor, previousMarkup, pollId=0, waiting=false, ticks=0;
+var latest, editor, previousMarkup, pollId=0, waiting=false, ticks=0, busy=false;
 var modelOptions=${safeInlineJson(MODEL_OPTIONS)};
 var effortOptions=${safeInlineJson(EFFORT_TIERS)};
 effortOptions.forEach(function(e){effortField.add(new Option(e,e));});
@@ -494,7 +548,7 @@ function render(snap){
       var edit=(t.canRetry?act('retry','重试'):'')+(t.canStop?act('stop','停止'):'')+'<button type="button" class="settings-open" data-run="'+esc(r.id)+'" data-task="'+esc(t.id)+'" aria-label="'+esc(t.id)+' 更换模型和档位">更换模型和档位</button>';
       return '<div class="task phase-'+esc(t.phase)+'"><span class="dot"></span><div><div class="tline"><span class="pill">'+esc(t.phaseLabel)+'</span><b>'+esc(t.id)+'</b><span class="ttitle">'+esc(t.title)+'</span></div><div class="tnow">'+esc(t.now)+'</div>'+adviceHtml(t.advice)+(t.lastText&&!t.error?'<div class="tlast">'+esc(t.lastText)+'</div>':'')+(t.error?'<div class="terr">原始信息：'+esc(t.error)+'</div>':'')+'</div><div class="tmeta">'+meta.join(' · ')+verifyLabel(t.verify)+(t.outOfScope?' · <span class="vbad">'+t.outOfScope+' 越界文件</span>':'')+pending+'<div>'+edit+'</div></div></div>';
     }).join('');
-    return '<section class="run">'+head+rows+'</section>';
+    return '<section class="run" data-run-id="'+esc(r.id)+'">'+head+rows+'</section>';
   }).join('');
   if(!markup)markup='<div class="empty"><div class="empty-title">还没有工人开工</div><div>回到助手的对话里，说清楚要做什么就行，例如：</div><p class="empty-example">「派两个工人，一个修登录报错，一个补测试，做完复核再合并。」</p><div>工人一开工，这里就会显示进展。</div></div>';
   if(markup===previousMarkup)return;
@@ -517,7 +571,8 @@ try{
   else controlKey=sessionStorage.getItem('panel-session');
 }catch(e){}
 // Keep the key out of the address bar, where it could be copied along with the link.
-if(location.hash)history.replaceState(null,'',location.pathname+location.search);
+if(embedded)controlKey='host'; // the host's connection is trusted, there is no key to hold
+else if(location.hash)history.replaceState(null,'',location.pathname+location.search);
 var firstWords={login:'已经重新登录，请继续完成任务。',quota:'额度已经恢复，请继续完成任务。',network:'网络已经恢复，请继续完成任务。',
   model:'已经换了模型，请继续完成任务。',version:'已经更新命令行，请继续完成任务。',interrupted:'请接着上次的进度做完。',cancelled:'请接着上次的进度做完。',
   timeout:'请接着上次的进度做完，先完成最重要的部分。',check:'检查没有通过。请看清报错，找到原因后再改，改完自己先跑一遍检查。',
@@ -537,7 +592,7 @@ function startAction(kind,runId,taskId){
   feedbackField.value=retry&&task.advice?firstWords[task.advice.code]||'':'';
   evidenceField.value='';
   actionError.textContent='';
-  document.getElementById('action-copy').hidden=!retry;
+  document.getElementById('action-copy').hidden=!retry||embedded;
   actionGo.hidden=retry&&!controlKey;
   actionGo.textContent=retry?'重试':taskId?'停止':'全部停止';
   actionDialog.showModal();
@@ -553,15 +608,16 @@ document.getElementById('action-copy').addEventListener('click',async function()
   try{await navigator.clipboard.writeText(text);actionDialog.close();say('已经复制，粘贴到助手的对话里发送就行。');}
   catch(e){actionError.textContent='没有复制成功，请手动复制上面的文字。';}
 });
-actionForm.addEventListener('submit',async function(event){
-  event.preventDefault();
+// A plain click: a host's frame may not allow forms, and then 'submit' never fires.
+actionForm.addEventListener('submit',function(event){event.preventDefault();});
+actionGo.addEventListener('click',async function(){
   if(actionGo.disabled||actionGo.hidden||!pending)return;
   var job=pending;
   actionGo.disabled=true;actionError.textContent='';
   try{
     var url='/api/runs/'+encodeURIComponent(job.runId)+(job.taskId?'/tasks/'+encodeURIComponent(job.taskId):'')+'/'+job.kind;
     var body=job.kind==='retry'?{feedback:feedbackField.value,evidence:evidenceField.value.trim()||undefined}:{};
-    var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Panel-Session':controlKey||''},body:JSON.stringify(body)});
+    var r=await panelRequest(url,{method:'POST',headers:{'Content-Type':'application/json','X-Panel-Session':controlKey||''},body:JSON.stringify(body)});
     var reply=await r.json();
     if(r.status===403){controlKey=null;actionGo.hidden=true;}
     if(!r.ok){actionError.textContent=reply.error;return;}
@@ -604,7 +660,7 @@ form.addEventListener('submit',async function(event){
   errorEl.textContent='';
   try{
     var url='/api/runs/'+encodeURIComponent(editor.runId)+'/tasks/'+encodeURIComponent(editor.taskId)+'/settings';
-    var r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    var r=await panelRequest(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
       model:modelField.value,effort:effortField.value,sandbox:sandboxField.value
     })});
     var reply=await r.json();
@@ -618,7 +674,7 @@ async function tick(){
   var poll=++pollId;
   waiting=true;
   try{
-    var r=await fetch('/api/status',{signal:AbortSignal.timeout(10000)});
+    var r=await panelRequest('/api/status',{signal:AbortSignal.timeout(10000)});
     var s=await r.json();
     if(poll!==pollId)return;
     waiting=false;
@@ -639,6 +695,15 @@ var failures=0;
 var notice=document.getElementById('notice');
 function say(text){notice.textContent=text;notice.hidden=!text;}
 
+// The assistant can point the embedded panel at one run.
+document.addEventListener('worker-panel-focus',async function(event){
+  var id=(event.detail||{}).runId;
+  await tick();
+  var cards=Array.from(document.querySelectorAll('[data-run-id]'));
+  var card=cards.find(function(el){return el.dataset.runId===id&&el.offsetParent;});
+  if(card)card.scrollIntoView({block:'start',behavior:'smooth'});
+});
+
 // ---- its own window ----
 var standalone=new URLSearchParams(location.search).has('window');
 var popOut=document.getElementById('pop-out');
@@ -652,7 +717,7 @@ function renderTools(snap){
   if(document.activeElement!==rememberBox)rememberBox.checked=w.openIn==='window';
 }
 async function windowApi(body){
-  var r=await fetch('/api/window',{method:'POST',headers:{'Content-Type':'application/json','X-Panel-Session':controlKey||''},body:JSON.stringify(body)});
+  var r=await panelRequest('/api/window',{method:'POST',headers:{'Content-Type':'application/json','X-Panel-Session':controlKey||''},body:JSON.stringify(body)});
   var reply=await r.json();
   if(!r.ok)throw new Error(reply.error);
   return reply;
@@ -680,7 +745,7 @@ var wantsNotice=false,lastSummaries=null;
 try{wantsNotice=localStorage.getItem('panel-notify')==='on';}catch(e){}
 function notifyReady(){return wantsNotice&&'Notification' in window&&Notification.permission==='granted';}
 function renderNotify(){
-  notifyButton.hidden=!('Notification' in window)||Notification.permission==='denied';
+  notifyButton.hidden=embedded||!('Notification' in window)||Notification.permission==='denied';
   notifyButton.setAttribute('aria-pressed',String(notifyReady()));
   notifyButton.textContent=notifyReady()?'✓ 完成时提醒我':'完成时提醒我';
 }
@@ -706,6 +771,7 @@ function announce(snap){
       new Notification(r.summary.what,{body:r.summary.next,tag:'run-'+r.id});
     }
   });
+  busy=working>0;
   lastSummaries=now;
   document.title=(working?'工作中 · ':waiting?'需要处理 · ':'')+'调度与工人';
 }
@@ -727,8 +793,16 @@ document.addEventListener('worker-settings-open',function(event){
 document.addEventListener('worker-panel-refresh',function(){tick();});
 document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
 // In the background, look less often but keep looking: reminders and the tab title depend on it.
-tick();setInterval(function(){if(!waiting&&(!document.hidden||++ticks%5===0))tick();},1000);
+// Embedded, every look passes through the host, so look only while visible and rest when nobody works.
+tick();setInterval(function(){
+  if(waiting)return;
+  ticks++;
+  if(embedded?!document.hidden&&(busy||ticks%3===0):!document.hidden||ticks%5===0)tick();
+},1000);
 </script>
+${app ? app.tail : ""}
 </body>
 </html>
 `;
+
+const HTML = page();

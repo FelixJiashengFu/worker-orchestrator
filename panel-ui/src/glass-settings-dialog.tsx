@@ -36,6 +36,11 @@ type EditorPayload = {
   effortOptions: string[]
 }
 
+/** Set by the panel page: fetch in a browser, a call through the host when embedded. */
+type PanelWindow = Window & {
+  panelRequest: (path: string, options: RequestInit) => Promise<Pick<Response, 'ok' | 'status' | 'json'>>
+}
+
 const SANDBOX_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'default', label: '跟随默认' },
   { value: 'on', label: '开启（只能改自己的工作区）' },
@@ -100,7 +105,7 @@ export function GlassSettingsDialog() {
                 '/tasks/' +
                 encodeURIComponent(ed.taskId) +
                 '/settings'
-              const reply = await fetch(url, {
+              const reply = await (window as unknown as PanelWindow).panelRequest(url, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ model: chosenModel, effort: chosenEffort, sandbox: sandboxRef.current }),

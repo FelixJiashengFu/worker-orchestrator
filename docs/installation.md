@@ -111,6 +111,8 @@ agy plugin install ./worker-orchestrator
 
 在 Antigravity App 里也可以走插件页的 **+ Install from local directory...**，选择同一目录。装好后新开一个 Antigravity 会话即可：对智能体说"用 DeepSeek 并行把 X 做了"，或调用 `deliver` 技能（`/deliver`）。联网额度被锁（例如个人版 quota 用完）时调度方会直接报错，那与本插件无关——`agy plugin validate` 和安装本身不需要模型额度。
 
+装好后，侧边栏和侧面板的「+」菜单里会出现「调度与工人」，点开就是实时的工人面板，可以停止、重试和更换模型。对智能体说「打开工人面板」也可以。它和网页版是同一个面板，跟随 Antigravity 的深浅主题。只配 MCP 时，在 `env` 里加上 `"DS_WORKERS_PANEL_APP": "1"` 才会出现。
+
 **只配 MCP（不想装插件时）**——把下面片段合并进**全局** `~/.gemini/config/mcp_config.json`，或某个工作区的 `.agents/mcp_config.json`（路径换成你 clone 的绝对路径；`deno` 不在 GUI 的 PATH 上时，把 `command` 换成 deno 的绝对路径）：
 
 ```json

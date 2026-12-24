@@ -8,6 +8,9 @@
 @import "tailwindcss/theme";
 @import "tailwindcss/utilities";
 
+/* Follow the theme the page is shown in, not the computer's. */
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
 @source "./components/liquid-glass/**/*.ts";
 @source "./components/liquid-glass/**/*.tsx";
 @source "./glass-overview.tsx";
@@ -363,3 +366,103 @@
   color: #b91c1c;
 }
 
+/* ---------- Host dark mode overrides (Antigravity MCP App) ---------- */
+
+html[data-theme="dark"] #glass-stage,
+html[data-theme="dark"] #glass-runs,
+html[data-theme="dark"] #glass-dialog {
+  color: #edf2ff;
+}
+
+html[data-theme="dark"] #glass-runs .lg-run-head {
+  border-bottom-color: rgba(226, 232, 240, 0.14);
+}
+
+html[data-theme="dark"] #glass-runs .lg-tag {
+  color: #93c5fd;
+  background: rgba(37, 99, 235, 0.24);
+}
+
+html[data-theme="dark"] #glass-runs .lg-tag-ok {
+  color: #86efac;
+  background: rgba(22, 163, 74, 0.24);
+}
+
+html[data-theme="dark"] #glass-runs .lg-repo,
+html[data-theme="dark"] #glass-runs .lg-rhs,
+html[data-theme="dark"] #glass-runs .lg-task-meta,
+html[data-theme="dark"] #glass-runs .lg-tlast {
+  color: #a5b4d4;
+}
+
+html[data-theme="dark"] #glass-runs .lg-ttitle,
+html[data-theme="dark"] #glass-runs .lg-tnow {
+  color: #d9e3f8;
+}
+
+html[data-theme="dark"] #glass-runs .lg-task {
+  border-bottom-color: rgba(226, 232, 240, 0.1);
+}
+
+html[data-theme="dark"] #glass-runs .lg-pill {
+  color: #86efac;
+  background: rgba(22, 163, 74, 0.24);
+}
+
+html[data-theme="dark"] #glass-runs .lg-terr,
+html[data-theme="dark"] #glass-dialog .lg-dialog-error {
+  color: #fca5a5;
+}
+
+html[data-theme="dark"] #glass-runs .lg-next {
+  color: #c4b5fd;
+}
+
+html[data-theme="dark"] #glass-dialog .lg-dialog-field {
+  color: #edf2ff;
+}
+
+html[data-theme="dark"] #glass-dialog .lg-dialog-input {
+  background: rgba(255, 255, 255, 0.1);
+  color: #edf2ff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+html[data-theme="dark"] #glass-dialog .lg-dialog-input option {
+  background: #161d2d;
+  color: #edf2ff;
+}
+
+html[data-theme="dark"] #glass-runs .lg-pill-working {
+  color: #93c5fd;
+  background: rgba(37, 99, 235, 0.24);
+}
+
+html[data-theme="dark"] #glass-runs .lg-pill-failed {
+  color: #fca5a5;
+  background: rgba(220, 38, 38, 0.28);
+}
+
+html[data-theme="dark"] #glass-runs .lg-pill-resting {
+  color: #cbd5e1;
+  background: rgba(100, 116, 139, 0.3);
+}
+
+html[data-theme="dark"] #glass-runs .lg-advice,
+html[data-theme="dark"] #glass-runs .lg-summary {
+  color: #d9e3f8;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+html[data-theme="dark"] #glass-runs .lg-act {
+  color: #fcd9a4;
+  background: rgba(217, 119, 6, 0.2);
+}
+
+html[data-theme="dark"] #glass-runs .lg-terr {
+  color: #a5b4d4;
+}
+
+html[data-theme="dark"] #glass-runs .lg-example {
+  color: #edf2ff;
+}

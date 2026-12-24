@@ -878,3 +878,101 @@ footer {
     box-shadow: none;
   }
 }
+
+/* ---------- Host dark theme (Antigravity MCP App) ---------- */
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ink: #edf2ff;
+  --ink-soft: #d9e3f8;
+  --muted: #a5b4d4;
+  --faint: #8b9bb8;
+  --border: rgba(148, 163, 184, 0.24);
+  --border-strong: rgba(148, 163, 184, 0.38);
+  --row-border: rgba(148, 163, 184, 0.14);
+
+  --surface: rgba(24, 31, 48, 0.78);
+  --surface-solid: #1e2638;
+  --surface-hover: #28334a;
+
+  --blue: #3b82f6;
+  --blue-strong: #93c5fd;
+  --blue-bg: rgba(37, 99, 235, 0.24);
+  --lavender: #c4b5fd;
+  --lavender-bg: rgba(139, 92, 246, 0.24);
+  --green: #86efac;
+  --green-bg: rgba(22, 163, 74, 0.24);
+  --red: #fca5a5;
+  --red-bg: rgba(220, 38, 38, 0.24);
+  --slate: #cbd5e1;
+  --slate-bg: rgba(100, 116, 139, 0.24);
+
+  --focus: #60a5fa;
+  --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.36);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+html[data-theme="dark"] body {
+  background-color: #0d111a;
+  background-image:
+    radial-gradient(1100px 520px at 8% -10%, rgba(59, 130, 246, 0.28), transparent 60%),
+    radial-gradient(900px 480px at 92% -12%, rgba(139, 92, 246, 0.26), transparent 62%),
+    radial-gradient(1200px 700px at 50% 115%, rgba(77, 107, 254, 0.18), transparent 60%),
+    linear-gradient(180deg, #101624 0%, #0d111a 55%, #0a0e17 100%);
+}
+
+html[data-theme="dark"] header {
+  background:
+    radial-gradient(ellipse at 16% 95%, rgba(59, 130, 246, 0.34) 0, transparent 48%),
+    radial-gradient(ellipse at 89% 90%, rgba(139, 92, 246, 0.34) 0, transparent 55%),
+    linear-gradient(165deg, #141c2e 5%, #0f1523 96%);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .chip.work {
+  color: #93c5fd;
+  background: rgba(37, 99, 235, 0.22);
+  border-color: rgba(96, 165, 250, 0.4);
+}
+
+html[data-theme="dark"] .chip.done {
+  border-color: rgba(74, 222, 128, 0.38);
+}
+
+html[data-theme="dark"] .chip.fail {
+  border-color: rgba(248, 113, 113, 0.38);
+}
+
+html[data-theme="dark"] dialog {
+  background: linear-gradient(180deg, #1b2336, #131928);
+}
+
+html[data-theme="dark"] dialog::backdrop {
+  background: rgba(6, 9, 16, 0.72);
+}
+
+html[data-theme="dark"] #settings-save {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+html[data-theme="dark"] #settings-save:hover {
+  background: #1d4ed8;
+}
+
+html[data-theme="dark"] .advice.act,
+html[data-theme="dark"] .run-summary.act {
+  background: rgba(217, 119, 6, 0.2);
+  color: #fcd9a4;
+}
+
+html[data-theme="dark"] #flow-level[data-risk="high"] {
+  background: rgba(217, 119, 6, 0.24);
+  color: #fcd9a4;
+}
+
+html[data-theme="dark"] #action-go {
+  background: #2563eb;
+}

@@ -56,3 +56,7 @@ The [Liquid Glass source directory](src/components/liquid-glass/) contains six f
 Keep the upstream files unchanged. Customize through props, `className` and CSS variables. For an intentional upstream refresh, `npm run fetch` downloads and replaces the six files and the license. Review `git diff`, rebuild and verify the assets.
 
 MIT License, copyright © 2026 Bilal Abdullah Gürşen. Retain the [source license](src/components/liquid-glass/LICENSE), the [distributed license](../server/panel-assets/liquid-glass-LICENSE.txt) and the attribution banner in the bundle.
+
+## 嵌在宿主里的面板
+
+`src/mcp-app-bridge.ts` 用官方的 `@modelcontextprotocol/ext-apps` 连接宿主，构建为 `server/panel-assets/mcp-app-bridge.js`。页面仍由 `server/panel.ts` 提供，所有请求都经过 `window.panelRequest`。在网页里它就是 `fetch`，嵌入时改为调用服务的 `panel_request` 工具。改动页面时不要直接使用 `fetch`、表单提交或本地存储，宿主的沙箱不允许这些操作。

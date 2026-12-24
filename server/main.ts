@@ -8,9 +8,9 @@ import { quotas } from "./quota.ts";
 import { hubControl, type Progress, proxy, serveHub, useHub } from "./hub.ts";
 import { readJson } from "./http.ts";
 import { object } from "./rpc.ts";
-import { knownEngineIds, presentEngines } from "./engines.ts";
+import { knownEngineIds, presentEngines, workerDepth } from "./engines.ts";
 import * as H from "./harness.ts";
-import { ensurePanel, openStudio, shutdownPanel } from "./panel.ts";
+import { ensurePanel, openStudio, PANEL_APP_URI, panelAppPage, panelRequest, shutdownPanel } from "./panel.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
 const VERSION = "0.13.0";
@@ -337,6 +337,46 @@ const TOOLS = [
   },
 ];
 
+// The worker panel as an MCP App (SEP-1865): a page the host shows in its own side pane. Only hosts
+// that can show it get these tools, so the others keep a short list.
+const APP_MIME = "text/html;profile=mcp-app";
+const APP_TOOLS = [
+  {
+    name: "panel",
+    title: "调度与工人",
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    description: "Show the live worker panel (调度与工人) in the side pane and list recent runs. The user can stop and retry workers there.",
+    inputSchema: { type: "object", properties: { runId: str("Optional run to scroll to.") } },
+    _meta: {
+      ui: { resourceUri: PANEL_APP_URI },
+      "com.google.antigravity/ui": {
+        entrypoints: [{ type: "aux_pane", title: "调度与工人" }, { type: "global", title: "调度与工人" }],
+      },
+    },
+  },
+  {
+    name: "panel_request",
+    title: "Worker panel data",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    description: "Used by the panel page itself. Not for assistants.",
+    inputSchema: {
+      type: "object",
+      properties: { path: str("Panel route."), method: { type: "string", enum: ["GET", "POST", "PUT"] }, body: { type: "object" } },
+      required: ["path"],
+    },
+    _meta: { ui: { resourceUri: PANEL_APP_URI, visibility: ["app"] } },
+  },
+];
+const isAppTool = (name: string) => APP_TOOLS.some((t) => t.name === name);
+let panelApp = false;
+
+/** Whether this client can show MCP Apps: it says so, or its plugin configuration does. */
+function showsApps(capabilities: unknown): boolean {
+  if (workerDepth()) return false;
+  const extensions = object(object(capabilities).extensions);
+  return Deno.env.get("DS_WORKERS_PANEL_APP") === "1" || "io.modelcontextprotocol/ui" in extensions;
+}
+
 const enc = new TextEncoder();
 let writeChain: Promise<void> = Promise.resolve();
 
@@ -363,7 +403,7 @@ async function callTool(name: string, args: any, progressToken: unknown, signal:
       send({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: sent, total, message } });
     }
     : undefined;
-  if (!TOOLS.some((tool) => tool.name === name)) throw new Error("Unknown tool");
+  if (!TOOLS.some((tool) => tool.name === name) && !(panelApp && isAppTool(name))) throw new Error("Unknown tool");
   return connected ? await proxy(VERSION, name, args, progress, signal) : await localTool(name, args, progress, undefined, signal);
 }
 
@@ -431,6 +471,13 @@ async function localTool(name: string, args: any, progress?: Progress, client?: 
       return await H.land(args);
     case "cleanup":
       return await H.cleanup(args);
+    // App tools answer with a whole result as JSON, because the Hub passes on text only.
+    case "panel": {
+      const runId = typeof args.runId === "string" ? args.runId : undefined;
+      return JSON.stringify({ text: "The worker panel is open.\n" + H.listRunsText(), structuredContent: { runId } });
+    }
+    case "panel_request":
+      return JSON.stringify({ text: "ok", structuredContent: await panelRequest(args.path, args.method, args.body) });
     default:
       throw new Error(`Unknown tool ${name}`);
   }
@@ -455,16 +502,17 @@ async function handle(msg: any) {
   try {
     switch (msg.method) {
       case "initialize":
+        panelApp = showsApps(msg.params?.capabilities);
         return reply(msg.id, {
           protocolVersion: PROTOCOLS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : PROTOCOLS[0],
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: false }, ...(panelApp ? { resources: { subscribe: false, listChanged: false } } : {}) },
           serverInfo: { name: "deepseek-harness", version: VERSION },
           instructions: INSTRUCTIONS,
         });
       case "ping":
         return reply(msg.id, {});
       case "tools/list":
-        return reply(msg.id, { tools: TOOLS });
+        return reply(msg.id, { tools: panelApp ? [...TOOLS, ...APP_TOOLS] : TOOLS });
       case "tools/call": {
         const { name, arguments: args, _meta } = msg.params ?? {};
         const stop = new AbortController();
@@ -473,6 +521,10 @@ async function handle(msg: any) {
         try {
           const text = await callTool(name, args ?? {}, _meta?.progressToken, stop.signal);
           if (stop.signal.aborted) return;
+          if (isAppTool(name)) {
+            const { text: words, structuredContent } = JSON.parse(text);
+            return reply(msg.id, { content: [{ type: "text", text: words }], structuredContent });
+          }
           return reply(msg.id, { content: [{ type: "text", text }] });
         } catch (e) {
           if (stop.signal.aborted) return; // nobody is waiting for this answer
@@ -483,12 +535,21 @@ async function handle(msg: any) {
           if (calls.get(msg.id)?.stop === stop) calls.delete(msg.id);
         }
       }
+      case "resources/list":
+      case "resources/read": {
+        if (!panelApp) break;
+        const about = { uri: PANEL_APP_URI, mimeType: APP_MIME, _meta: { ui: { prefersBorder: false } } };
+        if (msg.method === "resources/list") {
+          return reply(msg.id, { resources: [{ ...about, name: "调度与工人", description: "Live worker panel" }] });
+        }
+        if (msg.params?.uri !== PANEL_APP_URI) return replyError(msg.id, -32002, "Resource not found");
+        return reply(msg.id, { contents: [{ ...about, text: await panelAppPage() }] });
+      }
       case "notifications/cancelled":
         calls.get(msg.params?.requestId)?.stop.abort();
         return;
-      default:
-        if (isRequest) replyError(msg.id, -32601, `Method not found: ${msg.method}`);
     }
+    if (isRequest) replyError(msg.id, -32601, `Method not found: ${msg.method}`);
   } catch (e) {
     if (isRequest) replyError(msg.id, -32603, String((e as Error).message ?? e));
   }
@@ -511,7 +572,7 @@ async function main() {
     return;
   }
   if (mode === "--hub") {
-    await serveHub(VERSION, TOOLS.map((t) => t.name), localTool, async () => {
+    await serveHub(VERSION, [...TOOLS, ...APP_TOOLS].map((t) => t.name), localTool, async () => {
       await shutdownPanel().catch(() => {});
       await H.shutdown();
     });

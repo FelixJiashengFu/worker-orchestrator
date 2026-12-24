@@ -189,6 +189,17 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
     const accepted = await again(pending);
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
     await proxy("wait", { runId: accepted.body.result.match(/run (\S+);/)![1], timeoutSec: 15 });
+    // The embedded panel shows the Hub's workers too.
+    await withPeer(
+      { cmd: Deno.execPath(), args: base, env: { ...cleanEnv(), ...env, DS_WORKERS_PANEL_APP: "1" }, signal: AbortSignal.timeout(15_000) },
+      async (peer) => {
+        await peer.request("initialize", { protocolVersion: "2025-06-18" });
+        const answer = await peer.request("tools/call", { name: "panel_request", arguments: { path: "/api/status" } });
+        const status = object(object(answer.structuredContent).body);
+        assert.equal(status.hub, true);
+        assert(list(status.runs).some((r) => r.id === id));
+      },
+    );
     const snapshot = JSON.parse(await proxy("retrospective", { runId: id }));
     assert.equal(snapshot.attemptedTasks, 1);
     assert.equal(snapshot.provisional, false);

@@ -8,6 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const panelUi = join(here, '..')
 const assetsDir = join(panelUi, '..', 'server', 'panel-assets')
 const jsPath = join(assetsDir, 'liquid-glass.js')
+const bridgePath = join(assetsDir, 'mcp-app-bridge.js')
 const cssPath = join(assetsDir, 'liquid-glass.css')
 const licensePath = join(assetsDir, 'liquid-glass-LICENSE.txt')
 
@@ -19,6 +20,7 @@ const check = (ok, label) => {
 
 for (const [path, label] of [
   [jsPath, 'server/panel-assets/liquid-glass.js exists'],
+  [bridgePath, 'server/panel-assets/mcp-app-bridge.js exists'],
   [cssPath, 'server/panel-assets/liquid-glass.css exists'],
   [licensePath, 'server/panel-assets/liquid-glass-LICENSE.txt exists'],
 ]) {
@@ -33,6 +35,9 @@ const license = readFileSync(licensePath, 'utf8')
 for (const needle of ['glass-stage', 'glass-ready', 'worker-panel-summary', 'worker-panel-snapshot', 'worker-settings-dialog', '更换模型和档位', '保存设置', '工作中', '待命', '已完工', '需要处理']) {
   check(js.includes(needle), `bundle contains ${needle}`)
 }
+const bridge = readFileSync(bridgePath, 'utf8')
+check(bridge.includes('panel_request') && bridge.includes('ui/initialize'), 'bridge talks to the host and the server')
+check(!bridge.includes('process.env'), 'bridge contains no process.env reference')
 check(css.includes('#glass-stage'), 'css styles #glass-stage')
 check(css.includes('--glass-card-tint'), 'css includes GlassCard fallback tint utility')
 check(!js.includes('process.env'), 'bundle contains no process.env reference (vite define replaces it; the only remaining process. uses are ReactDOM typeof-guarded process.emit, inert in Chrome)')

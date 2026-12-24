@@ -225,6 +225,7 @@ export function GlassRuns() {
       {runs.map((run) => (
         <GlassCard
           key={run.id}
+          data-run-id={run.id}
           tint={0.62}
           blur={2.5}
           optics={{ refraction: 1.25, bendDepth: 0.8, saturation: 1.5 }}
