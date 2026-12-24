@@ -497,6 +497,46 @@ main {
   overflow-wrap: anywhere;
 }
 
+.settings-fields[hidden] {
+  display: none;
+}
+
+.settings-fields textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-solid);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+  resize: vertical;
+}
+
+.settings-fields textarea:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.settings-fields small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+#action-go {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #ffffff;
+}
+
+.task-action {
+  margin-right: 6px;
+}
+
+.run-actions {
+  margin: 8px 0 4px;
+}
+
 /* What happened, then what to do. Amber means someone has to act. */
 .advice,
 .run-summary {

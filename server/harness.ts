@@ -395,6 +395,8 @@ export async function loadRuns() {
 
 export async function shutdown() {
   stopping = true;
+  clearInterval(stopWatch);
+  stopWatch = undefined;
   for (const run of runs.values()) {
     for (const t of run.tasks) {
       if (run.owner === Deno.pid && !TERMINAL.has(t.state)) {
@@ -474,6 +476,89 @@ function applyPanelSettings(run: Run, task: Task): boolean {
   task.sandbox = nextSandbox;
   task.panelSettingsRevision = settings.revision;
   return changed;
+}
+
+// ---- stopping and retrying from the panel ----
+
+/**
+ * Whether a person can sensibly send this task back from the panel. Studies have their own page,
+ * cloud work needs a fresh authorization, and a task whose inputs failed has to wait for them.
+ */
+function panelRetryable(run: Run, t: Task): boolean {
+  return !run.cleaned && !run.study && !t.auditFor && !t.cloud && !t.landed &&
+    ["failed", "timeout", "interrupted", "cancelled", "blocked"].includes(t.state) &&
+    (t.dependsOn ?? []).every((id) => run.tasks.find((x) => x.id === id)?.state === "done");
+}
+
+// The server showing the panel is often not the one running the workers. Leave the owner a note
+// naming the attempt, so a late note can never stop a newer one.
+const stopNote = (runId: string, taskId: string) => join(runDir(runId), `${taskId}.stop`);
+let stopWatch: ReturnType<typeof setInterval> | undefined;
+let stopScan = false;
+
+function watchStopNotes() {
+  const active = [...runs.values()].some((r) => r.owner === Deno.pid && r.tasks.some((t) => !TERMINAL.has(t.state)));
+  if (active && stopWatch === undefined) stopWatch = setInterval(() => void readStopNotes(), 1000);
+  if (!active && stopWatch !== undefined) {
+    clearInterval(stopWatch);
+    stopWatch = undefined;
+  }
+}
+
+async function readStopNotes() {
+  if (stopScan) return;
+  stopScan = true;
+  try {
+    for (const run of [...runs.values()]) {
+      if (run.owner !== Deno.pid) continue;
+      const hit: string[] = [];
+      for (const t of run.tasks) {
+        if (TERMINAL.has(t.state)) continue;
+        let attempt: string;
+        try {
+          attempt = Deno.readTextFileSync(stopNote(run.id, t.id));
+          Deno.removeSync(stopNote(run.id, t.id));
+        } catch {
+          continue;
+        }
+        if (attempt === String(t.attempts.length)) hit.push(t.id);
+      }
+      if (hit.length) await cancel({ runId: run.id, taskIds: hit });
+    }
+  } catch (e) {
+    log("could not read stop notes", String(e));
+  } finally {
+    stopScan = false;
+  }
+}
+
+/** Stop one task, or every unfinished task of a run, whichever server is running it. */
+export async function stopFromPanel(runId: string, taskId?: string): Promise<{ stopped: string[] }> {
+  if (!/^[a-z0-9_-]{1,80}$/i.test(runId)) throw new Error("Invalid run id");
+  let run = runs.get(runId);
+  const mine = run?.owner === Deno.pid;
+  if (!mine) {
+    try {
+      run = JSON.parse(Deno.readTextFileSync(join(runDir(runId), "run.json"))) as Run;
+    } catch {
+      throw new Error(`Unknown run ${runId}.`);
+    }
+  }
+  const tasks = (taskId ? [getTask(run!, taskId)] : run!.tasks).filter((t) => !TERMINAL.has(t.state));
+  const ids = tasks.map((t) => t.id);
+  if (!ids.length) return { stopped: [] };
+  if (mine) await cancel({ runId, taskIds: ids });
+  else if (await ownerAlive(run!.owner)) {
+    for (const t of tasks) Deno.writeTextFileSync(stopNote(runId, t.id), String(t.attempts.length), { mode: 0o600 });
+  } else await getRun(runId); // the owner is gone: taking the run over marks its tasks as interrupted
+  return { stopped: ids };
+}
+
+export async function retryFromPanel(runId: string, taskId: string, feedback: string, evidence?: string) {
+  const run = await getRun(runId);
+  if (!panelRetryable(run, getTask(run, taskId))) throw new Error("Retry this task through the assistant.");
+  const recovery = evidence?.trim() ? { evidence, change: feedback } : undefined;
+  await retry({ runId, taskId, feedback, recovery });
 }
 
 export function setPanelWorkerSettings(
@@ -1098,6 +1183,7 @@ export async function lessons(a: LessonQuery) {
 }
 
 function pump() {
+  watchStopNotes();
   if (stopping) return;
   let slots = GLOBAL_MAX;
   for (const r of runs.values()) for (const t of r.tasks) if (ACTIVE.has(t.state)) slots--;
@@ -1124,6 +1210,7 @@ function pump() {
       for (const { id } of plan.blocked) publish(run, getTask(run, id));
       notify();
     }
+    watchStopNotes();
     for (const id of plan.start) {
       if (slots <= 0) break;
       const t = getTask(run, id);
@@ -2012,6 +2099,9 @@ export interface PanelTask {
   nextSettings?: { model: string; effort: string; sandbox: string };
   /** What happened and what to do about it, in plain words. Absent while all is well. */
   advice?: Words & { code: string; act: boolean };
+  /** Which buttons make sense right now. */
+  canStop: boolean;
+  canRetry: boolean;
   error?: string;
 }
 
@@ -2108,6 +2198,7 @@ export function panelSnapshot(): PanelSnapshot {
           latest?.remote?.acusConsumed != null ? latest.remote.acusConsumed + " ACU" : "",
         ];
         const advice = explainTask(t, engineLabel(t.engine));
+        const canRetry = panelRetryable(run, t);
         const next = pendingPanelSettings(run, t);
         const pendingSandbox = next && "sandbox" in next ? sandboxVocab(next.sandbox) : sandboxVocab(t.sandbox);
         const nextSettings = next && (next.model !== t.model || next.effort !== t.effort || pendingSandbox !== sandboxVocab(t.sandbox))
@@ -2125,7 +2216,12 @@ export function panelSnapshot(): PanelSnapshot {
           tools: t.progress.tools,
           elapsedMs: t.attempts.length ? taskTime(t) : 0,
           now: [ROLE_NAMES[t.role ?? ""], t.dependsOn?.length && t.state !== "queued" ? "接在 " + t.dependsOn.join("、") + " 之后" : "", panelNow(t), ...details].filter(Boolean).join(" · "),
-          ...(advice ? { advice: { code: advice.code, act: advice.act, ...advice.zh } } : {}),
+          canStop: !TERMINAL.has(t.state) && !t.cancelRequested,
+          canRetry,
+          ...(advice ? {
+            advice: { code: advice.code, act: advice.act, what: advice.zh.what,
+              next: canRetry ? advice.zh.next.replace("让助手重试", "点「重试」") : advice.zh.next },
+          } : {}),
           ...(t.progress.lastText ? { lastText: t.progress.lastText } : {}),
           changed: t.changed?.length ?? 0,
           verify: t.verifyResult ? (t.verifyResult.ok ? "passed" : "failed") : t.verify && TERMINAL.has(t.state) ? "skipped" : null,

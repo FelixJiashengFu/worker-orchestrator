@@ -340,6 +340,65 @@ Deno.test("giving up on a wait loses no report, and closing the connection does 
   assert.equal(read(runId).tasks[1].state, "cancelled");
 });
 
+Deno.test("the panel stops a task another server is running, but not a later attempt", async () => {
+  const c = client();
+  const started = await c.call("dispatch", { repo: await project(), tasks: [{ id: "slow", prompt: "do: slow" }] }).text;
+  const runId = started.match(/run (\S+);/)![1];
+  const until = async (ready: () => boolean) => {
+    for (let i = 0; i < 100 && !ready(); i++) await new Promise((r) => setTimeout(r, 50));
+    assert(ready());
+  };
+  await until(() => read(runId).tasks[0].state === "running");
+  const note = env.DS_WORKERS_HOME + "/runs/" + runId + "/slow.stop";
+  Deno.writeTextFileSync(note, "7"); // meant for some other attempt
+  await until(() => !U.exists(note));
+  assert.equal(read(runId).tasks[0].state, "running");
+  assert.deepEqual(await H.stopFromPanel(runId, "slow"), { stopped: ["slow"] });
+  await until(() => read(runId).tasks[0].state === "cancelled");
+  assert.deepEqual(await H.stopFromPanel(runId), { stopped: [] });
+  await c.input.close();
+  await c.child.status;
+  await c.reading;
+});
+
+Deno.test("anyone at the panel can stop work, only a page we opened can start it again", async () => {
+  const P = await import("../server/panel.ts");
+  const { baseUrl } = (await P.ensurePanel({ port: 0, open: false }))!;
+  try {
+    const runId = await start(await project(), [{ id: "t", prompt: "do: login" }]);
+    const key = P.controlPage.split("=")[1];
+    const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+      fetch(baseUrl + "api/runs/" + runId + path, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: baseUrl.slice(0, -1), ...headers },
+        body: JSON.stringify(body),
+      }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    const shown = () => H.panelSnapshot().runs.find((r) => r.id === runId)!.tasks[0];
+    assert.equal(shown().canRetry, true);
+    assert.match(shown().advice!.next, /点「重试」/);
+    const page = await (await fetch(baseUrl)).text();
+    assert(!page.includes(key), "the page must not hand out the key");
+
+    assert.equal((await post("/tasks/t/retry", { feedback: "again" })).status, 403);
+    assert.equal((await post("/tasks/t/retry", { feedback: "again" }, { "x-panel-session": key, origin: "http://evil.example" })).status, 403);
+    assert.match((await post("/tasks/t/retry", { feedback: " " }, { "x-panel-session": key })).body.error, /想让它怎么改/);
+    assert.equal(read(runId).tasks[0].attempts.length, 1);
+    assert.equal((await post("/tasks/t/retry", { feedback: "again" }, { "x-panel-session": key })).status, 200);
+    await H.wait({ runId, timeoutSec: 20 });
+    assert.equal(read(runId).tasks[0].attempts.length, 2);
+    assert.match((await post("/tasks/t/retry", { feedback: "again" }, { "x-panel-session": key })).body.error, /连续出现两次/);
+    assert.deepEqual((await post("/stop", {})).body, { stopped: [] });
+
+    await H.dispatch({ repo: read(runId).repo, runId, tasks: [{ id: "long", prompt: "do: slow", files: ["x"] }] });
+    assert.deepEqual((await post("/stop", {})).body, { stopped: ["long"] });
+    await H.wait({ runId, timeoutSec: 20 });
+    assert.equal(read(runId).tasks[1].state, "cancelled");
+    await H.cleanup({ runId, force: true });
+  } finally {
+    await P.shutdownPanel();
+  }
+});
+
 Deno.test("invalid requests get an answer, notifications do not, versions are negotiated", async () => {
   const c = client();
   const init = (protocolVersion: string) => c.request("initialize", { protocolVersion }).reply

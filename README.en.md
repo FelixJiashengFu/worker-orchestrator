@@ -74,6 +74,8 @@ The panel opens on its own after `dispatch`. Each run says how far it has come a
 
 Use the pop-out button (弹出独立窗口) to move the panel into a window of its own, without tabs or an address bar. The checkbox next to it (以后都用独立窗口打开) makes that the default. This needs Chrome, Edge, Brave, Chromium or Vivaldi. Otherwise the panel stays in a normal tab. The reminder button (完成时提醒我) sends a system notification when work finishes or needs you.
 
+Stop one task or the whole run from the panel (停止, 全部停止). Edits are kept. Retry a failed task (重试) with a sentence on what to change. A panel opened by typing its address cannot start workers and copies the request for your assistant instead.
+
 Select a run in the review and acceptance section (复盘与验收) to see risk factors, the retry rate, verified fixes and checks for the integrated commit. Closing the page leaves workers running.
 
 <details>

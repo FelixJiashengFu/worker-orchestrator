@@ -883,6 +883,15 @@
   margin-top: 10px;
   font-size: 13.5px;
 }
+#glass-runs .lg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+#glass-runs .lg-run-actions {
+  margin-top: 10px;
+}
 #glass-runs .lg-act {
   background: rgba(255, 244, 224, 0.96);
   color: #6b3a05;
@@ -944,6 +953,9 @@
     padding-left: 19px;
     align-items: flex-start;
     text-align: left;
+  }
+  #glass-runs .lg-actions {
+    justify-content: flex-start;
   }
   #glass-runs .lg-rhs {
     width: 100%;

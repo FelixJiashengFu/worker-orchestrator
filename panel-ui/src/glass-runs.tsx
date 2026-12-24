@@ -21,6 +21,8 @@ export type Advice = { what: string; next: string; act?: boolean; code?: string 
 
 export type TaskSnapshot = {
   advice?: Advice
+  canStop?: boolean
+  canRetry?: boolean
   id: string
   title?: string
   phase?: string
@@ -106,6 +108,11 @@ function verifyLabel(verify?: string): string {
   return ''
 }
 
+/** panel.ts owns the confirmation dialog and the request; the board only says what was pressed. */
+function startAction(kind: 'stop' | 'retry', runId: string, taskId?: string) {
+  document.dispatchEvent(new CustomEvent('worker-action', { detail: { kind, runId, taskId } }))
+}
+
 function TaskRow({ runId, task }: { runId: string; task: TaskSnapshot }) {
   const meta: string[] = []
   if (task.attempts) meta.push((task.attempts > 1 ? '第 ' + task.attempts + ' 次 · ' : '') + fmtMs(task.elapsedMs))
@@ -149,14 +156,26 @@ function TaskRow({ runId, task }: { runId: string; task: TaskSnapshot }) {
         {task.nextSettings ? (
           <span className="lg-next">下次启动：{task.nextSettings.model} · {task.nextSettings.effort}{task.nextSettings.sandbox ? ' · 沙箱' + (task.nextSettings.sandbox === 'on' ? '开' : task.nextSettings.sandbox === 'off' ? '关' : '跟随默认') : ''}</span>
         ) : null}
-        <GlassButton
-          size="sm"
-          tint={0.3}
-          aria-label={task.id + ' 更换模型和档位'}
-          onClick={openSettings}
-        >
-          更换模型和档位
-        </GlassButton>
+        <span className="lg-actions">
+          {task.canRetry ? (
+            <GlassButton size="sm" tint={0.3} aria-label={'重试 ' + task.id} onClick={() => startAction('retry', runId, task.id)}>
+              重试
+            </GlassButton>
+          ) : null}
+          {task.canStop ? (
+            <GlassButton size="sm" tint={0.3} aria-label={'停止 ' + task.id} onClick={() => startAction('stop', runId, task.id)}>
+              停止
+            </GlassButton>
+          ) : null}
+          <GlassButton
+            size="sm"
+            tint={0.3}
+            aria-label={task.id + ' 更换模型和档位'}
+            onClick={openSettings}
+          >
+            更换模型和档位
+          </GlassButton>
+        </span>
       </div>
     </div>
   )
@@ -224,6 +243,13 @@ export function GlassRuns() {
             </span>
           </div>
           <AdviceBox advice={run.summary} className="lg-summary" />
+          {(run.tasks || []).filter((task) => task.canStop).length > 1 ? (
+            <div className="lg-run-actions">
+              <GlassButton size="sm" tint={0.3} onClick={() => startAction('stop', run.id)}>
+                全部停止
+              </GlassButton>
+            </div>
+          ) : null}
           {(run.tasks || []).map((task) => (
             <TaskRow key={task.id} runId={run.id} task={task} />
           ))}

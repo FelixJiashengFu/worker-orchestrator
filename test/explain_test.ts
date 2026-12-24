@@ -60,6 +60,8 @@ Deno.test("a run says whose move it is, from start to landing", () => {
   assert.equal(code(run([task({ state: "running" }), task()])), "working");
   const stuck = explainRun(run([task({ id: "a", state: "failed" }), task({ id: "b", state: "blocked" })]));
   assert.equal(stuck.zh.what, "a 没有完成，后面 1 个任务因此没开始");
+  const many = explainRun(run(["a", "b", "c", "d"].map((id) => task({ id, state: "failed" }))));
+  assert.equal(many.zh.what, "a、b、c 等 4 个没有完成");
   assert.equal(code(run([task({ state: "done", role: "research" })])), "reports");
   assert.equal(code(run([done()])), "integrate");
   const integration = { merged: ["t"], headSha: "h" } as Run["integration"];
@@ -100,6 +102,9 @@ Deno.test("the panel remembers how to open, only for its own page", async () => 
     const post = (body: unknown, origin = baseUrl.slice(0, -1)) =>
       fetch(baseUrl + "api/window", { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify(body) });
     const saved = () => fetch(baseUrl + "api/status").then((r) => r.json()).then((s) => s.window.openIn);
+    // The page's script lives inside a template string, where one wrong escape stops the whole page.
+    const script = /<script>\n([\s\S]*?)<\/script>/.exec(await (await fetch(baseUrl)).text())![1];
+    new Function(script);
     assert.equal(await saved(), "browser");
     assert.equal((await post({ action: "remember", openIn: "window" }, "http://evil.example")).status, 403);
     assert.equal((await post({ action: "remember", openIn: "elsewhere" })).status, 400);

@@ -22,7 +22,8 @@ export const QUIET_MS = 5 * 60_000;
 const say = (code: string, zh: [string, string], en: [string, string], act = true): Advice => ({
   code,
   act,
-  zh: { what: zh[0], next: zh[1] },
+  // No gap between two Chinese characters where a name or a count was filled in.
+  zh: { what: zh[0].replace(/(\p{Script=Han}) (?=\p{Script=Han})/gu, "$1"), next: zh[1] },
   en: { what: en[0], next: en[1] },
 });
 
@@ -343,6 +344,10 @@ const PLAIN: [RegExp, string | ((m: RegExpExecArray) => string)][] = [
   [/^Task .+ is (?:queued|preparing|running|finishing)/, "这个阶段还在进行中，等它结束再操作。"],
   [/^Study is not ready/, "研究还没有完成，暂时不能导出稿件。"],
   [/^Stale view or study outside/, "页面上的版本已经过期，或者这项研究不是在这里创建的。请刷新运行记录。"],
+  [/^Retry this task through the assistant/, "这个任务不能在面板里重试，请让助手来处理。"],
+  [/^feedback is required/, "请写一句想让它怎么改。"],
+  [/^Stale dependency|Already integrated or non-clean/, "它依据的上一步已经更新，请让助手用最新内容重做。"],
+  [/ is blocked; |cannot be retried/, "这个任务现在不能重试，请让助手来处理。"],
   [/^Unknown run/, "找不到这次研究，它的记录可能已经清理。"],
   [/is being driven by another harness server/, "这项研究正由另一个窗口或应用运行，请到那边操作。"],
   [/^This run was cleaned up/, "这次研究已经清理，不能再继续。"],

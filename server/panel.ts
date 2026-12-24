@@ -7,7 +7,8 @@
 // DS_WORKERS_PANEL_PORT picks the port (default 37421; 0 = ephemeral, for tests).
 
 import { allEngines, BUILTIN_ENGINES, type EngineSpec } from "./engines.ts";
-import { panelSnapshot, setPanelWorkerSettings } from "./harness.ts";
+import { plainError } from "./explain.ts";
+import { panelSnapshot, retryFromPanel, setPanelWorkerSettings, stopFromPanel } from "./harness.ts";
 import { clearStudio, enableStudio, studioHandler } from "./studio.ts";
 import { createHash } from "node:crypto";
 import { EFFORT_TIERS, log, MUSE_MODEL_ALIASES, resolveWorkerModel, STATE_HOME } from "./util.ts";
@@ -62,11 +63,44 @@ async function windowSettings(req: Request, url: URL): Promise<Response> {
       return Response.json({ openIn: openIn() });
     }
     if (body?.action !== "open") return settingsError(400, "没看懂这个操作，请刷新页面再试。");
-    const opened = openPage(url.origin + "/", "", "window");
+    // Hand the key on only to a page that already has it.
+    const trusted = req.headers.get("X-Panel-Session") === CONTROL_KEY;
+    const opened = openPage(url.origin + "/", trusted ? controlPage : "", "window");
     return opened ? Response.json({ opened }) : settingsError(500, "窗口没有打开。可以继续用这个标签页。");
   } catch (e) {
     log("panel window failed", String(e));
     return settingsError(400, "没有保存成功，请重试。");
+  }
+}
+
+// Sending a worker back spends money and hands it new instructions, so it takes more than being on
+// this computer: only a page we opened ourselves receives the key. Stopping is always allowed.
+const CONTROL_KEY = crypto.randomUUID();
+/** The panel's address, relative to its server, for a page allowed to retry. Never log or share it. */
+export const controlPage = "#session=" + CONTROL_KEY;
+
+async function taskAction(req: Request, url: URL, runId: string, taskId: string | undefined, action: string): Promise<Response> {
+  const rejected = rejectForeign(req, url, "POST");
+  if (rejected) return rejected;
+  if (action === "retry" && req.headers.get("X-Panel-Session") !== CONTROL_KEY) {
+    return settingsError(403, "这个页面只能查看和停止。请点「复制给助手」，把要求发给助手。");
+  }
+  try {
+    const raw = await req.text();
+    if (raw.length > 8192) return settingsError(413, "内容太长，请精简一些。");
+    if (action === "stop") return Response.json(await stopFromPanel(runId, taskId));
+    const { feedback, evidence } = JSON.parse(raw) as { feedback?: unknown; evidence?: unknown };
+    if (typeof feedback !== "string" || !feedback.trim() || feedback.length > 1600) {
+      return settingsError(400, "请写一句想让它怎么改，1600 字以内。");
+    }
+    if (evidence !== undefined && (typeof evidence !== "string" || evidence.length > 1600)) {
+      return settingsError(400, "核对到的情况请控制在 1600 字以内。");
+    }
+    await retryFromPanel(runId, taskId!, feedback, evidence);
+    return Response.json({ retried: taskId });
+  } catch (e) {
+    log("panel action failed", action, runId, String(e));
+    return settingsError(409, plainError((e as Error).message ?? String(e)));
   }
 }
 
@@ -157,6 +191,8 @@ function handler(req: Request, info: Deno.ServeHandlerInfo): Response | Promise<
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
   if (url.pathname === "/api/window") return windowSettings(req, url);
+  const action = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,79})(?:\/tasks\/([a-z0-9][a-z0-9_-]{0,39}))?\/(stop|retry)$/i.exec(url.pathname);
+  if (action && (action[2] || action[3] === "stop")) return taskAction(req, url, action[1], action[2], action[3]);
   if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
   const visit = visitHandler(url.pathname);
   if (visit) return visit;
@@ -204,7 +240,7 @@ export function ensurePanel(opts: { port?: number; open?: boolean } = {}): Promi
     const baseUrl = `http://127.0.0.1:${port}/`;
     log(`panel: 调度与工人 board at ${baseUrl}`);
     const wantOpen = opts.open ?? Deno.env.get("DS_WORKERS_PANEL_OPEN") !== "0";
-    const opened = wantOpen ? openPage(baseUrl, "") !== null : false;
+    const opened = wantOpen ? openPage(baseUrl, controlPage) !== null : false;
     return { port, baseUrl, opened, existed: false };
   })();
   starting = attempt;
@@ -331,6 +367,22 @@ const HTML = `<!doctype html>
 </div>
 </form>
 </dialog>
+<dialog id="action" aria-labelledby="action-title" aria-describedby="action-note">
+<form id="action-form">
+<h2 id="action-title"></h2>
+<p id="action-note"></p>
+<div id="action-fields" class="settings-fields">
+<label>想让它怎么改<textarea name="feedback" rows="3" maxlength="1600"></textarea></label>
+<label><span>你核对到的情况 <small>选填，同样的问题出现两次后必填</small></span><textarea name="evidence" rows="2" maxlength="1600"></textarea></label>
+</div>
+<div class="settings-error" id="action-error" role="alert"></div>
+<div class="settings-actions">
+<button id="action-cancel" type="button">取消</button>
+<button id="action-copy" type="button">复制给助手</button>
+<button id="action-go" type="submit"></button>
+</div>
+</form>
+</dialog>
 <script>
 var connText=document.getElementById('conn-text');
 var runsEl=document.getElementById('runs');
@@ -420,11 +472,12 @@ function render(snap){
   document.getElementById('summary').innerHTML='<span class="chip work">工作中 '+totals.working+'</span><span class="chip rest">休息待命 '+totals.resting+'</span><span class="chip done">已完工 '+totals.done+'</span><span class="chip fail">需要处理 '+totals.failed+'</span>';
   document.dispatchEvent(new CustomEvent('worker-panel-summary',{detail:totals}));
   document.dispatchEvent(new CustomEvent('worker-panel-snapshot',{detail:snap}));
-  if(dialog.open)return;
+  if(dialog.open||actionDialog.open)return;
   var markup=(snap.runs||[]).map(function(r){
     var repoBase=String(r.repo||'').replace(/\\\\/g,'/').replace(/\\/+$/,'').split('/').pop()||r.repo;
     var head='<div class="run-head"><span class="run-id">'+esc(repoBase)+'</span><span class="repo">'+esc(fmtWhen(r.createdAt))+' · '+esc(r.id)+'</span><span class="tag">'+esc(r.engineLabel)+'</span>'+(r.landed?'<span class="tag ok">已写回项目</span>':'')+'<span class="rhs">用时 '+fmtMs(r.wallMs)+(r.ratio>1.05?' · 一个一个做要 '+fmtMs(r.workerMs):'')+'</span></div>'+
-      (r.summary?'<div class="run-summary'+(r.summary.act?' act':'')+'"><b>'+esc(r.summary.what)+'</b><span>'+esc(r.summary.next)+'</span></div>':'');
+      (r.summary?'<div class="run-summary'+(r.summary.act?' act':'')+'"><b>'+esc(r.summary.what)+'</b><span>'+esc(r.summary.next)+'</span></div>':'')+
+      (r.tasks.filter(function(t){return t.canStop;}).length>1?'<div class="run-actions"><button type="button" class="task-action" data-action="stop" data-run="'+esc(r.id)+'">全部停止</button></div>':'');
     var rows=r.tasks.map(function(t){
       var meta=[];
       if(t.attempts)meta.push((t.attempts>1?'第 '+t.attempts+' 次 · ':'')+fmtMs(t.elapsedMs));
@@ -437,7 +490,8 @@ function render(snap){
       if(t.sandbox&&t.sandbox!=='default')meta.push('沙箱'+(t.sandbox==='on'?'开':'关'));
       var next=t.nextSettings;
       var pending=next?'<div class="next-settings">下次启动：'+esc(next.model)+' · '+esc(next.effort)+(next.sandbox?' · 沙箱'+(next.sandbox==='on'?'开':next.sandbox==='off'?'关':'跟随默认'):'')+'</div>':'';
-      var edit='<button type="button" class="settings-open" data-run="'+esc(r.id)+'" data-task="'+esc(t.id)+'" aria-label="'+esc(t.id)+' 更换模型和档位">更换模型和档位</button>';
+      var act=function(kind,label){return '<button type="button" class="task-action" data-action="'+kind+'" data-run="'+esc(r.id)+'" data-task="'+esc(t.id)+'" aria-label="'+label+' '+esc(t.id)+'">'+label+'</button>';};
+      var edit=(t.canRetry?act('retry','重试'):'')+(t.canStop?act('stop','停止'):'')+'<button type="button" class="settings-open" data-run="'+esc(r.id)+'" data-task="'+esc(t.id)+'" aria-label="'+esc(t.id)+' 更换模型和档位">更换模型和档位</button>';
       return '<div class="task phase-'+esc(t.phase)+'"><span class="dot"></span><div><div class="tline"><span class="pill">'+esc(t.phaseLabel)+'</span><b>'+esc(t.id)+'</b><span class="ttitle">'+esc(t.title)+'</span></div><div class="tnow">'+esc(t.now)+'</div>'+adviceHtml(t.advice)+(t.lastText&&!t.error?'<div class="tlast">'+esc(t.lastText)+'</div>':'')+(t.error?'<div class="terr">原始信息：'+esc(t.error)+'</div>':'')+'</div><div class="tmeta">'+meta.join(' · ')+verifyLabel(t.verify)+(t.outOfScope?' · <span class="vbad">'+t.outOfScope+' 越界文件</span>':'')+pending+'<div>'+edit+'</div></div></div>';
     }).join('');
     return '<section class="run">'+head+rows+'</section>';
@@ -452,7 +506,75 @@ function render(snap){
     return b.dataset.run===focus.run&&b.dataset.task===focus.task;
   })?.focus({preventScroll:true});
 }
+// ---- stop and retry ----
+var actionDialog=document.getElementById('action'),actionForm=document.getElementById('action-form');
+var actionGo=document.getElementById('action-go'),actionError=document.getElementById('action-error');
+var feedbackField=actionForm.elements.namedItem('feedback'),evidenceField=actionForm.elements.namedItem('evidence');
+var pending=null;
+var controlKey=new URLSearchParams(location.hash.slice(1)).get('session');
+try{
+  if(controlKey)sessionStorage.setItem('panel-session',controlKey);
+  else controlKey=sessionStorage.getItem('panel-session');
+}catch(e){}
+// Keep the key out of the address bar, where it could be copied along with the link.
+if(location.hash)history.replaceState(null,'',location.pathname+location.search);
+var firstWords={login:'已经重新登录，请继续完成任务。',quota:'额度已经恢复，请继续完成任务。',network:'网络已经恢复，请继续完成任务。',
+  model:'已经换了模型，请继续完成任务。',version:'已经更新命令行，请继续完成任务。',interrupted:'请接着上次的进度做完。',cancelled:'请接着上次的进度做完。',
+  timeout:'请接着上次的进度做完，先完成最重要的部分。',check:'检查没有通过。请看清报错，找到原因后再改，改完自己先跑一遍检查。',
+  scope:'只改约定范围内的文件，撤销其他改动。',setup:'准备步骤已经修好，请重新开始。'};
+function startAction(kind,runId,taskId){
+  var run=latest&&latest.runs.find(function(r){return r.id===runId;});
+  var task=run&&taskId&&run.tasks.find(function(t){return t.id===taskId;});
+  if(!run||(taskId&&!task))return;
+  pending={kind:kind,runId:runId,taskId:taskId,opener:document.activeElement};
+  var retry=kind==='retry';
+  document.getElementById('action-title').textContent=retry?'重试 '+taskId:taskId?'停止 '+taskId+'？':'停止这次运行？';
+  document.getElementById('action-note').textContent=retry
+    ?(controlKey?'它会带着你的话重新开始，沿用原来的引擎和模型，可能产生费用。':'这个页面是直接打开的，不能启动工人。写好要求后复制给助手，由它来重试。')
+    :'已经做的改动都会留着，之后可以重试。';
+  document.getElementById('action-fields').hidden=!retry;
+  feedbackField.required=retry;
+  feedbackField.value=retry&&task.advice?firstWords[task.advice.code]||'':'';
+  evidenceField.value='';
+  actionError.textContent='';
+  document.getElementById('action-copy').hidden=!retry;
+  actionGo.hidden=retry&&!controlKey;
+  actionGo.textContent=retry?'重试':taskId?'停止':'全部停止';
+  actionDialog.showModal();
+  (retry?feedbackField:document.getElementById('action-cancel')).focus();
+}
+document.getElementById('action-cancel').addEventListener('click',function(){actionDialog.close();});
+// 'close' arrives late. If the next question is already on screen, it is not about that one.
+actionDialog.addEventListener('close',function(){if(actionDialog.open)return;if(pending&&pending.opener&&pending.opener.isConnected)pending.opener.focus();pending=null;});
+document.getElementById('action-copy').addEventListener('click',async function(){
+  if(!feedbackField.value.trim()){actionError.textContent='请写一句想让它怎么改。';feedbackField.focus();return;}
+  var text='请重试运行 '+pending.runId+' 里的任务 '+pending.taskId+'。要求：'+feedbackField.value.trim()+
+    (evidenceField.value.trim()?'\\n我核对到的情况：'+evidenceField.value.trim():'');
+  try{await navigator.clipboard.writeText(text);actionDialog.close();say('已经复制，粘贴到助手的对话里发送就行。');}
+  catch(e){actionError.textContent='没有复制成功，请手动复制上面的文字。';}
+});
+actionForm.addEventListener('submit',async function(event){
+  event.preventDefault();
+  if(actionGo.disabled||actionGo.hidden||!pending)return;
+  var job=pending;
+  actionGo.disabled=true;actionError.textContent='';
+  try{
+    var url='/api/runs/'+encodeURIComponent(job.runId)+(job.taskId?'/tasks/'+encodeURIComponent(job.taskId):'')+'/'+job.kind;
+    var body=job.kind==='retry'?{feedback:feedbackField.value,evidence:evidenceField.value.trim()||undefined}:{};
+    var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Panel-Session':controlKey||''},body:JSON.stringify(body)});
+    var reply=await r.json();
+    if(r.status===403){controlKey=null;actionGo.hidden=true;}
+    if(!r.ok){actionError.textContent=reply.error;return;}
+    actionDialog.close();
+    say(job.kind==='retry'?job.taskId+' 已经重新排队。':reply.stopped.length?'正在停止 '+reply.stopped.join('、')+'，几秒内生效。':'已经没有在进行的任务了。');
+    setTimeout(tick,600);
+  }catch(e){actionError.textContent='没有成功，面板可能断开了。等上方显示已连接后再试一次。';}
+  finally{actionGo.disabled=false;}
+});
+document.addEventListener('worker-action',function(event){var d=event.detail||{};startAction(d.kind,d.runId,d.taskId);});
 runsEl.addEventListener('click',function(event){
+  var act=event.target.closest('.task-action');
+  if(act){startAction(act.dataset.action,act.dataset.run,act.dataset.task);return;}
   var button=event.target.closest('.settings-open');
   if(!button||!latest)return;
   var run=latest.runs.find(function(item){return item.id===button.dataset.run;});
@@ -530,7 +652,7 @@ function renderTools(snap){
   if(document.activeElement!==rememberBox)rememberBox.checked=w.openIn==='window';
 }
 async function windowApi(body){
-  var r=await fetch('/api/window',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  var r=await fetch('/api/window',{method:'POST',headers:{'Content-Type':'application/json','X-Panel-Session':controlKey||''},body:JSON.stringify(body)});
   var reply=await r.json();
   if(!r.ok)throw new Error(reply.error);
   return reply;

@@ -8,6 +8,7 @@
 
 - 面板和 `status` 用大白话说明每个任务为什么停下、下一步怎么办，并给每次运行一句总的进展。能认出未登录、额度用完、模型名不对、网络不通和命令行版本不匹配。
 - 面板和研究工作台可以弹出独立窗口，没有地址栏和标签页，并能记住选择。终端用 `deno task studio:window`，对话里可说「用独立窗口打开」。
+- 面板可以停止和重试工人。停止对其他窗口里运行的任务也有效。重试只对插件自己打开的页面开放，其他页面改为复制一句话给助手。
 - 面板新增「完成时提醒我」，标签页标题会显示工作中或需要处理。窄屏下任务信息不再被截断。
 - 研究工作台的英文报错改为中文说明。每个阶段写明卡在哪里，断线后保留内容并自动重连，展开的复核意见不再自己收起。
 
@@ -30,7 +31,7 @@
 
 - **Rust 核心与风险识别增强**：`src/plan.rs` 文件重叠检测归一化重复斜杠与 `./` 段；`src/workflow.rs` 新增驼峰分词与更多发布/依赖/凭据敏感路径（如 `Dockerfile.*`、`*.tf`、`bun.lock`、`requirements*.txt`、`id_rsa`、`authService.ts`、`usePayments.ts` 等），保持 `author.ts` 不误报；`src/research.rs` 支持 `[S1, S2]` / `[R1; R2]` 组合引用校验并忽略非引用方括号表达式，同步重建 `server/worker_orchestrator.wasm`。
 - **研究工作台多引擎开放**：`server/studio.ts` 与前端改为动态读取全部本地非云端引擎（不再硬编码仅 `codex` / `muse` / `dsh`），同时在 `panel-ui/src/glass-runs.tsx` 补齐任务引擎标签展示并重新构建 `server/panel-assets/liquid-glass.js`。
-- **回归测试扩充**：Deno 离线测试增至 134 项，Rust 测试增至 53 项，覆盖远端 URL 归一化、Codex/Muse 瞬时错误恢复、自定义引擎文件热更新、`files` 越界拒绝、`exec` 输出截断排水、面板端口冲突恢复与安全响应头、`.harness-incoming` 父目录自动创建与冲突保留、POSIX 孙进程树清理、Hub 头大小写与幂等键排序、CSV 引号内制表符检测、`acceptance` 审计前 `maxTokens` 校验等。
+- **回归测试扩充**：Deno 离线测试增至 136 项，Rust 测试增至 53 项，覆盖远端 URL 归一化、Codex/Muse 瞬时错误恢复、自定义引擎文件热更新、`files` 越界拒绝、`exec` 输出截断排水、面板端口冲突恢复与安全响应头、`.harness-incoming` 父目录自动创建与冲突保留、POSIX 孙进程树清理、Hub 头大小写与幂等键排序、CSV 引号内制表符检测、`acceptance` 审计前 `maxTokens` 校验等。
 
 ### Fixed
 
