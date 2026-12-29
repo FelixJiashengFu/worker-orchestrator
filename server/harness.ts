@@ -34,6 +34,7 @@ import {
 } from "./engines.ts";
 import { explainRun, explainTask, type Words } from "./explain.ts";
 import { RunHistory, type HistoryItem } from "./history.ts";
+import { GROUP_SIZE, pageTasks, type PanelQuery } from "./panel-query.ts";
 import * as G from "./git.ts";
 import { canArchive, checkStudyBase, checkStudyTree, exportStudy, progress as studyProgress, recordStudyStage,
   type Study, studyContext, studyTargets, type Summary, validateStudyBatch } from "./study.ts";
@@ -2165,6 +2166,8 @@ export interface PanelTask {
 }
 
 export interface PanelRun {
+  stoppable: number;
+  taskCount: number;
   workflow?: ReturnType<typeof panelWorkflow>;
   /** Whether it can be cleared from the panel, and which finished work would be lost with it. */
   canClean: boolean;
@@ -2192,6 +2195,7 @@ export interface PanelRun {
 export interface PanelSnapshot {
   generatedAt: number;
   runs: PanelRun[];
+  page?: ReturnType<typeof pageTasks>;
 }
 
 function panelPhase(t: Task): { phase: PanelPhase; label: string } {
@@ -2245,10 +2249,13 @@ function panelWorkflow(run: Run) {
   };
 }
 
-export function panelSnapshot(): PanelSnapshot {
-  const items = knownRuns().sort((a, b) => Number(b.active) - Number(a.active));
-  const recent = readHistory(items, 8);
-  return {
+export function panelSnapshot(query?: PanelQuery): PanelSnapshot {
+  const items = knownRuns().filter((item) => !item.cleaned).sort((a, b) => Number(b.active) - Number(a.active));
+  const focus = query?.focus ? items.findIndex((item) => item.id === query.focus) : -1;
+  const lastGroup = Math.floor(Math.max(0, items.length - 1) / GROUP_SIZE);
+  const group = focus >= 0 ? Math.floor(focus / GROUP_SIZE) : Math.min(query?.group ?? 0, lastGroup);
+  const recent = readHistory(items.slice(group * GROUP_SIZE), GROUP_SIZE);
+  const snapshot: PanelSnapshot = {
     generatedAt: Date.now(),
     runs: recent.map((run) => {
       const counts: Record<PanelPhase, number> = { working: 0, resting: 0, done: 0, failed: 0 };
@@ -2310,6 +2317,8 @@ export function panelSnapshot(): PanelSnapshot {
       return {
         id: run.id,
         repo: run.repo,
+        taskCount: tasks.length,
+        stoppable: tasks.filter((t) => t.canStop).length,
         workflow:panelWorkflow(run),
         canClean: run.tasks.every((t) => TERMINAL.has(t.state)),
         unlanded: unlandedTasks(run).map((t) => t.id),
@@ -2330,6 +2339,8 @@ export function panelSnapshot(): PanelSnapshot {
       };
     }),
   };
+  if (query) snapshot.page = pageTasks(snapshot.runs, query, group, items.length);
+  return snapshot;
 }
 
 // ---------- tool implementations ----------

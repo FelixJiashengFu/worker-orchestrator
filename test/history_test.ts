@@ -96,6 +96,56 @@ Deno.test("shared history stays current while a host remains open", async (t) =>
       Deno.removeSync(file);
       assert.equal(current().nextSettings, undefined);
     });
+    const { panelRequest } = await import("../server/panel.ts");
+    const board = async (body: unknown) => {
+      const reply = await panelRequest("/api/status", "POST", body);
+      assert.equal(reply.status, 200);
+      return reply.body as {
+        runs: Array<{ id: string; tasks: { id: string }[]; counts: { done: number }; stoppable: number; unlanded: string[] }>;
+        page: { group: number; groups: number; index: number; pages: number; matches: number };
+      };
+    };
+    const big = fixture(home, "batch", 55, ...Array.from({ length: 1024 }, (_, i) => "id-" + i));
+    big.tasks[0].title = "本地对照实验";
+    big.tasks[71].state = "failed";
+    big.tasks[71].model = "sample-v4";
+    big.tasks[1023].changed = ["changes.ts"];
+    save(big);
+    await t.step("only one page of task details crosses the bridge, whole-run safeguards stay intact", async () => {
+      const view = await board({});
+      assert.equal(view.page.groups, 2);
+      assert.equal(view.page.matches, 1031);
+      assert.equal(view.page.pages, 43);
+      assert.equal(view.runs.flatMap((r) => r.tasks).length, 24);
+      assert.equal(view.runs[0].stoppable, 1);
+      const batch = view.runs.find((r) => r.id === "batch")!;
+      assert.deepEqual(batch.unlanded, ["id-1023"]);
+      assert.equal(batch.counts.done, 1023);
+      const next = await board({ index: 1 });
+      assert.equal(next.runs.flatMap((r) => r.tasks)[0].id, "id-23");
+      assert((await board({ index: 9999 })).runs.flatMap((r) => r.tasks).some((t) => t.id === "id-1023"));
+    });
+    await t.step("phase and terms search every page without matching private prompts", async () => {
+      const view = await board({ search: "BATCH  sample-V4", phase: "failed", index: 4 });
+      assert.equal(view.page.matches, 1);
+      assert.equal(view.page.index, 0);
+      assert.deepEqual(view.runs.flatMap((r) => r.tasks.map((t) => t.id)), ["id-71"]);
+      assert.equal((await board({ search: "本地对照" })).page.matches, 1);
+      assert.equal((await board({ search: "private task text" })).page.matches, 0);
+      assert.equal((await board({ search: "sample-v4", phase: "done" })).page.matches, 0);
+    });
+    await t.step("older groups and host focus can reach a run outside the first eight", async () => {
+      const older = await board({ group: 1 });
+      assert(older.runs.some((r) => r.id === "later-a"));
+      assert.equal((await board({ focus: "later-a" })).page.group, 1);
+      const jump = await board({ focus: "recent-7" });
+      assert(jump.runs.find((r) => r.id === "recent-7")!.tasks.length);
+    });
+    await t.step("invalid paging options are rejected", async () => {
+      for (const value of [{ search: "x".repeat(129) }, { index: -1 }, { group: 1.5 }, { phase: "missing" }, { focus: 1 }, []]) {
+        assert.equal((await panelRequest("/api/status", "POST", value)).status, 400);
+      }
+    });
   } finally {
     if (previous === undefined) Deno.env.delete("DS_WORKERS_HOME");
     else Deno.env.set("DS_WORKERS_HOME", previous);

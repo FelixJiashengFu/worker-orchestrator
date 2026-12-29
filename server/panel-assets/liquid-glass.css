@@ -699,30 +699,38 @@
 }
 #glass-stage .lg-card {
   min-width: 0;
-  padding: 14px 18px 16px;
-}
-#glass-stage .lg-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-#glass-stage .lg-title {
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  padding: 6px;
+  border-radius: var(--radius-card);
 }
 #glass-stage .lg-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
 }
 #glass-stage .lg-stat {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  background: transparent;
+  padding: 10px 4px;
+  border: 1px solid transparent;
+  border-radius: 12px;
   min-width: 0;
+}
+#glass-stage .lg-stat:hover {
+  background: var(--surface-hover);
+}
+#glass-stage .lg-stat[aria-pressed="true"] {
+  color: var(--blue-strong);
+  border-color: var(--border-strong);
+  background: var(--surface-solid);
+  box-shadow: 0 2px 6px rgb(30 64 175 / .09);
+}
+#glass-stage .lg-stat:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 #glass-stage .lg-num {
   font-size: 22px;
@@ -734,8 +742,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
-  opacity: 0.85;
+  font-size: 13px;
 }
 #glass-stage .lg-dot {
   flex: none;
@@ -747,15 +754,38 @@
 #glass-stage .lg-work .lg-dot {
   background: #4d6bfe;
 }
+#glass-stage .lg-all .lg-dot {
+  display: none;
+}
 #glass-stage .lg-done .lg-dot {
   background: #2fbf71;
 }
 #glass-stage .lg-fail .lg-dot {
   background: #f2555a;
 }
-@media (max-width: 480px) {
+@media (max-width: 680px) {
+  #glass-stage .lg-stat {
+    flex-direction: column;
+    padding: 6px 0;
+    gap: 4px;
+  }
   #glass-stage .lg-grid {
-    grid-template-columns: repeat(2, 1fr);
+    gap: 1px;
+  }
+  #glass-stage .lg-label {
+    font-size: 12px;
+    gap: 4px;
+  }
+  #glass-stage .lg-num {
+    font-size: 18px;
+  }
+}
+@media (max-width: 380px) {
+  #glass-stage .lg-dot {
+    display: none;
+  }
+  #glass-stage .lg-num {
+    font-size: 16px;
   }
 }
 #glass-runs, #glass-dialog {
@@ -765,6 +795,8 @@
 #glass-runs .lg-run {
   margin-bottom: 16px;
   padding: 16px 20px 8px;
+  border-radius: var(--radius-card);
+  overflow-wrap: anywhere;
 }
 #glass-runs .lg-empty {
   padding: 22px 20px;
@@ -784,7 +816,7 @@
   border-bottom: 1px solid rgba(22, 35, 63, 0.1);
 }
 #glass-runs .lg-run-id {
-  font-size: 14.5px;
+  font-size: 17px;
   font-weight: 700;
 }
 #glass-runs .lg-tag {
@@ -870,17 +902,49 @@
   overflow-wrap: anywhere;
 }
 #glass-runs .lg-summary {
-  margin-top: 10px;
+  margin-top: 0;
+  flex: 1;
   font-size: 13.5px;
+}
+#glass-runs .lg-status-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 4px;
+}
+#glass-runs .lg-status-row button, #glass-runs .lg-actions button {
+  font-size: 12.5px;
+  line-height: 1.4;
+  min-height: 32px;
+  padding: 6px 12px;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--ink-soft);
+  border-radius: 8px;
+}
+#glass-runs button.stop {
+  color: var(--red);
+}
+#glass-runs button.retry {
+  color: var(--blue-strong);
+  background: var(--blue-bg);
+}
+#glass-runs button:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+#glass-runs button.stop:hover {
+  background: var(--red-bg);
+}
+#glass-runs button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 #glass-runs .lg-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
-}
-#glass-runs .lg-run-actions {
-  margin-top: 10px;
 }
 #glass-runs .lg-act {
   background: rgba(255, 244, 224, 0.96);
@@ -922,6 +986,7 @@
   max-width: 340px;
   text-align: right;
   font-size: 12.5px;
+  line-height: 1.5;
   color: #4c5b78;
   font-variant-numeric: tabular-nums;
 }
@@ -930,6 +995,16 @@
   font-weight: 600;
 }
 @media (max-width: 640px) {
+  #glass-runs .lg-run {
+    padding: 14px 12px 4px;
+  }
+  #glass-runs .lg-status-row {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  #glass-runs .lg-summary {
+    flex: 1 1 100%;
+  }
   #glass-runs .lg-task {
     flex-wrap: wrap;
   }
