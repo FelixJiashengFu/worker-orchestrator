@@ -320,9 +320,15 @@ export async function killTree(pid: number | undefined, graceMs = 350) {
   } catch { /* already gone */ }
 }
 
+function normalizedScope(glob: string): string {
+  const path = glob.replaceAll("\\", "/");
+  const parts = path.split("/").filter((part) => part && part !== ".");
+  return parts.join("/") + (parts.length && path.endsWith("/") ? "/" : "");
+}
+
 // Glob for task scopes: `**` crosses folders, `*` and `?` stay inside one; a bare folder covers everything under it.
 export function globToRegExp(glob: string): RegExp {
-  let g = glob.replace(/\\/g, "/").replace(/^\.\//, "");
+  let g = normalizedScope(glob);
   if (g.endsWith("/")) g += "**";
   let re = "";
   for (let i = 0; i < g.length; i++) {
@@ -341,17 +347,30 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp("^" + re + "$", IS_WIN ? "i" : "");
 }
 
-export function inScope(path: string, globs: string[]): boolean {
-  const p = path.replace(/\\/g, "/");
-  return globs.some((g) => {
-    const plain = g.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
-    if (plain === "" || plain === ".") return true; // the whole repository
-    if (!/[*?]/.test(plain)) {
-      const a = IS_WIN ? p.toLowerCase() : p, b = IS_WIN ? plain.toLowerCase() : plain;
-      if (a === b || a.startsWith(b + "/")) return true;
+// Compile once per changed-file list. Each assignment owns its matcher, so
+// revisions to a scope never depend on a shared regex cache.
+export function scopeMatcher(globs: string[]): (path: string) => boolean {
+  const literals: string[] = [];
+  const patterns: RegExp[] = [];
+  for (const glob of globs) {
+    const scope = normalizedScope(glob);
+    if (!scope) return () => true;
+    if (/[*?]/.test(scope)) patterns.push(globToRegExp(scope));
+    else {
+      const plain = scope.replace(/\/$/, "");
+      literals.push(IS_WIN ? plain.toLowerCase() : plain);
     }
-    return globToRegExp(g).test(p);
-  });
+  }
+  return (path) => {
+    const normalized = path.replaceAll("\\", "/");
+    const value = IS_WIN && literals.length ? normalized.toLowerCase() : normalized;
+    return literals.some((p) => value === p || value.startsWith(p + "/")) ||
+      patterns.some((re) => re.test(normalized));
+  };
+}
+
+export function inScope(path: string, globs: string[]): boolean {
+  return scopeMatcher(globs)(path);
 }
 
 function isExecutableFile(p: string): boolean {

@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { core } from "./core.ts";
 import type { Run, Task } from "./harness.ts";
+import { tokenCount } from "./usage.ts";
 import { IS_WIN, join, log, STATE_HOME } from "./util.ts";
 
 const advice = {
@@ -180,8 +181,9 @@ export function summarize(run: Run): Retrospective {
     .sort((a, b) => metrics.failureCounts[b]! - metrics.failureCounts[a]!).map((k) => advice[k]);
   let tokens = 0, covered = 0;
   for (const a of run.tasks.flatMap((t) => t.attempts)) {
-    if (a.usage && a.usage.input + a.usage.output > 0) {
-      tokens += a.usage.input + a.usage.output;
+    const used = tokenCount(a.usage?.input) + tokenCount(a.usage?.output);
+    if (used > 0) {
+      tokens += used;
       covered++;
     }
   }

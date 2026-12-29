@@ -96,6 +96,10 @@ Deno.test("scope globs", () => {
   ok(!U.inScope("src/other.ts", ["README.md"]));
   ok(U.inScope("a/b/c.ts", ["**/*.ts"]));
   ok(U.inScope("c.ts", ["**/*.ts"]), "**/ also matches zero folders");
+  ok(U.inScope("src/api/a.ts", ["./src//./api/**"]), "check the same path as the planner");
+  ok(U.inScope("src/api/a.ts", ["src/./api//."]), "a normalized directory includes its children");
+  ok(!U.inScope("src/api2/a.ts", ["src/./api//."]), "literal scope ends at a path boundary");
+  ok(U.inScope("src/api/data.js", ["src\\api\\**\\*.js"]));
 });
 
 Deno.test("line-ending helpers are byte based", () => {
@@ -361,6 +365,11 @@ Deno.test("muse event parsing (session, turns, tools, usage, terminal)", () => {
   eq(t.progress.tools, 1);
   ok(t.progress.last?.startsWith("read_file:"), t.progress.last);
   eq(a.usage, { input: 100, output: 20, cacheRead: 30 });
+  feed("run.usage", { models: [
+    { input_tokens: "101", output_tokens: "21", cached_tokens: "32" },
+    { input_tokens: 9, output_tokens: 3, cached_tokens: "n/a" },
+  ] });
+  eq(a.usage, { input: 110, output: 24, cacheRead: 32 }, "numeric snapshots replace prior totals");
   eq(a.resultText, "final answer");
   eq(a.isError, false);
   eq(a.subtype, "completed");

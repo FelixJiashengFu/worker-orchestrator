@@ -1,6 +1,6 @@
 //! Pure scheduling over a snapshot. The host must mark all selected workers
 //! preparing before computing another plan for the same run.
-use crate::workflow::{Assessment, Mode, Signals};
+use crate::workflow::{Assessment, Mode, Signals, normalized_path};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cmp::Reverse;
@@ -249,15 +249,7 @@ fn writer(t: &Task) -> bool {
     !matches!(t.role.as_deref(), Some("research" | "review"))
 }
 fn normalize_prefix(file: &str) -> (String, bool) {
-    let mut parts = Vec::new();
-    let replaced = file.replace('\\', "/").to_lowercase();
-    for part in replaced.split('/') {
-        if part.is_empty() || part == "." {
-            continue;
-        }
-        parts.push(part);
-    }
-    let normalized = parts.join("/");
+    let normalized = normalized_path(file).to_lowercase();
     let wildcard = normalized.find(['*', '?']);
     let prefix = normalized[..wildcard.unwrap_or(normalized.len())].to_owned();
     // "." and "./" name the whole repository.

@@ -34,6 +34,7 @@ import {
 } from "./engines.ts";
 import { explainRun, explainTask, type Words } from "./explain.ts";
 import { RunHistory, type HistoryItem } from "./history.ts";
+import { tokenCount, type Usage, usageCounts } from "./usage.ts";
 import { GROUP_SIZE, pageTasks, type PanelQuery } from "./panel-query.ts";
 import * as G from "./git.ts";
 import { canArchive, checkStudyBase, checkStudyTree, exportStudy, progress as studyProgress, recordStudyStage,
@@ -60,7 +61,7 @@ import {
   findMuse,
   fmtMs,
   fmtTokens,
-  inScope,
+  scopeMatcher,
   isBinary,
   IS_WIN,
   join,
@@ -92,12 +93,6 @@ let stopping = false;
 export type TaskState = "queued" | "preparing" | "running" | "finishing" | "done" | "failed" | "cancelled" | "timeout" | "interrupted" | "blocked";
 const TERMINAL = new Set<TaskState>(["done", "failed", "cancelled", "timeout", "interrupted", "blocked"]);
 const ACTIVE = new Set<TaskState>(["preparing", "running", "finishing"]);
-
-interface Usage {
-  input: number;
-  output: number;
-  cacheRead: number;
-}
 
 interface Attempt {
   quotaAtStart?: string;
@@ -776,9 +771,9 @@ function onClaudeEvent(t: Task, a: Attempt, line: string) {
     a.subtype = e.subtype;
     a.turns = e.num_turns;
     a.usage = {
-      input: (e.usage?.input_tokens ?? 0) + (e.usage?.cache_creation_input_tokens ?? 0) + (e.usage?.cache_read_input_tokens ?? 0),
-      output: e.usage?.output_tokens ?? 0,
-      cacheRead: e.usage?.cache_read_input_tokens ?? 0,
+      input: tokenCount(e.usage?.input_tokens) + tokenCount(e.usage?.cache_creation_input_tokens) + tokenCount(e.usage?.cache_read_input_tokens),
+      output: tokenCount(e.usage?.output_tokens),
+      cacheRead: tokenCount(e.usage?.cache_read_input_tokens),
     };
     if (e.session_id) t.sessionId = a.sessionId = e.session_id;
   }
@@ -796,9 +791,9 @@ function onDshEvent(t: Task, a: Attempt, line: string) {
     if (e.phase === "step_start") a.turns = t.progress.turns = (a.turns ?? 0) + 1;
     else if (e.phase === "step_end" && e.usage) {
       const u = (a.usage ??= { input: 0, output: 0, cacheRead: 0 });
-      u.input += (e.usage.inputTokens ?? 0) + (e.usage.cacheReadTokens ?? 0) + (e.usage.cacheWriteTokens ?? 0);
-      u.output += e.usage.outputTokens ?? 0;
-      u.cacheRead += e.usage.cacheReadTokens ?? 0;
+      u.input += tokenCount(e.usage.inputTokens) + tokenCount(e.usage.cacheReadTokens) + tokenCount(e.usage.cacheWriteTokens);
+      u.output += tokenCount(e.usage.outputTokens);
+      u.cacheRead += tokenCount(e.usage.cacheReadTokens);
     } else if (e.phase === "turn_end") {
       a.subtype = e.reason?.kind ?? "unknown";
       a.isError = a.subtype !== "completed";
@@ -847,9 +842,9 @@ export function onMuseEvent(t: Task, a: Attempt, line: string) {
   } else if (pt === "run.usage" && Array.isArray(p.models)) {
     const u = { input: 0, output: 0, cacheRead: 0 };
     for (const m of p.models) {
-      u.input += m?.input_tokens ?? 0;
-      u.output += m?.output_tokens ?? 0;
-      u.cacheRead += m?.cached_tokens ?? 0;
+      u.input += tokenCount(m?.input_tokens);
+      u.output += tokenCount(m?.output_tokens);
+      u.cacheRead += tokenCount(m?.cached_tokens);
       if (typeof m?.model === "string") a.model = m.model;
     }
     a.usage = u;
@@ -893,9 +888,9 @@ export function onCodexEvent(t: Task, a: Attempt, line: string) {
     if (a.subtype !== "turn.failed") a.isError = false;
     if (e.usage && typeof e.usage === "object") {
       a.usage = {
-        input: e.usage.input_tokens ?? 0,
-        output: e.usage.output_tokens ?? 0,
-        cacheRead: e.usage.cached_input_tokens ?? 0,
+        input: tokenCount(e.usage.input_tokens),
+        output: tokenCount(e.usage.output_tokens),
+        cacheRead: tokenCount(e.usage.cached_input_tokens),
       };
     }
   } else if (e.type === "turn.failed" || e.type === "error") {
@@ -960,9 +955,9 @@ export function onGeminiEvent(t: Task, a: Attempt, line: string) {
     const u = e.usage ?? e.stats;
     if (u && typeof u === "object") {
       a.usage = {
-        input: u.input_tokens ?? u.inputTokens ?? u.promptTokenCount ?? 0,
-        output: u.output_tokens ?? u.outputTokens ?? u.candidatesTokenCount ?? 0,
-        cacheRead: u.cache_read_input_tokens ?? u.cacheReadTokens ?? u.cached_input_tokens ?? u.cachedContentTokenCount ?? u.cached ?? 0,
+        input: tokenCount(u.input_tokens ?? u.inputTokens ?? u.promptTokenCount),
+        output: tokenCount(u.output_tokens ?? u.outputTokens ?? u.candidatesTokenCount),
+        cacheRead: tokenCount(u.cache_read_input_tokens ?? u.cacheReadTokens ?? u.cached_input_tokens ?? u.cachedContentTokenCount ?? u.cached),
       };
     }
     if (typeof e.session_id === "string") t.sessionId = a.sessionId = e.session_id;
@@ -1201,7 +1196,7 @@ export async function insights(a: { runId: string }) {
     id: t.id, state: t.state, role: t.role, engine: t.engine, model: t.model, dependsOn: t.dependsOn,
     verifyResult: t.verifyResult && {ok: t.verifyResult.ok}, outOfScope: (t.outOfScope ?? []).map(() => "redacted"),
     attempts: t.attempts.map(({engine,requestedModel,model,startedAt,endedAt,usage}) =>
-      ({engine,requestedModel,model,startedAt,endedAt,usage})),
+      ({engine,requestedModel,model,startedAt,endedAt,usage:usage && usageCounts(usage)})),
   }));
   const i = run.integration;
   const metrics = core<object>("metrics", { id: run.id, tasks, integration: i && {
@@ -1936,7 +1931,8 @@ async function finish(run: Run, t: Task, a: Attempt) {
     } else {
       const changes = await G.rawDiff(run.repo, t.baseSha, t.headSha);
       t.changed = changes.map((c) => c.path);
-      t.outOfScope = t.files.length ? t.changed.filter((p) => !inScope(p, t.files)) : [];
+      const allowed = scopeMatcher(t.files);
+      t.outOfScope = t.files.length ? t.changed.filter((p) => !allowed(p)) : [];
       t.diffStat = await G.diffStat(run.repo, t.baseSha, t.headSha);
       t.patchFile = join(runDir(run.id), `${t.id}.patch`);
       Deno.writeFileSync(t.patchFile, await G.patch(run.repo, t.baseSha, t.headSha), { mode: 0o600 });
@@ -2010,16 +2006,11 @@ function taskTime(t: Task): number {
 }
 
 function usageOf(t: Task): Usage {
-  // Reported by the worker's CLI, so it can be a fraction, a string or missing.
-  const count = (v: unknown) => {
-    const n = Math.round(Number(v ?? 0));
-    return Number.isSafeInteger(n) && n > 0 ? Math.min(n, 1e12) : 0;
-  };
   const u = { input: 0, output: 0, cacheRead: 0 };
   for (const a of t.attempts) {
-    u.input += count(a.usage?.input);
-    u.output += count(a.usage?.output);
-    u.cacheRead += count(a.usage?.cacheRead);
+    u.input += tokenCount(a.usage?.input);
+    u.output += tokenCount(a.usage?.output);
+    u.cacheRead += tokenCount(a.usage?.cacheRead);
   }
   return u;
 }

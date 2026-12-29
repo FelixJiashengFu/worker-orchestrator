@@ -50,6 +50,13 @@ try {
   scheduler("plan/8", 8, 0);
   scheduler("plan/1024-independent", 1024, 0);
   scheduler("plan/512-shared-512-independent", 1024, 512);
+  const util = await import("../server/util.ts");
+  const scopes = Array.from({ length: 12 }, (_, i) => "packages/lib-" + i + "/**/*.ts");
+  const paths = Array.from({ length: 5000 }, (_, i) => "packages/lib-" + (i % 20) + "/src/file-" + i + ".ts");
+  measure("scope/5000-files", () => {
+    const matches = util.scopeMatcher(scopes);
+    return paths.filter(matches).length;
+  });
 } finally {
   Deno.removeSync(home, { recursive: true });
 }

@@ -73,6 +73,8 @@ fn sensitive_names_match_in_every_spelling_but_documents_do_not() {
         ("api/OpenAPI.yaml", "contract"),
         ("Gemfile", "dependencies"),
         ("Pipfile", "dependencies"),
+        (".github//./workflows/ci.yml", "release"),
+        ("././deploy//./worker.js", "release"),
         ("app/build.gradle.kts", "dependencies"),
         (".", "broadScope"),
         ("./", "broadScope"),

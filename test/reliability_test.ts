@@ -239,6 +239,10 @@ Deno.test("odd usage numbers and half an emoji cost one field, not the server or
   ]);
   assert.deepEqual(read(runId).tasks.map((t) => t.state), ["done", "done", "done"]);
   assert.match(await H.status({ runId }), /out 1\.2k/);
+    assert.equal((await H.retrospective({ runId })).reportedTokens, 1213);
+    const insights = JSON.parse(await H.insights({ runId }));
+    assert.equal(insights.reportedTokens, 1213);
+    assert.equal(insights.schedule.usedTokens, 1213);
   await H.cleanup({ runId, force: true });
 });
 
