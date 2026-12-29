@@ -34,7 +34,7 @@ import {
 } from "./engines.ts";
 import { explainRun, explainTask, type Words } from "./explain.ts";
 import { RunHistory, type HistoryItem } from "./history.ts";
-import { tokenCount, type Usage, usageCounts } from "./usage.ts";
+import { tokenCount, type Usage, usageCounts, usageSummary } from "./usage.ts";
 import { GROUP_SIZE, pageTasks, type PanelQuery } from "./panel-query.ts";
 import * as G from "./git.ts";
 import { canArchive, checkStudyBase, checkStudyTree, exportStudy, progress as studyProgress, recordStudyStage,
@@ -2005,6 +2005,20 @@ function taskTime(t: Task): number {
   return t.attempts.reduce((s, a) => s + ((a.endedAt ?? Date.now()) - a.startedAt), 0);
 }
 
+function runTimes(run: Run) {
+  const now = Date.now();
+  let first = Infinity, last = 0, workerMs = 0;
+  for (const task of run.tasks) {
+    for (const attempt of task.attempts) {
+      const end = attempt.endedAt ?? now;
+      first = Math.min(first, attempt.startedAt);
+      last = Math.max(last, end);
+      workerMs += Math.max(0, end - attempt.startedAt);
+    }
+  }
+  return { wallMs: Math.max(0, last - first), workerMs };
+}
+
 function usageOf(t: Task): Usage {
   const u = { input: 0, output: 0, cacheRead: 0 };
   for (const a of t.attempts) {
@@ -2071,10 +2085,7 @@ export function statusText(run: Run, note = ""): string {
   const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
   const fmt = (r: string[]) => r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(w[i]))).join("  ");
   const count = (s: TaskState) => run.tasks.filter((t) => t.state === s).length;
-  const starts = run.tasks.flatMap((t) => t.attempts.map((a) => a.startedAt));
-  const ends = run.tasks.flatMap((t) => t.attempts.map((a) => a.endedAt ?? Date.now()));
-  const wall = starts.length ? Math.max(...ends) - Math.min(...starts) : 0;
-  const work = run.tasks.reduce((s, t) => s + taskTime(t), 0);
+  const { wallMs: wall, workerMs: work } = runTimes(run);
   const u = run.tasks.map(usageOf).reduce((x, y) => ({ input: x.input + y.input, output: x.output + y.output, cacheRead: x.cacheRead + y.cacheRead }), { input: 0, output: 0, cacheRead: 0 });
   const lines = [
     `Run ${run.id} · ${run.repo} · base ${run.baseSha.slice(0, 8)} (${run.baseLabel}) · ${runEngineLabel(run)} workers${run.cleaned ? " · cleaned up" : ""}`,
@@ -2169,6 +2180,7 @@ export interface PanelTask {
 export interface PanelRun {
   stoppable: number;
   taskCount: number;
+  tokens: ReturnType<typeof usageSummary>;
   workflow?: ReturnType<typeof panelWorkflow>;
   /** Whether it can be cleared from the panel, and which finished work would be lost with it. */
   canClean: boolean;
@@ -2310,16 +2322,14 @@ export function panelSnapshot(query?: PanelQuery): PanelSnapshot {
           ...(t.error ? { error: clip(t.error.split("\n")[0], 140) } : {}),
         };
       });
-      const starts = run.tasks.flatMap((t) => t.attempts.map((a) => a.startedAt));
-      const ends = run.tasks.flatMap((t) => t.attempts.map((a) => a.endedAt ?? Date.now()));
-      const wallMs = starts.length ? Math.max(...ends) - Math.min(...starts) : 0;
-      const workerMs = run.tasks.reduce((s, t) => s + taskTime(t), 0);
+      const { wallMs, workerMs } = runTimes(run);
       const summary = explainRun(run, acceptanceState(run), missing);
       return {
         id: run.id,
         repo: run.repo,
         taskCount: tasks.length,
         stoppable: tasks.filter((t) => t.canStop).length,
+        tokens: usageSummary(run),
         workflow:panelWorkflow(run),
         canClean: run.tasks.every((t) => TERMINAL.has(t.state)),
         unlanded: unlandedTasks(run).map((t) => t.id),

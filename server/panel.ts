@@ -611,6 +611,13 @@ function repaintBoard(){
   summarySignature=boardSignature='';
   render(latest);
 }
+function usageLabel(u){
+  if(!u||(!u.limit&&!u.covered))return '';
+  var used=u.covered?'已报 '+u.reported.toLocaleString('zh-CN')+' tokens':'暂无用量读数';
+  var budget=u.limit?' · 预算 '+u.limit.toLocaleString('zh-CN')+(u.reported>=u.limit?'（已达上限）':''):'';
+  var coverage=u.attempts&&u.covered<u.attempts?' · '+u.covered+'/'+u.attempts+' 次尝试有读数':'';
+  return used+budget+coverage;
+}
 document.addEventListener('worker-panel-ready',repaintBoard);
 function render(snap){
   latest=snap;
@@ -623,7 +630,9 @@ function render(snap){
   (snap.runs||[]).forEach(function(r){['working','resting','done','failed'].forEach(function(k){totals[k]+=r.counts[k]||0;});});
   showTotals(totals);
   if(dialog.open||actionDialog.open)return;
-  var view={runs:snap.runs.filter(function(r){return r.tasks.length;}),filtered:!!(filters.search||filters.phase!=='all')};
+  var view={runs:snap.runs.filter(function(r){return r.tasks.length;}).map(function(r){
+    return Object.assign({},r,{usageLabel:usageLabel(r.tokens)});
+  }),filtered:!!(filters.search||filters.phase!=='all')};
   var nextSignature=JSON.stringify(view);
   if(nextSignature!==boardSignature){
     boardSignature=nextSignature;
@@ -636,6 +645,7 @@ function render(snap){
   var markup=view.runs.map(function(r){
     var repoBase=String(r.repo||'').replace(/\\\\/g,'/').replace(/\\/+$/,'').split('/').pop()||r.repo;
     var head='<div class="run-head"><span class="run-id">'+esc(repoBase)+'</span><span class="repo">'+esc(fmtWhen(r.createdAt))+' · '+esc(r.id)+'</span><span class="tag">'+esc(r.engineLabel)+'</span>'+(r.landed?'<span class="tag ok">已写回项目</span>':'')+'<span class="rhs">用时 '+fmtMs(r.wallMs)+(r.ratio>1.05?' · 一个一个做要 '+fmtMs(r.workerMs):'')+'</span></div>'+
+      (r.usageLabel?'<div class="usage-label">'+esc(r.usageLabel)+'</div>':'')+
       (r.summary?'<div class="run-summary'+(r.summary.act?' act':'')+'"><b>'+esc(r.summary.what)+'</b><span>'+esc(r.summary.next)+'</span></div>':'')+
       (r.canClean?'<div class="run-actions"><button type="button" class="task-action" data-action="clean" data-run="'+esc(r.id)+'" aria-label="清理 '+esc(repoBase)+' '+esc(r.id)+'">清理</button></div>':
       r.stoppable>1?'<div class="run-actions"><button type="button" class="task-action" data-action="stop" data-run="'+esc(r.id)+'">全部停止（'+r.stoppable+'）</button></div>':'');

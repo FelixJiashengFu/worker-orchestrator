@@ -15,3 +15,18 @@ export function usageCounts(usage: Usage): Usage {
     cacheRead: tokenCount(usage.cacheRead),
   };
 }
+
+export function usageSummary(run: { tasks: { attempts: { usage?: Usage }[] }[]; maxTokens?: number }) {
+  let reported = 0, attempts = 0, covered = 0;
+  for (const task of run.tasks) {
+    for (const { usage } of task.attempts) {
+      attempts++;
+      const tokens = tokenCount(usage?.input) + tokenCount(usage?.output);
+      if (tokens > 0) {
+        reported += tokens;
+        covered++;
+      }
+    }
+  }
+  return { reported: covered ? reported : null, covered, attempts, ...(run.maxTokens ? { limit: run.maxTokens } : {}) };
+}

@@ -337,6 +337,14 @@ body.glass-runs-ready #runs {
 .pager[hidden], .pager button[hidden], #flow-metrics[hidden] { display: none; }
 .pager button { display: grid; place-items: center; padding: 0; width: 36px; height: 36px; font-size: 20px; }
 .pager span { white-space: nowrap; }
+.usage-label {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 #clear-filters { padding-inline: 10px; }
 #task-steps { margin-left: auto; }
 #board-controls[aria-busy=true] #task-counter { opacity: .7; }
@@ -410,6 +418,9 @@ body.glass-runs-ready #runs {
   .tools button { padding: 5px 8px; }
   #updated time { display: none; }
   #updated { margin-left: auto; }
+}
+@media (max-width: 350px) {
+  #group-steps, #task-steps { margin-left: 0; justify-content: space-between; width: 100%; }
 }
 @media (max-width: 840px) {
   .flow-body { grid-template-columns: 1fr; }

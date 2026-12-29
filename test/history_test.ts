@@ -1,7 +1,7 @@
 // One host has loaded the original run. A second host then updates the same
 // history using atomic replacements, preserving the original worker's owner.
 import { strict as assert } from "node:assert";
-import type { Run } from "../server/harness.ts";
+import type { PanelSnapshot, Run } from "../server/harness.ts";
 
 function fixture(repo: string, id: string, createdAt: number, ...ids: string[]): Run {
   return {
@@ -30,6 +30,7 @@ Deno.test("shared history stays current while a host remains open", async (t) =>
     const original = fixture(home, "original", 1, "one");
     save(original);
     await H.loadRuns();
+    await H.status({ runId: original.id });
     assert.equal(H.panelSnapshot().runs[0].tasks[0].title, "one");
     assert.equal((await H.sessions()).total, 1);
 
@@ -100,15 +101,13 @@ Deno.test("shared history stays current while a host remains open", async (t) =>
     const board = async (body: unknown) => {
       const reply = await panelRequest("/api/status", "POST", body);
       assert.equal(reply.status, 200);
-      return reply.body as {
-        runs: Array<{ id: string; tasks: { id: string }[]; counts: { done: number }; stoppable: number; unlanded: string[] }>;
-        page: { group: number; groups: number; index: number; pages: number; matches: number };
-      };
+      return reply.body as Required<PanelSnapshot>;
     };
     const big = fixture(home, "batch", 55, ...Array.from({ length: 1024 }, (_, i) => "id-" + i));
     big.tasks[0].title = "本地对照实验";
     big.tasks[71].state = "failed";
     big.tasks[71].model = "sample-v4";
+    big.maxTokens = 30000;
     big.tasks[1023].changed = ["changes.ts"];
     save(big);
     await t.step("only one page of task details crosses the bridge, whole-run safeguards stay intact", async () => {
@@ -119,6 +118,7 @@ Deno.test("shared history stays current while a host remains open", async (t) =>
       assert.equal(view.runs.flatMap((r) => r.tasks).length, 24);
       assert.equal(view.runs[0].stoppable, 1);
       const batch = view.runs.find((r) => r.id === "batch")!;
+      assert.deepEqual(batch.tokens, { reported: null, covered: 0, attempts: 1024, limit: 30000 });
       assert.deepEqual(batch.unlanded, ["id-1023"]);
       assert.equal(batch.counts.done, 1023);
       const next = await board({ index: 1 });

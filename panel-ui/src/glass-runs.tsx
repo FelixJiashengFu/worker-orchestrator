@@ -48,7 +48,7 @@ export type RunSnapshot = {
   summary?: Advice
   canClean?: boolean
   stoppable?: number
-  taskCount?: number
+  usageLabel?: string
   createdAt?: number
   id: string
   engineLabel?: string
@@ -258,6 +258,7 @@ export function GlassRuns() {
               {run.ratio && run.ratio > 1.05 ? ' · 一个一个做要 ' + fmtMs(run.workerMs) : ''}
             </span>
           </div>
+          {run.usageLabel ? <div className="usage-label">{run.usageLabel}</div> : null}
           <div className="lg-status-row">
             <AdviceBox advice={run.summary} className="lg-summary" />
             {run.canClean ? (
