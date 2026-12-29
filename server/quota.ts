@@ -251,20 +251,25 @@ const cache = new Map<string, { expires: number; reading: Quota }>();
 const inFlight = new Map<string, Promise<Quota>>();
 export function invalidateQuota(engine: string) {
   for (const key of cache.keys()) if (key.startsWith(engine + ":")) cache.delete(key);
+  // A probe started before a worker consumed quota must not fill the cache
+  // afterwards or become the next worker's preflight.
+  for (const key of inFlight.keys()) if (key.startsWith(engine + ":")) inFlight.delete(key);
 }
 
 export async function quotaFor(engine: string, model = "", refresh = false): Promise<Quota> {
   if (!getEngine(engine)) throw new Error("Unknown engine in quota request");
-  const key = engine + ":" + (engine === "minimax" ? model : "");
+  const key = engine + ":" + (engine === "minimax" || engine === "minimax-acp" ? model : "");
   const cached = cache.get(key);
   if (!refresh && cached && cached.expires > Date.now()) return { ...cached.reading, cached: true };
   const pending = inFlight.get(key);
   if (pending) return await pending;
-  const work = (async () => {
-    const observed = await probe(engine, model).catch(() =>
-      unknown("unavailable", "Probe failed. Check CLI login, provider settings or connectivity.")
-    );
-    const reading = { ...observed, engine, checkedAt: new Date().toISOString(), cached: false };
+  const work = probe(engine, model)
+    .catch(() => unknown("unavailable", "Probe failed. Check CLI login, provider settings or connectivity."))
+    .then((observed) => ({ ...observed, engine, checkedAt: new Date().toISOString(), cached: false }));
+  inFlight.set(key, work);
+  try {
+    const reading = await work;
+    if (inFlight.get(key) !== work) return reading;
     const expires = Math.min(
       Date.now() + (reading.status === "unknown" ? 10_000 : 60_000),
       ...reading.windows.filter((w) => w.resetsAt).map((w) => Date.parse(w.resetsAt!)),
@@ -272,12 +277,8 @@ export async function quotaFor(engine: string, model = "", refresh = false): Pro
     if (cache.size >= 256) cache.delete(cache.keys().next().value!);
     cache.set(key, { reading, expires });
     return reading;
-  })();
-  inFlight.set(key, work);
-  try {
-    return await work;
   } finally {
-    inFlight.delete(key);
+    if (inFlight.get(key) === work) inFlight.delete(key);
   }
 }
 
