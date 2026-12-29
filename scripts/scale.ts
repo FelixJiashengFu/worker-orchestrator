@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { core, type Plan } from "../server/core.ts";
 
 const samples = 21;
-function measure(name: string, fn: () => number) {
+function measure(name: string, expected: number, fn: () => number) {
   const result = fn();
   for (let i = 0; i < 3; i++) fn();
   const times: number[] = [];
@@ -16,13 +16,14 @@ function measure(name: string, fn: () => number) {
   times.sort((a, b) => a - b);
   const ms = (p: number) => Number(times[Math.floor(p * (samples - 1))].toFixed(3));
   console.log(JSON.stringify({ name, samples, result, medianMs: ms(0.5), p95Ms: ms(0.95) }));
+  if (result !== expected) throw new Error(name + ": expected " + expected + " results, got " + result);
 }
 
 function scheduler(name: string, count: number, shared: number) {
   const tasks = Array.from({ length: count }, (_, i) => ({
     id: "task-" + i, files: [i < shared ? "src/shared/**" : "src/feature-" + i + "/index.ts"],
   }));
-  measure(name, () => core<Plan>("plan", { tasks, maxParallel: count }).start.length);
+  measure(name, count - Math.max(0, shared - 1), () => core<Plan>("plan", { tasks, maxParallel: count }).start.length);
 }
 
 const home = Deno.makeTempDirSync({ prefix: "orchestrator-scale-" });
@@ -44,16 +45,17 @@ try {
   };
   const panel = () => panelSnapshot().runs.reduce((n, r) => n + r.tasks.length, 0);
   addRun("big", 0, 1024);
-  measure("panel/1024-tasks", panel);
+  measure("panel/1024-tasks", 1024, panel);
+  measure("panel/1024-tasks/paged", 24, () => panelSnapshot({}).runs[0].tasks.length);
   for (let i = 1; i <= 240; i++) addRun("run-" + i, i, 20);
-  measure("panel/241-runs", panel);
+  measure("panel/241-runs", 160, panel);
   scheduler("plan/8", 8, 0);
   scheduler("plan/1024-independent", 1024, 0);
   scheduler("plan/512-shared-512-independent", 1024, 512);
   const util = await import("../server/util.ts");
   const scopes = Array.from({ length: 12 }, (_, i) => "packages/lib-" + i + "/**/*.ts");
   const paths = Array.from({ length: 5000 }, (_, i) => "packages/lib-" + (i % 20) + "/src/file-" + i + ".ts");
-  measure("scope/5000-files", () => {
+  measure("scope/5000-files", 3000, () => {
     const matches = util.scopeMatcher(scopes);
     return paths.filter(matches).length;
   });

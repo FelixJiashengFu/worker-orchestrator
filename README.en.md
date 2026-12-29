@@ -1,6 +1,6 @@
 # Worker Orchestrator
 
-[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.15.0](CHANGELOG.md)
+[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.16.0](CHANGELOG.md)
 
 Worker Orchestrator coordinates coding and research in a local workbench. Start with a question, a paired dataset or an existing Git project. Local workers use separate worktrees and reviews are tied to specific revisions and attempts.
 
@@ -61,6 +61,7 @@ Before calling `dispatch`, use `engines` to check the local tools and confirm pr
 
 ## Scheduling and retries
 
+- **Share worker slots.** Within one service or Hub, ready runs take turns when a slot opens. Each run retains its own priorities, critical path and engine limits. A large group of overlapping writers leaves independent scopes available. See the [offline measurements](docs/performance.md).
 - **Schedule work.** The default `adaptive` mode staggers writers whose file scopes overlap. Set `dependsOn` to pass changes downstream. High-risk changes automatically require final acceptance. Try the [permissions example](examples/adaptive.json).
 - **Review results as they arrive.** Pass the `runId` with `mode: "any"`, `format: "review"` and `batchSize: 3` to `wait` to collect up to three new results at a time. For large patches, set `maxDiffChars: 0` to read checks first. Use `result` to locate the full diff.
 - **Recover from repeated failures.** After two matching failures on one task, supply new evidence in `recovery.evidence` and a testable adjustment in `recovery.change`. You can also explicitly select another authorized engine or model.
@@ -71,6 +72,12 @@ Before calling `dispatch`, use `engines` to check the local tools and confirm pr
 ## Worker panel
 
 The panel opens on its own after `dispatch`. Each run says how far it has come and what to do next. A task that stopped says why, for example a missing sign-in, a spent quota or a failed check, and how to continue. The panel is in Chinese, and `status` gives the assistant the same information in English.
+
+Select a status count to filter the board. Press `/` to search the current group by project, task, engine or model. Press `Esc` in the search box to clear filters. Active runs come first, with eight runs per group and up to 24 tasks per page. Usage coverage shows how many attempts reported tokens.
+
+![Offline panel fixture with two working tasks, two waiting and one failed check. Three of four attempts reported usage.](docs/images/worker-panel-016.png)
+
+The screenshot uses synthetic data. Stop-all and cleanup affect the entire run, including tasks hidden by the filter.
 
 Use the pop-out button (弹出独立窗口) to move the panel into a window of its own, without tabs or an address bar. The checkbox next to it (以后都用独立窗口打开) makes that the default. This needs Chrome, Edge, Brave, Chromium or Vivaldi. Otherwise the panel stays in a normal tab. The reminder button (完成时提醒我) sends a system notification when work finishes or needs you.
 
