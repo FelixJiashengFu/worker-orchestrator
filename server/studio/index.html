@@ -190,8 +190,31 @@
     </div>
     <div class="sheet chart-sheet">
       <div class="line"><h2>方案对比</h2><select id="which" aria-label="图表方案"></select></div>
+      <div id="pair-metric"></div>
+      <div id="case-controls" hidden>
+        <div class="case-filters">
+          <input id="case-search" type="search" placeholder="搜索样本编号" aria-label="搜索样本编号" maxlength="120" autocomplete="off">
+          <select id="case-filter" aria-label="按改善情况筛选">
+            <option value="all">全部样本</option><option value="losses">仅变差</option>
+            <option value="wins">仅改善</option><option value="ties">仅持平</option>
+          </select>
+          <select id="case-sort" aria-label="样本顺序">
+            <option value="source">原始顺序</option><option value="worst">变差最多优先</option>
+            <option value="best">改善最多优先</option>
+          </select>
+        </div>
+        <div class="case-pager">
+          <span class="hint" id="case-count" role="status"></span>
+          <button class="quiet" id="case-clear" hidden>重置</button>
+          <button id="case-prev">上一页</button><button id="case-next">下一页</button>
+        </div>
+      </div>
       <div id="plot"></div>
-      <div id="analysis-results"></div>
+      <div id="analysis-results" hidden>
+        <div id="analysis-summary"></div>
+        <p class="hint">汇总和导出使用全部样本。正值表示优于基线，SD 为配对差值的样本标准差。仅凭这些汇总不能判定统计显著性。</p>
+        <details id="case-details"><summary id="case-title">查看本页观测值</summary><div id="case-table"></div></details>
+      </div>
       <div class="buttons exports">
        <button id="to-study" class="quiet">用于研究设计</button>
        <button id="to-math">数学复算</button>
@@ -227,7 +250,7 @@
    </div>
   </div>
  </section>
- <footer>Worker Orchestrator 0.15 <span>资料和实验记录保存在本机。检索和派工会连接你选定的服务。</span></footer>
+ <footer>Worker Orchestrator 0.16 <span>资料和实验记录保存在本机。检索和派工会连接你选定的服务。</span></footer>
 </main>
 <dialog id="references" aria-labelledby="source-heading">
  <div class="line"><h2 id="source-heading">检索资料</h2><button class="icon" aria-label="关闭" data-close><svg><use href="#i-close"/></svg></button></div>

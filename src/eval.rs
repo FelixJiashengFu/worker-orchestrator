@@ -64,7 +64,11 @@ fn add(total: &mut u64, amount: u64) -> Result<(), String> {
 }
 
 fn ratio(sum: u64, count: u64) -> Option<f64> {
-    (count > 0).then(|| sum as f64 / count as f64)
+    if count == 0 {
+        None
+    } else {
+        Some(sum as f64 / count as f64)
+    }
 }
 
 pub fn metrics(input: Value) -> Result<Value, String> {

@@ -2,7 +2,7 @@
 // against real commits. A remote PR, branch name or "PASS" cannot advance it.
 import { cloudProvider, type CloudTask, validateCloud } from "./cloud.ts";
 import { git, headSha, isDirty, normalizeRemoteUrl, rawDiff } from "./git.ts";
-import { inScope, join } from "./util.ts";
+import { scopeMatcher, join } from "./util.ts";
 
 export function destination(engine: string, model: string, task: {
   cloud?: CloudTask;
@@ -100,9 +100,10 @@ export async function applyCloudPatch(worktree: string, scope: string[], answer:
     const tree = (await git(worktree, ["write-tree"], { env })).stdout.trim();
     const changes = await rawDiff(worktree, baseSha, tree);
     const regular = ["000000", "100644", "100755"];
+    const allowed = scopeMatcher(scope);
     if (
       !changes.length || changes.some((c) =>
-        !inScope(c.path, scope) || !regular.includes(c.oldMode) ||
+        !allowed(c.path) || !regular.includes(c.oldMode) ||
         !regular.includes(c.newMode) || /[\p{Cc}\\]/u.test(c.path) || /(^|\/)\.git(\/|$)/i.test(c.path)
       )
     ) {

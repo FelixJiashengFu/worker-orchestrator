@@ -89,6 +89,8 @@ function waitingAdvice(reason: string | undefined, retry: boolean): Advice {
   if (parent) return text(`在等 ${parent} 做完，它要用那边的结果`, `waiting for ${parent}`);
   if (shared) return text(`要改的文件和 ${shared} 重叠，先等它做完，免得互相覆盖`, `shares files with ${shared}`);
   if (engine) return text(`${engine} 同时能开的数量满了，正在排队`, `engine limit reached for ${engine}`);
+  if (reason === "Global worker limit reached") return text("所有运行共用的并发名额已满，正在排队", "global worker limit reached");
+  if (reason === "maxParallel reached") return text("这次运行的并发名额已满，正在排队", "this run's worker limit was reached");
   return text(retry ? "返工已安排，正在排队" : "前面的工人还在忙，正在排队", reason ?? "waiting for a free slot");
 }
 

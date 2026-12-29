@@ -1,6 +1,7 @@
 // No frameworks or external assets. Every title, report and provider response
 // is untrusted text. Only the browser's own local API accepts actions.
 import { bindMath } from "./math.js";
+import { casePage } from "./cases.js";
 const $ = (id) => document.getElementById(id);
 const session = new URLSearchParams(location.hash.slice(1)).get("session");
 let tab = "design",
@@ -647,10 +648,8 @@ function summaries(rows) {
   wrap.classList.add("summary-table");
   return wrap;
 }
-function pairedPlot(rows, unit) {
+function pairedPlot(sample, domain, unit) {
   const width = Math.max(245, $("plot").clientWidth);
-  const maxRows = 12;
-  const sample = rows.slice(0, maxRows);
   const height = sample.length * 33 + 48;
   const chart = svg("svg", {
     viewBox: "0 0 " + width + " " + height,
@@ -659,7 +658,8 @@ function pairedPlot(rows, unit) {
     "aria-label": "各样本的基线值、方案值和改善值，单位为 " + unit +
       "。可展开下方明细查看全部数据。",
   });
-  const values = rows.flatMap((r) => [r.baseline, r.candidate]);
+  // Keep the axis stable when paging or narrowing the selection.
+  const values = domain.flatMap((r) => [r.baseline, r.candidate]);
   const lo = Math.min(...values), hi = Math.max(...values);
   const left = width < 380 ? 63 : 88, right = width - (width < 380 ? 58 : 90);
   const span = hi - lo;
@@ -714,16 +714,34 @@ function pairedPlot(rows, unit) {
   });
   return chart;
 }
+let caseIndex = 0;
+function resetCases() {
+  caseIndex = 0;
+  $("case-filter").value = "all";
+  $("case-sort").value = "source";
+  $("case-search").value = "";
+}
 function renderChart() {
   if (!comparison || tab !== "compare") return;
   const index = Number($("which").value) || 0;
   const { summary, evidence } = comparison;
   const stats = summary.rounds[index];
-  const rows = evidence.rounds[index].observations.map((r) => ({
-    ...r,
-    delta: (summary.direction === "minimize" ? 1 : -1) *
-      (r.baseline - r.candidate),
-  }));
+  const observations = evidence.rounds[index].observations;
+  const options = {
+    direction: summary.direction, page: caseIndex, filter: $("case-filter").value,
+    sort: $("case-sort").value, search: $("case-search").value,
+  };
+  const view = casePage(observations, options);
+  const rows = view.items;
+  caseIndex = view.page;
+  $("case-controls").hidden = false;
+  $("case-clear").hidden = !options.search && options.sort === "source" && options.filter === "all";
+  $("case-prev").hidden = $("case-next").hidden = view.pages <= 1;
+  $("case-prev").disabled = view.page === 0;
+  $("case-next").disabled = view.page + 1 === view.pages;
+  const range = view.pages > 1 ? view.first + "–" + view.last + " / " : "";
+  const count = "图表与明细 · " + range + view.total + " 对";
+  if ($("case-count").textContent !== count) $("case-count").textContent = count;
   const box = $("plot");
   const metric = text("div", "", "metric");
   metric.append(
@@ -732,7 +750,7 @@ function renderChart() {
   );
   const legend = text("div", "", "legend");
   legend.append(text("span", "基线"), text("span", stats.method));
-  box.replaceChildren(
+  $("pair-metric").replaceChildren(
     metric,
     text(
       "p",
@@ -742,32 +760,30 @@ function renderChart() {
         " 个变差，" + stats.ties + " 个持平。",
       "hint",
     ),
-    legend,
-    pairedPlot(rows, summary.unit),
   );
+  if (rows.length) box.replaceChildren(legend, pairedPlot(rows, observations, summary.unit));
+  else box.replaceChildren(text("p", "没有匹配的样本。试试其他编号，或重置筛选条件。", "hint"));
   for (
     const t of box.querySelectorAll("svg text:first-child,svg text:has(title)")
   ) {
     const limit = box.clientWidth < 380 ? 54 : 76;
     if (t.getComputedTextLength() > limit) {
       const full = t.querySelector("title")?.textContent ?? t.textContent;
-      let short = full.length > 3 ? full.slice(0, 12) : full;
+      const characters = Array.from(full);
+      const short = characters.slice(0, 12);
       while (short.length > 1 && t.getComputedTextLength() > limit) {
-        short = short.slice(0, -1);
-        t.textContent = full.length > 3 ? short + "…" + full.slice(-2) : short + "…";
+        short.pop();
+        t.textContent = short.join("") + "…" + (characters.length > 3 ? characters.slice(-2).join("") : "");
       }
       const title = svg("title");
       title.textContent = full;
       t.append(title);
     }
   }
-  if (rows.length > 12) {
-    box.append(text("p", "图中展示前 12 对，统计包含所有样本。", "hint"));
-  }
-  const details = document.createElement("details");
-  details.append(
-    text("summary", "查看全部 " + rows.length + " 对观测值"),
-    makeTable(
+  $("case-title").textContent = "查看本页 " + rows.length + " 对观测值";
+  $("case-table").replaceChildren();
+  if (rows.length) {
+    $("case-table").append(makeTable(
       ["样本", "基线", stats.method, "改善值"],
       rows.map(
         (r) => [
@@ -777,27 +793,22 @@ function renderChart() {
           signed(r.delta),
         ],
       ),
-    ),
-  );
-  $("analysis-results").replaceChildren(
-    summaries(summary.rounds),
-    text(
-      "p",
-      "正值表示优于基线。SD 为配对差值的样本标准差。仅汇总输入数据，不能据此判定统计显著性。",
-      "hint",
-    ),
-    details,
-  );
+    ));
+  }
 }
 function invalidate() {
   analysisVersion++;
   comparison = null;
+  resetCases();
+  $("pair-metric").replaceChildren();
+  $("case-controls").hidden = $("analysis-results").hidden = true;
+  $("case-table").replaceChildren();
+  $("analysis-summary").replaceChildren();
   $("plot").replaceChildren(
     text("p", "点击“计算配对差值”更新图表和报告。", "hint"),
   );
   $("which").replaceChildren();
   $("which").hidden = true;
-  $("analysis-results").replaceChildren();
   for (const id of ["to-study", "to-math", "export-md", "export-json"]) {
     $(id).disabled = true;
   }
@@ -815,6 +826,8 @@ async function compute() {
       comparison.summary.rounds.map((row, i) => [String(i), row.method]),
     );
     $("which").hidden = false;
+    $("analysis-summary").replaceChildren(summaries(comparison.summary.rounds));
+    $("analysis-results").hidden = false;
     renderChart();
     for (const id of ["to-study", "to-math", "export-md", "export-json"]) {
       $(id).disabled = false;
@@ -824,7 +837,13 @@ async function compute() {
   }
 }
 $("compute").onclick = compute;
-$("which").onchange = renderChart;
+for (const id of ["which", "case-sort", "case-filter"]) {
+  $(id).onchange = () => { caseIndex = 0; renderChart(); };
+}
+$("case-search").oninput = () => { caseIndex = 0; renderChart(); };
+$("case-clear").onclick = () => { resetCases(); renderChart(); $("case-search").focus(); };
+$("case-prev").onclick = () => { caseIndex--; renderChart(); };
+$("case-next").onclick = () => { caseIndex++; renderChart(); };
 $("csv").value = csvSample;
 $("sample-table").onclick = () => {
   $("csv").value = csvSample;

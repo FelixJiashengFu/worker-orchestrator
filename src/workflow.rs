@@ -67,10 +67,28 @@ fn identifier_words(file: &str) -> Vec<String> {
     words
 }
 
+pub(crate) fn normalized_path(path: &str) -> String {
+    if !path.contains('\\')
+        && !path.contains("//")
+        && !path.starts_with("./")
+        && !path.contains("/./")
+        && !path.ends_with("/.")
+        && !path.ends_with('/')
+        && path != "."
+    {
+        return path.to_owned();
+    }
+    path.split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn sensitive_path(raw_file: &str) -> Option<&'static str> {
     let file = raw_file.to_lowercase();
     let name = file.rsplit('/').next()?;
-    if file.starts_with(".github/workflows/")
+    if matches!(file.as_str(), ".github/workflows" | "deploy")
+        || file.starts_with(".github/workflows/")
         || file == ".gitlab-ci.yml"
         || file.starts_with("deploy/")
         || file.contains("/deploy/")
@@ -191,10 +209,9 @@ impl Assessment {
         }
         let mut docs = !files.is_empty();
         for p in files.iter().chain(&signals.observed_files) {
-            let raw_path = p.replace('\\', "/");
-            let raw_path = raw_path.trim_start_matches("./");
+            let raw_path = normalized_path(p);
             let path = raw_path.to_lowercase();
-            if let Some(tag) = sensitive_path(raw_path) {
+            if let Some(tag) = sensitive_path(&raw_path) {
                 self.reasons.insert(tag.to_owned());
             }
             docs &= path.ends_with(".md") || path.ends_with(".rst") || path.ends_with(".txt");
@@ -315,7 +332,7 @@ pub fn retrospect(input: Value) -> Result<Value, String> {
     }
     Ok(json!({
         "attemptedTasks":attempted,"tasksRetried":retried,"attempts":tries,"recovered":recovered,
-        "retryRate":(attempted>0).then(||retried as f64/attempted as f64),
+        "retryRate":if attempted > 0 { Some(retried as f64 / attempted as f64) } else { None },
         "failureCounts":counts,"repeated":repeated,"slowest":slowest,
         "workerMs":worker,"queueMs":queue,"verifyMs":checks,"setupMs":setup
     }))

@@ -66,7 +66,7 @@ Deno.test("positiveEnvInt falls back on garbage", () => {
   eq(U.positiveEnvInt("DH_TEST_INT", 12), 7);
   Deno.env.set("DH_TEST_INT", "7.9");
   eq(U.positiveEnvInt("DH_TEST_INT", 12), 7);
-  for (const bad of ["abc", "0", "-3", ""]) {
+  for (const bad of ["abc", "0", "-3", "", "0.25", "1e45"]) {
     Deno.env.set("DH_TEST_INT", bad);
     eq(U.positiveEnvInt("DH_TEST_INT", 12), 12, bad);
   }
@@ -96,6 +96,10 @@ Deno.test("scope globs", () => {
   ok(!U.inScope("src/other.ts", ["README.md"]));
   ok(U.inScope("a/b/c.ts", ["**/*.ts"]));
   ok(U.inScope("c.ts", ["**/*.ts"]), "**/ also matches zero folders");
+  ok(U.inScope("src/api/a.ts", ["./src//./api/**"]), "check the same path as the planner");
+  ok(U.inScope("src/api/a.ts", ["src/./api//."]), "a normalized directory includes its children");
+  ok(!U.inScope("src/api2/a.ts", ["src/./api//."]), "literal scope ends at a path boundary");
+  ok(U.inScope("src/api/data.js", ["src\\api\\**\\*.js"]));
 });
 
 Deno.test("line-ending helpers are byte based", () => {
@@ -149,6 +153,24 @@ Deno.test("dispatch rejects invalid input before spawning anything", async () =>
   await throws(() => H.dispatch({ repo, tasks: [one], timeoutMin: 0 }), /timeoutMin must be a positive/);
   await throws(() => H.dispatch({ repo, tasks: [one], timeoutMin: -5 }), /timeoutMin must be a positive/);
   await throws(() => H.dispatch({ repo, tasks: [one], maxParallel: 0 }), /maxParallel must be a positive/);
+});
+
+Deno.test("preview and dispatch agree on task shape, scope and parallelism before launching", async () => {
+  const one = { id: "t1", prompt: "work", engine: "codex" };
+  for (const [bad, reason] of [
+    [{ tasks: [null] }, /task must be an object/i],
+    [{ tasks: [{ ...one, files: ["../no"] }] }, /repository-relative/],
+    [{ tasks: [{ ...one, files: Array(65).fill("a") }] }, /64/],
+    [{ tasks: [{ ...one, dependsOn: "one" }] }, /dependsOn/],
+    [{ tasks: [one], maxParallel: 1.5 }, /maxParallel/],
+    [{ tasks: [one], maxParallel: "4" }, /maxParallel/],
+  ] as const) {
+    const input = { ...bad, repo, engine: "unavailable" } as unknown as Parameters<typeof H.dispatch>[0];
+    throwsSync(() => H.plan(input), reason);
+    await throws(() => H.dispatch(input), reason);
+  }
+  // A plan does not need prompts.
+  eq(H.plan({ tasks: [{ id: "ok", engine: "codex" }] } as Parameters<typeof H.plan>[0]).start, ["ok"]);
 });
 
 Deno.test("worker model resolution across engines", () => {
@@ -343,6 +365,11 @@ Deno.test("muse event parsing (session, turns, tools, usage, terminal)", () => {
   eq(t.progress.tools, 1);
   ok(t.progress.last?.startsWith("read_file:"), t.progress.last);
   eq(a.usage, { input: 100, output: 20, cacheRead: 30 });
+  feed("run.usage", { models: [
+    { input_tokens: "101", output_tokens: "21", cached_tokens: "32" },
+    { input_tokens: 9, output_tokens: 3, cached_tokens: "n/a" },
+  ] });
+  eq(a.usage, { input: 110, output: 24, cacheRead: 32 }, "numeric snapshots replace prior totals");
   eq(a.resultText, "final answer");
   eq(a.isError, false);
   eq(a.subtype, "completed");

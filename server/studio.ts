@@ -28,6 +28,7 @@ const error = (message: string, status: number) =>
 const assets = new Map([
   ["/studio", ["./studio/index.html", "text/html"]],
   ["/studio/app.js", ["./studio/app.js", "text/javascript"]],
+  ["/studio/cases.js", ["./studio/cases.js", "text/javascript"]],
   ["/studio/math.js", ["./studio/math.js", "text/javascript"]],
   ["/studio/studio.css", ["./studio/studio.css", "text/css"]],
   ["/studio/icon.svg", ["../icon.svg", "image/svg+xml"]],

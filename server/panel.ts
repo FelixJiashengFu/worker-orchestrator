@@ -8,6 +8,8 @@
 
 import { allEngines, BUILTIN_ENGINES, type EngineSpec } from "./engines.ts";
 import { plainError } from "./explain.ts";
+import { readJson } from "./http.ts";
+import { validQuery, type PanelQuery } from "./panel-query.ts";
 import { cleanFromPanel, panelSnapshot, retryFromPanel, setPanelWorkerSettings, stopFromPanel } from "./harness.ts";
 import { clearStudio, enableStudio, studioHandler } from "./studio.ts";
 import { createHash } from "node:crypto";
@@ -22,6 +24,7 @@ export interface PanelInfo {
 }
 
 const DEFAULT_PORT = 37421;
+const PANEL_LOGO = Deno.readTextFileSync(new URL("../icon.svg", import.meta.url));
 let server: Deno.HttpServer | null = null;
 let starting: Promise<PanelInfo | null> | null = null;
 
@@ -190,6 +193,26 @@ async function samePanel(port: number): Promise<boolean> {
   }
 }
 
+async function statusResponse(req: Request, url: URL) {
+  // Keep the original GET snapshot for older pages. The current UI requests
+  // bounded pages over the same route, including inside a host's MCP frame.
+  let query: PanelQuery | undefined;
+  if (req.method !== "GET") {
+    const rejected = rejectForeign(req, url, "POST");
+    if (rejected) return rejected;
+    const body = await readJson(req.body, 2048).catch(() => undefined);
+    if (!validQuery(body)) return settingsError(400, "筛选条件或页码无效。");
+    query = body;
+  }
+  return Response.json({ ...panelSnapshot(query), home: HOME_ID, hub: Deno.args[0] === "--hub", window: { available: windowAvailable(), openIn: openIn() } }, {
+    headers: {
+      "cache-control": "no-store",
+      "cross-origin-resource-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
 /** Everything the panel page asks for. The web page gets here over HTTP, the embedded one over MCP. */
 function api(req: Request, url: URL): Response | Promise<Response> | null {
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
@@ -197,15 +220,7 @@ function api(req: Request, url: URL): Response | Promise<Response> | null {
   if (url.pathname === "/api/window") return windowSettings(req, url);
   const action = /^\/api\/runs\/([A-Za-z0-9][\w-]{0,79})(?:\/tasks\/([A-Za-z0-9][\w-]{0,39}))?\/(stop|retry|clean)$/.exec(url.pathname);
   if (action && (action[3] === "stop" || (action[3] === "retry") === !!action[2])) return taskAction(req, url, action[1], action[2], action[3]);
-  if (req.method === "GET" && url.pathname === "/api/status") {
-    return Response.json({ ...panelSnapshot(), home: HOME_ID, hub: Deno.args[0] === "--hub", window: { available: windowAvailable(), openIn: openIn() } }, {
-      headers: {
-        "cache-control": "no-store",
-        "cross-origin-resource-policy": "same-origin",
-        "x-content-type-options": "nosniff",
-      },
-    });
-  }
+  if (url.pathname === "/api/status") return statusResponse(req, url);
   return null;
 }
 
@@ -374,18 +389,45 @@ ${app ? app.head : `<link rel="icon" href="/studio/icon.svg">
 <body>
 <header>
 <div class="hrow">
-<div><h1>调度与工人</h1><div class="sub">工人面板 · <span id="connection-mode">本地会话</span> · DeepSeek Harness</div></div>
+<div class="brand"><span aria-hidden="true">${PANEL_LOGO}</span><div><h1>调度与工人</h1><div class="sub">DeepSeek Harness · <span id="connection-mode">本地会话</span></div></div></div>
 <div class="tools">
 <a id="studio-link" href="/studio"${app ? " hidden" : ""} title="在这里可以预览计划和分析数据。要启动研究，请对助手说「打开研究工作台」。">研究工作台</a>
 <button type="button" id="notify" aria-pressed="false" hidden>完成时提醒我</button>
 <button type="button" id="pop-out" hidden>弹出独立窗口</button>
 <label id="remember-window" hidden><input type="checkbox">以后都用独立窗口打开</label>
 </div>
-<div id="updated" role="status"><span class="conn" id="conn"></span><span id="conn-text">连接中…</span></div>
+<div id="updated"><span class="conn" id="conn"></span><span id="conn-text" role="status">连接中…</span><time id="updated-time"></time><button id="reconnect" type="button" hidden>重新连接</button></div>
 </div>
 <p id="notice" role="status" hidden></p>
-<div class="overview"><div id="summary"></div><div id="glass-stage"></div></div>
+<div class="overview">
+<div id="summary" role="group" aria-label="按任务状态筛选">
+<button class="chip" data-phase="all" aria-pressed="true">全部 <b>0</b></button>
+<button class="chip work" data-phase="working" aria-pressed="false">工作中 <b>0</b></button>
+<button class="chip rest" data-phase="resting" aria-pressed="false">待命 <b>0</b></button>
+<button class="chip fail" data-phase="failed" aria-pressed="false">需要处理 <b>0</b></button>
+<button class="chip done" data-phase="done" aria-pressed="false">已完工 <b>0</b></button>
+</div>
+<div id="glass-stage"></div>
+</div>
 </header>
+<div class="board-controls" id="board-controls">
+<label class="search-box">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+<input id="task-search" type="search" autocomplete="off" maxlength="128" aria-label="搜索本组的项目、任务、引擎或模型" aria-keyshortcuts="/" placeholder="搜索项目、任务、引擎或模型">
+<kbd aria-hidden="true">/</kbd>
+</label>
+<button type="button" id="clear-filters" hidden>清除筛选</button>
+<nav aria-label="切换运行记录" class="pager" id="group-steps" hidden>
+<button type="button" id="group-prev" aria-label="上一组运行">‹</button>
+<span id="group-counter"></span>
+<button type="button" id="group-next" aria-label="下一组运行">›</button>
+</nav>
+<nav aria-label="切换任务页" class="pager" id="task-steps">
+<button type="button" id="task-prev" aria-label="上一页任务" hidden>‹</button>
+<span id="task-counter" role="status">正在读取任务…</span>
+<button type="button" id="task-next" aria-label="下一页任务" hidden>›</button>
+</nav>
+</div>
 <section id="workflow" aria-labelledby="flow-title" hidden>
 <div class="flow-top">
 <h2 id="flow-title">复盘与验收</h2>
@@ -402,7 +444,7 @@ ${app ? app.head : `<link rel="icon" href="/studio/icon.svg">
 </div>
 </section>
 <main id="runs"></main>
-<div id="glass-runs"></div>
+<div id="glass-runs" role="main" aria-label="任务列表"></div>
 <div id="glass-dialog"></div>
 <footer>面板只在你的电脑上运行，会自动更新。关掉它不影响工人干活，随时可以再打开。</footer>
 <dialog id="settings" aria-labelledby="settings-title" aria-describedby="settings-note">
@@ -443,6 +485,12 @@ ${app ? app.head : `<link rel="icon" href="/studio/icon.svg">
 // Inside a host there is no server to fetch from: the bridge script hands over a function that asks
 // through the host instead. Until it is connected, requests wait.
 var embedded=${!!app};
+if(!embedded&&window.matchMedia){
+  var systemTheme=matchMedia('(prefers-color-scheme: dark)');
+  var themeChanged=function(){document.documentElement.dataset.theme=systemTheme.matches?'dark':'light';};
+  themeChanged();
+  systemTheme.addEventListener('change',themeChanged);
+}
 var bridge=embedded?new Promise(function(resolve){window.panelBridge=resolve;}):null;
 window.panelRequest=async function(path,options){return embedded?(await bridge)(path,options):fetch(path,options);};
 var connText=document.getElementById('conn-text');
@@ -455,7 +503,12 @@ var sandboxField=form.elements.namedItem('sandbox');
 var saveButton=document.getElementById('settings-save');
 var cancelButton=document.getElementById('settings-cancel');
 var errorEl=document.getElementById('settings-error');
-var latest, editor, previousMarkup, pollId=0, waiting=false, ticks=0, busy=false;
+var latest, editor, previousMarkup, pollId=0, timer, busy=false;
+var filters={phase:'all',search:'',group:0,index:0};
+var searchBox=document.getElementById('task-search'), clearFilters=document.getElementById('clear-filters');
+var controls=document.getElementById('board-controls'), reconnect=document.getElementById('reconnect');
+var updatedTime=document.getElementById('updated-time');
+var summarySignature='', boardSignature='';
 var modelOptions=${safeInlineJson(MODEL_OPTIONS)};
 var effortOptions=${safeInlineJson(EFFORT_TIERS)};
 effortOptions.forEach(function(e){effortField.add(new Option(e,e));});
@@ -479,13 +532,13 @@ function renderWorkflow(snap){
   if(options!==pickerSignature){
     var old=picker.value;
     picker.replaceChildren();
-    rows.forEach(function(r){picker.add(new Option(r.id,r.id));});
+    rows.forEach(function(r){picker.add(new Option(String(r.repo).split(String.fromCharCode(92)).join('/').split('/').pop()+' · '+r.id,r.id));});
     picker.value=rows.some(function(r){return r.id===old;})?old:rows[0].id;
     pickerSignature=options;
   }
   var r=rows.find(function(row){return row.id===picker.value;})||rows[0];
   var v=r.workflow;
-  var signature=JSON.stringify([r.id,v,r.landed]);
+  var signature=JSON.stringify([r.id,v,r.landed,r.counts]);
   if(signature===flowSignature)return;
   flowSignature=signature;
   var level=document.getElementById('flow-level');
@@ -493,9 +546,12 @@ function renderWorkflow(snap){
   level.dataset.risk=v.level;
   var status=document.getElementById('flow-state');
   status.textContent=v.conflict?'合并冲突':v.failedCheck?'集成检查失败':v.stale?'证据已过期':
-    !v.finished?'执行中':v.missing.includes('integration')?'待重新集成':v.required&&v.missing.length?'待验收':r.landed?'已写回':v.required?'三项通过':'本轮结束';
+    r.landed?'已写回':!v.finished&&!r.canClean?'已完成 '+r.counts.done+' / '+r.taskCount:
+    v.missing.includes('integration')?'待重新集成':v.required&&v.missing.length?'待验收':v.required?'三项通过':'本轮结束';
   var metrics=document.getElementById('flow-metrics');
   metrics.replaceChildren();
+  metrics.hidden=!v.finished;
+  document.getElementById('workflow').classList.toggle('flow-live',!v.finished);
   function metric(name,value){
     var item=document.createElement('div'),term=document.createElement('dt'),val=document.createElement('dd');
     term.textContent=name;val.textContent=value;
@@ -522,24 +578,77 @@ function renderWorkflow(snap){
   document.getElementById('flow-guidance').textContent=text.join(' · ')||'暂无额外风险信号';
 }
 picker.addEventListener('change',function(){if(latest)renderWorkflow(latest);});
+function updatePages(page){
+  var group=document.getElementById('group-steps');
+  group.hidden=page.groups<=1;
+  searchBox.placeholder=group.hidden?'搜索项目、任务、引擎或模型':'在本组搜索项目、任务、引擎或模型';
+  document.getElementById('group-prev').disabled=page.group===0;
+  document.getElementById('group-next').disabled=page.group+1>=page.groups;
+  document.getElementById('group-counter').textContent='运行组 '+(page.group+1)+' / '+page.groups;
+  var prev=document.getElementById('task-prev'),next=document.getElementById('task-next');
+  prev.hidden=next.hidden=page.pages<=1;
+  prev.disabled=page.index===0;
+  next.disabled=page.index+1>=page.pages;
+  var range=(page.pages>1?page.first+'–'+page.last+' / ':'')+page.matches+' 个任务';
+  var counter=document.getElementById('task-counter');
+  if(counter.textContent!==range)counter.textContent=range;
+  clearFilters.hidden=filters.phase==='all'&&!filters.search;
+}
+function showTotals(totals){
+  totals.all=totals.working+totals.resting+totals.done+totals.failed;
+  totals.phase=filters.phase;
+  var signature=JSON.stringify(totals);
+  if(signature===summarySignature)return;
+  summarySignature=signature;
+  document.querySelectorAll('#summary [data-phase]').forEach(function(button){
+    button.querySelector('b').textContent=totals[button.dataset.phase];
+    button.setAttribute('aria-pressed',String(filters.phase===button.dataset.phase));
+  });
+  document.dispatchEvent(new CustomEvent('worker-panel-summary',{detail:totals}));
+}
+function repaintBoard(){
+  if(!latest)return;
+  summarySignature=boardSignature='';
+  render(latest);
+}
+function usageLabel(u){
+  if(!u||(!u.limit&&!u.covered))return '';
+  var used=u.covered?'已报 '+u.reported.toLocaleString('zh-CN')+' tokens':'暂无用量读数';
+  var budget=u.limit?' · 预算 '+u.limit.toLocaleString('zh-CN')+(u.reported>=u.limit?'（已达上限）':''):'';
+  var coverage=u.attempts&&u.covered<u.attempts?' · '+u.covered+'/'+u.attempts+' 次尝试有读数':'';
+  return used+budget+coverage;
+}
+document.addEventListener('worker-panel-ready',repaintBoard);
 function render(snap){
   latest=snap;
+  updatePages(snap.page);
   renderWorkflow(snap);
   renderTools(snap);
   announce(snap);
   document.getElementById('connection-mode').textContent=snap.hub?'共享 Hub':'本地会话';
   var totals={working:0,resting:0,done:0,failed:0};
   (snap.runs||[]).forEach(function(r){['working','resting','done','failed'].forEach(function(k){totals[k]+=r.counts[k]||0;});});
-  document.getElementById('summary').innerHTML='<span class="chip work">工作中 '+totals.working+'</span><span class="chip rest">休息待命 '+totals.resting+'</span><span class="chip done">已完工 '+totals.done+'</span><span class="chip fail">需要处理 '+totals.failed+'</span>';
-  document.dispatchEvent(new CustomEvent('worker-panel-summary',{detail:totals}));
-  document.dispatchEvent(new CustomEvent('worker-panel-snapshot',{detail:snap}));
+  showTotals(totals);
   if(dialog.open||actionDialog.open)return;
-  var markup=(snap.runs||[]).map(function(r){
+  var view={runs:snap.runs.filter(function(r){return r.tasks.length;}).map(function(r){
+    return Object.assign({},r,{usageLabel:usageLabel(r.tokens)});
+  }),filtered:!!(filters.search||filters.phase!=='all')};
+  var nextSignature=JSON.stringify(view);
+  if(nextSignature!==boardSignature){
+    boardSignature=nextSignature;
+    document.dispatchEvent(new CustomEvent('worker-panel-snapshot',{detail:view}));
+  }
+  if(document.body.classList.contains('glass-runs-ready')){
+    if(runsEl.childElementCount){runsEl.replaceChildren();previousMarkup=null;}
+    return;
+  }
+  var markup=view.runs.map(function(r){
     var repoBase=String(r.repo||'').replace(/\\\\/g,'/').replace(/\\/+$/,'').split('/').pop()||r.repo;
     var head='<div class="run-head"><span class="run-id">'+esc(repoBase)+'</span><span class="repo">'+esc(fmtWhen(r.createdAt))+' · '+esc(r.id)+'</span><span class="tag">'+esc(r.engineLabel)+'</span>'+(r.landed?'<span class="tag ok">已写回项目</span>':'')+'<span class="rhs">用时 '+fmtMs(r.wallMs)+(r.ratio>1.05?' · 一个一个做要 '+fmtMs(r.workerMs):'')+'</span></div>'+
+      (r.usageLabel?'<div class="usage-label">'+esc(r.usageLabel)+'</div>':'')+
       (r.summary?'<div class="run-summary'+(r.summary.act?' act':'')+'"><b>'+esc(r.summary.what)+'</b><span>'+esc(r.summary.next)+'</span></div>':'')+
       (r.canClean?'<div class="run-actions"><button type="button" class="task-action" data-action="clean" data-run="'+esc(r.id)+'" aria-label="清理 '+esc(repoBase)+' '+esc(r.id)+'">清理</button></div>':
-      r.tasks.filter(function(t){return t.canStop;}).length>1?'<div class="run-actions"><button type="button" class="task-action" data-action="stop" data-run="'+esc(r.id)+'">全部停止</button></div>':'');
+      r.stoppable>1?'<div class="run-actions"><button type="button" class="task-action" data-action="stop" data-run="'+esc(r.id)+'">全部停止（'+r.stoppable+'）</button></div>':'');
     var rows=r.tasks.map(function(t){
       var meta=[];
       if(t.attempts)meta.push((t.attempts>1?'第 '+t.attempts+' 次 · ':'')+fmtMs(t.elapsedMs));
@@ -558,14 +667,15 @@ function render(snap){
     }).join('');
     return '<section class="run" data-run-id="'+esc(r.id)+'">'+head+rows+'</section>';
   }).join('');
+  if(!markup&&view.filtered)markup='<div class="empty"><div class="empty-title">没有匹配的任务</div>试试其他关键词，或清除筛选查看本组全部任务。</div>';
   if(!markup)markup='<div class="empty"><div class="empty-title">还没有工人开工</div><div>回到助手的对话里，说清楚要做什么就行，例如：</div><p class="empty-example">「派两个工人，一个修登录报错，一个补测试，做完复核再合并。」</p><div>工人一开工，这里就会显示进展。</div></div>';
   if(markup===previousMarkup)return;
-  var active=document.activeElement?.closest('.settings-open');
+  var active=document.activeElement?.closest('.settings-open,.task-action');
   var focus=active&&active.dataset;
   runsEl.innerHTML=markup;
   previousMarkup=markup;
-  if(focus)Array.from(runsEl.querySelectorAll('.settings-open')).find(function(b){
-    return b.dataset.run===focus.run&&b.dataset.task===focus.task;
+  if(focus)Array.from(runsEl.querySelectorAll('.settings-open,.task-action')).find(function(b){
+    return b.dataset.run===focus.run&&b.dataset.task===focus.task&&b.dataset.action===focus.action;
   })?.focus({preventScroll:true});
 }
 // ---- stop and retry ----
@@ -601,7 +711,7 @@ function startAction(kind,runId,taskId){
     :clean?(lost.length?lost.join('、')+' 的改动还没写回项目，清理后找不回来。':'工人用过的临时工作区会删除，记录从面板上移除。你的项目文件不受影响，运行日志会保留。')+
       (run.missing?' 现在找不到项目文件夹，如果只是磁盘没接上，建议接上后再清理。':'')+
       (controlKey?'':' 这个页面是直接打开的，不能清理。可以复制一句话给助手，由它来做。')
-    :'已经做的改动都会留着，之后可以重试。';
+    :(taskId?'':'将停止这次运行中全部 '+run.stoppable+' 个未完成任务，包括其他页或已被筛掉的任务。')+'已经做的改动都会留着，之后可以重试。';
   document.getElementById('action-fields').hidden=!retry;
   feedbackField.required=retry;
   feedbackField.value=retry&&task.advice?firstWords[task.advice.code]||'':'';
@@ -691,25 +801,80 @@ form.addEventListener('submit',async function(event){
   }catch(e){errorEl.textContent='没有保存成功，面板可能断开了。等上方显示已连接后再试一次。';}
   finally{saveButton.disabled=false;cancelButton.disabled=false;}
 });
-async function tick(){
+// Changing filters invalidates the previous result immediately, including
+// during IME input. A delayed reply can never move the user back a page.
+var inProgress;
+function scheduleTick(ms){
+  clearTimeout(timer);
+  if(embedded&&document.hidden)return;
+  timer=setTimeout(tick,ms);
+}
+function requestView(change, delay){
+  Object.assign(filters,change);
+  pollId++;
+  inProgress?.abort();
+  controls.setAttribute('aria-busy','true');
+  scheduleTick(delay||0);
+}
+function resetFilters(){
+  searchBox.value='';
+  requestView({index:0,phase:'all',search:''});
+}
+searchBox.addEventListener('input',function(e){
+  if(!e.isComposing)requestView({search:searchBox.value.trim(),index:0},120);
+});
+searchBox.addEventListener('compositionend',function(){requestView({search:searchBox.value.trim(),index:0},120);});
+searchBox.addEventListener('keydown',function(e){
+  if(e.key==='Escape'&&!e.isComposing){e.preventDefault();resetFilters();}
+});
+document.addEventListener('keydown',function(e){
+  if(e.key!=='/'||e.metaKey||e.ctrlKey||e.altKey||e.isComposing||e.defaultPrevented||document.querySelector('dialog[open],[aria-modal=true]'))return;
+  if(e.target.closest('input,textarea,select,[contenteditable]'))return;
+  e.preventDefault();searchBox.focus();searchBox.select();
+});
+clearFilters.addEventListener('click',function(){resetFilters();searchBox.focus();});
+document.querySelector('.overview').addEventListener('click',function(e){
+  var key=e.target.closest('[data-phase]')?.dataset.phase;
+  if(key)requestView({phase:filters.phase===key?'all':key,index:0});
+});
+document.getElementById('group-prev').onclick=function(){requestView({group:Math.max(0,filters.group-1),index:0});};
+document.getElementById('group-next').onclick=function(){requestView({group:filters.group+1,index:0});};
+document.getElementById('task-prev').onclick=function(){requestView({index:Math.max(0,filters.index-1)});};
+document.getElementById('task-next').onclick=function(){requestView({index:filters.index+1});};
+reconnect.onclick=function(){tick();};
+async function tick(focus){
+  clearTimeout(timer);
   var poll=++pollId;
-  waiting=true;
+  inProgress?.abort();
+  inProgress=new AbortController();
   try{
-    var r=await panelRequest('/api/status',{signal:AbortSignal.timeout(10000)});
+    var r=await panelRequest('/api/status',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(Object.assign({},filters,{focus:focus})),
+      signal:AbortSignal.any([inProgress.signal,AbortSignal.timeout(10000)])});
+    if(!r.ok)throw new Error('status unavailable');
     var s=await r.json();
     if(poll!==pollId)return;
-    waiting=false;
+    filters.group=s.page.group;filters.index=s.page.index;
     render(s);
     document.getElementById('conn').className='conn ok';
     if(failures)say('');
     failures=0;
-    connText.textContent='已连接 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+    reconnect.hidden=true;
+    if(connText.textContent!=='已连接')connText.textContent='已连接';
+    updatedTime.textContent=' · '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+    return true;
   }catch(e){
     if(poll!==pollId)return;
-    waiting=false;
     document.getElementById('conn').className='conn bad';
-    connText.textContent='连接断开，正在重试';
+    if(!failures)connText.textContent='连接断开，正在重试';
+    reconnect.hidden=false;
     if(++failures===5)say('面板断开了，多半是助手的会话已经关闭。下面是断开前的情况。重新打开会话并派一次工，这里会自动恢复。');
+  }finally{
+    if(poll===pollId){
+      inProgress=null;
+      controls.removeAttribute('aria-busy');
+      scheduleTick(failures?Math.min(15000,1000*Math.pow(2,failures-1)):document.hidden?5000:busy?1000:3000);
+    }
   }
 }
 var failures=0;
@@ -719,10 +884,14 @@ function say(text){notice.textContent=text;notice.hidden=!text;}
 // The assistant can point the embedded panel at one run.
 document.addEventListener('worker-panel-focus',async function(event){
   var id=(event.detail||{}).runId;
-  await tick();
+  if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(id))return;
+  searchBox.value='';filters.search='';filters.phase='all';filters.index=0;
+  if(!await tick(id))return;
+  await new Promise(function(done){requestAnimationFrame(function(){requestAnimationFrame(done);});});
   var cards=Array.from(document.querySelectorAll('[data-run-id]'));
   var card=cards.find(function(el){return el.dataset.runId===id&&el.offsetParent;});
-  if(card)card.scrollIntoView({block:'start',behavior:'smooth'});
+  if(card)card.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  else say('找不到这次运行，可能已经清理。');
 });
 
 // ---- its own window ----
@@ -812,14 +981,13 @@ document.addEventListener('worker-settings-open',function(event){
   }}));
 });
 document.addEventListener('worker-panel-refresh',function(){tick();});
-document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
+document.addEventListener('visibilitychange',function(){
+  if(!document.hidden)tick();
+  else if(embedded)clearTimeout(timer);
+});
 // In the background, look less often but keep looking: reminders and the tab title depend on it.
 // Embedded, every look passes through the host, so look only while visible and rest when nobody works.
-tick();setInterval(function(){
-  if(waiting)return;
-  ticks++;
-  if(embedded?!document.hidden&&(busy||ticks%3===0):!document.hidden||ticks%5===0)tick();
-},1000);
+tick();
 </script>
 ${app ? app.tail : ""}
 </body>

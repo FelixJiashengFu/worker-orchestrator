@@ -10,13 +10,15 @@ The panel header links to the [research workbench](../docs/research.en.md). Its 
 
 | Area | Source | Responsibility |
 |---|---|---|
-| Run data | [server/harness.ts](../server/harness.ts) | `panelSnapshot` returns up to eight recent runs that have not been cleaned up. `panelWorkflow` adds risk, retry metrics and acceptance evidence when available. |
-| Page and workflow | [server/panel.ts](../server/panel.ts) | Fetches `GET /api/status` once a second and renders the native fallback, connection mode and workflow section. |
+| Run data | [server/harness.ts](../server/harness.ts) | `panelSnapshot` groups uncleared runs in sets of eight, active first. [History](../server/history.ts) indexes small headers and reads current run data on demand. |
+| Page and workflow | [server/panel.ts](../server/panel.ts) | The page and embedded app request bounded pages via `POST /api/status`. The original `GET` still returns eight full runs. Polling slows down on idle, hidden and disconnected pages. |
 | Worker overview | [glass-overview.tsx](src/glass-overview.tsx) | Renders counts in `#glass-stage` from `worker-panel-summary`. |
 | Run list | [glass-runs.tsx](src/glass-runs.tsx) | Renders a card per run in `#glass-runs` from `worker-panel-snapshot`. |
 | Task settings | [glass-settings-dialog.tsx](src/glass-settings-dialog.tsx) | Renders `#glass-dialog` and saves model, effort and sandbox choices for the next attempt. |
 
 ### Review and acceptance
+
+[Panel queries](../server/panel-query.ts) accept zero-based `group` and `index`, an optional `phase`, a search string of up to 128 characters, and an optional run ID in `focus`. The page includes at most 24 matching task rows across the group. Run summaries, token coverage, stop counts and unlanded task IDs always cover the whole run. The server matches displayed fields only. When a host asks to focus a run, the page clears filters and requests the group and page containing that run.
 
 The native `#workflow` section remains visible with or without the React components. It stays hidden if no run contains workflow data. The selector (`#flow-picker`) keeps the selected run across refreshes while that run remains in the snapshot.
 

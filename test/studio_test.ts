@@ -15,6 +15,29 @@ const data = {
   csv: '\uFEFFcaseId,baseline,"run, 1","run ""2"""\r\na,6,3,7\r\nb,7,6,8\r\n',
 };
 
+Deno.test("browsing paired samples keeps case identities, direction, ties and all exported rows", async () => {
+  const { casePage } = await import("../server/studio/cases.js");
+  const csv = ["caseId,baseline,A", ...Array.from({ length: 1000 }, (_, i) => `Case-${i + 1},10,${9 + i % 3}`)].join("\n");
+  const result = analyzeTable({ ...data, csv });
+  const rows = result.evidence.rounds[0].observations;
+  const before = JSON.stringify(result.evidence);
+  const page = casePage(rows, { direction: "minimize", sort: "worst" });
+  assert.equal(page.items.length, 12);
+  assert.equal(page.items[0].caseId, "Case-3");
+  assert.equal(page.items[1].caseId, "Case-6");
+  assert.equal(page.items[0].delta, -1);
+  for (const filter of ["wins", "ties", "losses"] as const) {
+    assert.equal(casePage(rows, { direction: "minimize", filter }).total, result.summary.rounds[0][filter]);
+  }
+  const selected = casePage(rows, { direction: "maximize", filter: "wins", search: " cAsE-999 ", page: 42 });
+  assert.equal(selected.page, 0);
+  assert.equal(selected.total, 1);
+  assert.equal(selected.items[0].delta, 1);
+  assert.equal(casePage(rows, { direction: "minimize", page: 83 }).items.length, 4);
+  assert.deepEqual(casePage(rows, { direction: "minimize", search: "absent" }).items, []);
+  assert.equal(JSON.stringify(result.evidence), before);
+});
+
 Deno.test("paired CSV can be imported, audited, exported and rechecked without a model", () => {
   const result = analyzeTable(data);
   assert.equal(result.summary.rounds[0].method, "run, 1");

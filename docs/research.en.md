@@ -30,6 +30,8 @@ Call `dispatch` only with authorized local engines and permitted data. Worktrees
 
 Open **数据分析**. Import CSV or paste tab-separated rows. Use `caseId,baseline,method A,method B` as a header, with one to three candidate columns and 1–1000 distinct cases. Choose the unit and direction. Positive improvement favors the candidate. The sample SD is calculated on paired differences, with no SD for one pair. This is a descriptive comparison.
 
+Search case IDs, filter by outcome, or sort by largest improvement or decline. The plot and details share a 12-pair page. The axis covers the whole selected method, so changing pages keeps values comparable. Summaries always include every case. Evidence downloads and study inputs preserve the original row order.
+
 Run `deno task study:demo` to check the [six synthetic pairs](../examples/paired.json). The baseline averages 15000 ms and collaboration averages 12000 ms. Five cases improve and one regresses. Use `research` action `assess` with [this evidence object](../examples/research-evidence.json) as `evidence` to repeat the arithmetic. Partial evidence yields `complete: false`. The standalone computation does not verify experiments or the contents of a repository.
 
 **用于研究设计** binds the table to a new study. An equivalent `study.table` object has `source` (e.g. `S1` for a local dataset), `metric`, `unit` and `direction` (minimize or maximize). Each candidate column corresponds to one round. The host reopens the input from the base Git commit and checks every registered value by case ID. **数学复算** transfers a small table into an editable math question.

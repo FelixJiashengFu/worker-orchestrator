@@ -11,6 +11,7 @@
     "lint": "deno lint --no-config server/*.ts server/studio/*.js test/study-worker.ts test/collaboration.ts test/live-calibration.ts test/bridge*.ts test/*_test.ts scripts/*.ts skills/harness-review/scripts/*.ts",
     "test": "deno test -A --no-config test/unit.ts test/host-parity.ts test/collaboration.ts test/*_test.ts skills/harness-review/scripts/attach-review_test.ts",
     "wasm": "deno run -A --no-config scripts/build-core.ts",
+    "scale": "deno run --no-config --allow-env --allow-read --allow-write scripts/scale.ts",
     "calibration": "deno run --no-config --allow-read=server --allow-run=python3,python test/live-calibration.ts --self-test"
   }
 }

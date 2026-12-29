@@ -7,6 +7,13 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const sharedEntry = resolve(root, "server/main.ts");
 const files = ["panel.css", "liquid-glass.css", "liquid-glass.js"] as const;
 
+Deno.test("the shipped Wasm omits local Cargo registry paths", () => {
+  const binary = Deno.readFileSync(resolve(root, "server/worker_orchestrator.wasm"));
+  const strings = new TextDecoder().decode(binary).replaceAll("\\", "/");
+  assert(!strings.includes("/.cargo/registry/"), "unmapped Cargo registry in Wasm");
+  assert(!/(?:[A-Z]:)?\/(?:Users|home)\/[^/\r\n]{1,120}\/.{0,256}\/src\/\w+\.rs/i.test(strings), "unmapped user path in Wasm");
+});
+
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }

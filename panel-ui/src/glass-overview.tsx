@@ -3,13 +3,15 @@ import { useEffect, useState } from 'react'
 import { GlassCard } from './components/liquid-glass/glass-card'
 
 type Summary = {
+  all: number
   working: number
   resting: number
   done: number
   failed: number
+  phase: string
 }
 
-const EMPTY: Summary = { working: 0, resting: 0, done: 0, failed: 0 }
+const EMPTY: Summary = { all: 0, working: 0, resting: 0, done: 0, failed: 0, phase: 'all' }
 
 /** Panel counts arrive as numbers; anything else (missing, NaN, negative) reads as 0. */
 function toCount(value: unknown): number {
@@ -30,14 +32,12 @@ export function GlassOverview() {
   const [counts, setCounts] = useState<Summary>(EMPTY)
 
   useEffect(() => {
-    document.getElementById('glass-stage')?.classList.add('glass-ready')
-  }, [])
-
-  useEffect(() => {
     const onSummary = (event: Event) => {
       const detail = (event as CustomEvent<Partial<Record<keyof Summary, unknown>>>).detail
       if (!detail || typeof detail !== 'object') return
       setCounts({
+        all: toCount(detail.all),
+        phase: String(detail.phase || 'all'),
         working: toCount(detail.working),
         resting: toCount(detail.resting),
         done: toCount(detail.done),
@@ -45,30 +45,35 @@ export function GlassOverview() {
       })
     }
     document.addEventListener('worker-panel-summary', onSummary)
-    return () => document.removeEventListener('worker-panel-summary', onSummary)
+    const stage = document.getElementById('glass-stage')
+    stage?.classList.add('glass-ready')
+    document.dispatchEvent(new Event('worker-panel-ready'))
+    return () => {
+      document.removeEventListener('worker-panel-summary', onSummary)
+      stage?.classList.remove('glass-ready')
+    }
   }, [])
 
-  const stats: { key: keyof Summary; label: string; className: string }[] = [
+  const stats: { key: Exclude<keyof Summary, 'phase'>; label: string; className: string }[] = [
+    { key: 'all', label: '全部', className: 'lg-all' },
     { key: 'working', label: '工作中', className: 'lg-work' },
     { key: 'resting', label: '待命', className: 'lg-rest' },
-    { key: 'done', label: '已完工', className: 'lg-done' },
     { key: 'failed', label: '需要处理', className: 'lg-fail' },
+    { key: 'done', label: '已完工', className: 'lg-done' },
   ]
 
   return (
-    <GlassCard role="group" aria-label="工人概览" tint={0.34} blur={2} optics={{ refraction: 1.35, bendDepth: 0.85, saturation: 1.6 }} className="lg-card">
-      <div className="lg-head">
-        <span className="lg-title">工人概览</span>
-      </div>
+    <GlassCard role="group" aria-label="按任务状态筛选" tint={0.34} blur={2} optics={{ refraction: 1.35, bendDepth: 0.85, saturation: 1.6 }} className="lg-card">
       <div className="lg-grid">
         {stats.map((stat) => (
-          <div className={`lg-stat ${stat.className}`} key={stat.key}>
+          <button type="button" className={`lg-stat ${stat.className}`} key={stat.key}
+            data-phase={stat.key} aria-pressed={counts.phase === stat.key}>
             <span className="lg-num">{counts[stat.key]}</span>
             <span className="lg-label">
               <span className="lg-dot" aria-hidden="true" />
               {stat.label}
             </span>
-          </div>
+          </button>
         ))}
       </div>
     </GlassCard>

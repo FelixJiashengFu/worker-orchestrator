@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { GlassButton } from './components/liquid-glass/glass-button'
 import { GlassCard } from './components/liquid-glass/glass-card'
 
 /**
@@ -48,6 +47,8 @@ export type TaskSnapshot = {
 export type RunSnapshot = {
   summary?: Advice
   canClean?: boolean
+  stoppable?: number
+  usageLabel?: string
   createdAt?: number
   id: string
   engineLabel?: string
@@ -61,6 +62,7 @@ export type RunSnapshot = {
 
 export type PanelSnapshotData = {
   runs?: RunSnapshot[]
+  filtered?: boolean
 }
 
 function fmtMs(ms?: number): string {
@@ -159,23 +161,22 @@ function TaskRow({ runId, task }: { runId: string; task: TaskSnapshot }) {
         ) : null}
         <span className="lg-actions">
           {task.canRetry ? (
-            <GlassButton size="sm" tint={0.3} aria-label={'重试 ' + task.id} onClick={() => startAction('retry', runId, task.id)}>
+            <button type="button" className="retry" aria-label={'重试 ' + task.id} onClick={() => startAction('retry', runId, task.id)}>
               重试
-            </GlassButton>
+            </button>
           ) : null}
           {task.canStop ? (
-            <GlassButton size="sm" tint={0.3} aria-label={'停止 ' + task.id} onClick={() => startAction('stop', runId, task.id)}>
+            <button type="button" className="stop" aria-label={'停止 ' + task.id} onClick={() => startAction('stop', runId, task.id)}>
               停止
-            </GlassButton>
+            </button>
           ) : null}
-          <GlassButton
-            size="sm"
-            tint={0.3}
+          <button
+            type="button"
             aria-label={task.id + ' 更换模型和档位'}
             onClick={openSettings}
           >
             更换模型和档位
-          </GlassButton>
+          </button>
         </span>
       </div>
     </div>
@@ -196,9 +197,11 @@ export function GlassRuns() {
     const onDialogState = (event: Event) => {
       const detail = (event as CustomEvent<{ open?: boolean }>).detail
       pausedRef.current = Boolean(detail?.open)
+      if (!pausedRef.current) document.dispatchEvent(new Event('worker-panel-ready'))
     }
     document.addEventListener('worker-panel-snapshot', onSnapshot)
     document.addEventListener('worker-settings-dialog-state', onDialogState)
+    document.dispatchEvent(new Event('worker-panel-ready'))
     return () => {
       document.removeEventListener('worker-panel-snapshot', onSnapshot)
       document.removeEventListener('worker-settings-dialog-state', onDialogState)
@@ -206,11 +209,22 @@ export function GlassRuns() {
   }, [])
 
   useEffect(() => {
-    if (snap) document.body.classList.add('glass-runs-ready')
-  }, [snap])
+    if (!snap) return
+    document.body.classList.add('glass-runs-ready')
+    document.getElementById('runs')?.replaceChildren()
+    return () => { document.body.classList.remove('glass-runs-ready') }
+  }, [!!snap])
 
   if (!snap) return null
   const runs = snap.runs || []
+  if (!runs.length && snap.filtered) {
+    return (
+      <GlassCard tint={0.62} blur={2.5} className="lg-run lg-empty">
+        <div className="lg-empty-title">没有匹配的任务</div>
+        试试其他关键词，或清除筛选查看本组全部任务。
+      </GlassCard>
+    )
+  }
   if (runs.length === 0) {
     return (
       <GlassCard tint={0.62} blur={2.5} className="lg-run lg-empty">
@@ -244,25 +258,23 @@ export function GlassRuns() {
               {run.ratio && run.ratio > 1.05 ? ' · 一个一个做要 ' + fmtMs(run.workerMs) : ''}
             </span>
           </div>
-          <AdviceBox advice={run.summary} className="lg-summary" />
-          {run.canClean ? (
-            <div className="lg-run-actions">
-              <GlassButton
-                size="sm"
-                tint={0.3}
+          {run.usageLabel ? <div className="usage-label">{run.usageLabel}</div> : null}
+          <div className="lg-status-row">
+            <AdviceBox advice={run.summary} className="lg-summary" />
+            {run.canClean ? (
+              <button
+                type="button"
                 aria-label={'清理 ' + repoBase(run.repo) + ' ' + run.id}
                 onClick={() => startAction('clean', run.id)}
               >
                 清理
-              </GlassButton>
-            </div>
-          ) : (run.tasks || []).filter((task) => task.canStop).length > 1 ? (
-            <div className="lg-run-actions">
-              <GlassButton size="sm" tint={0.3} onClick={() => startAction('stop', run.id)}>
-                全部停止
-              </GlassButton>
-            </div>
-          ) : null}
+              </button>
+            ) : (run.stoppable ?? 0) > 1 ? (
+              <button type="button" className="stop" onClick={() => startAction('stop', run.id)}>
+                全部停止（{run.stoppable}）
+              </button>
+            ) : null}
+          </div>
           {(run.tasks || []).map((task) => (
             <TaskRow key={task.id} runId={run.id} task={task} />
           ))}

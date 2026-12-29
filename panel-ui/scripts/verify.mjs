@@ -35,6 +35,9 @@ const license = readFileSync(licensePath, 'utf8')
 for (const needle of ['glass-stage', 'glass-ready', 'worker-panel-summary', 'worker-panel-snapshot', 'worker-settings-dialog', '更换模型和档位', '保存设置', '工作中', '待命', '已完工', '需要处理']) {
   check(js.includes(needle), `bundle contains ${needle}`)
 }
+for (const needle of ['data-phase', 'aria-pressed', 'worker-panel-ready', '没有匹配的任务', 'usageLabel']) {
+  check(js.includes(needle), `paged panel contains ${needle}`)
+}
 const bridge = readFileSync(bridgePath, 'utf8')
 check(bridge.includes('panel_request') && bridge.includes('ui/initialize'), 'bridge talks to the host and the server')
 check(!bridge.includes('process.env'), 'bridge contains no process.env reference')

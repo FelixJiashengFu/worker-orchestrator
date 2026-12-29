@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { core } from "./core.ts";
 import type { Run, Task } from "./harness.ts";
+import { usageSummary } from "./usage.ts";
 import { IS_WIN, join, log, STATE_HOME } from "./util.ts";
 
 const advice = {
@@ -178,13 +179,7 @@ export function summarize(run: Run): Retrospective {
   });
   const recommendations: string[] = Object.keys(metrics.failureCounts).filter(failure)
     .sort((a, b) => metrics.failureCounts[b]! - metrics.failureCounts[a]!).map((k) => advice[k]);
-  let tokens = 0, covered = 0;
-  for (const a of run.tasks.flatMap((t) => t.attempts)) {
-    if (a.usage && a.usage.input + a.usage.output > 0) {
-      tokens += a.usage.input + a.usage.output;
-      covered++;
-    }
-  }
+  const tokens = usageSummary(run);
   if (metrics.queueMs > metrics.workerMs && metrics.queueMs > 1000) {
     recommendations.push(
       "The queue and dependencies took longer than worker execution. Check concurrency and prerequisites.",
@@ -227,8 +222,8 @@ export function summarize(run: Run): Retrospective {
     runId: run.id,
     updatedAt: Date.now(),
     blocked,
-    reportedTokens: covered ? tokens : null,
-    attemptsWithUsage: covered,
+    reportedTokens: tokens.reported,
+    attemptsWithUsage: tokens.covered,
     recommendations,
     delivery,
   };

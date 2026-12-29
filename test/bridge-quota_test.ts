@@ -3,7 +3,7 @@ const scratch = Deno.makeTempDirSync({ prefix: "bridge-quota-" });
 Deno.env.set("DS_WORKERS_HOME", scratch);
 Deno.env.set("DS_WORKERS_MUSE", Deno.execPath());
 Deno.env.delete("DS_WORKERS_QUOTA_COMMANDS");
-const { parseQuota, quotaFor, preflight, quotas } = await import("../server/quota.ts");
+const { parseQuota, quotaFor, preflight, quotas, invalidateQuota } = await import("../server/quota.ts");
 const { cleanEnv } = await import("../server/util.ts");
 const { providerJson } = await import("../server/http.ts");
 const future = Date.now() + 60_000;
@@ -118,6 +118,62 @@ Deno.test("trusted quota command is cached, refreshable and blocks dispatch befo
   assert.equal((await quotas({ engines: ["muse"], refresh: true }))[0].status, "ok");
   await assert.rejects(() => quotas({ engines: ["does-not-exist"] }), /known/);
   Deno.env.delete("DS_WORKERS_QUOTA_COMMANDS");
+});
+
+Deno.test("MiniMax ACP checks the requested model even with warm caches", async () => {
+  const real = globalThis.fetch, old = Deno.env.get("MINIMAX_API_KEY"), base = Deno.env.get("DS_WORKERS_MINIMAX_BASE_URL");
+  Deno.env.set("MINIMAX_API_KEY", "fixture");
+  Deno.env.delete("DS_WORKERS_MINIMAX_BASE_URL");
+  let requests = 0;
+  try {
+    globalThis.fetch = (() => {
+      requests++;
+      return Promise.resolve(Response.json({ model_remains: [
+        { model_name: "MiniMax-M1", current_interval_remaining_percent: 55 },
+        { model_name: "MiniMax-M2", current_interval_remaining_percent: 0 },
+      ] }));
+    }) as typeof fetch;
+    assert.equal((await quotaFor("minimax-acp", "MiniMax-M1")).status, "ok");
+    await assert.rejects(() => preflight("block", "minimax-acp", "MiniMax-M2"), /exhausted/);
+    assert.equal((await quotaFor("minimax-acp", "MiniMax-M1")).cached, true);
+    assert.equal(requests, 2);
+  } finally {
+    invalidateQuota("minimax-acp");
+    globalThis.fetch = real;
+    if (old !== undefined) Deno.env.set("MINIMAX_API_KEY", old);
+    else Deno.env.delete("MINIMAX_API_KEY");
+    if (base !== undefined) Deno.env.set("DS_WORKERS_MINIMAX_BASE_URL", base);
+  }
+});
+
+Deno.test("a late quota probe cannot overwrite the fresh reading after a worker finishes", async () => {
+  const real = globalThis.fetch, old = Deno.env.get("KIMI_CODE_API_KEY");
+  Deno.env.set("KIMI_CODE_API_KEY", "fixture");
+  const slow = Promise.withResolvers<Response>();
+  const quota = (used: number) => Response.json({ usages: { "5h": { used_ratio: used } } });
+  let requests = 0;
+  try {
+    globalThis.fetch = (() => ++requests === 1 ? slow.promise : Promise.resolve(quota(1))) as typeof fetch;
+    const before = quotaFor("kimi", "", true);
+    invalidateQuota("kimi");
+    const current = [quotaFor("kimi"), quotaFor("kimi")];
+    try {
+      assert.equal(requests, 2, "one new probe, shared across both requests");
+      assert.deepEqual((await Promise.all(current)).map((q) => q.status), ["exhausted", "exhausted"]);
+    } finally {
+      slow.resolve(quota(0));
+      await Promise.allSettled([before, ...current]);
+    }
+    const latest = await quotaFor("kimi");
+    assert.equal(latest.cached, true);
+    assert.equal(latest.status, "exhausted");
+    assert.equal(requests, 2);
+  } finally {
+    invalidateQuota("kimi");
+    globalThis.fetch = real;
+    if (old !== undefined) Deno.env.set("KIMI_CODE_API_KEY", old);
+    else Deno.env.delete("KIMI_CODE_API_KEY");
+  }
 });
 
 Deno.test("management credentials never reach worktrees via cleanEnv", () => {
