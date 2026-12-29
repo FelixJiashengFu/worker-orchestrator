@@ -73,7 +73,10 @@ function hubAlive() {
       Deno.removeSync(discovery);
       log("Removed the address of a Hub that is no longer running");
     } catch (e) {
-      if (!(e instanceof Deno.errors.NotFound)) throw e; // another session was faster
+      // The shared lock already proves the Hub is gone. Windows can report
+      // PermissionDenied or Busy while a peer is removing the same record.
+      // Leave any remaining file for the next client and keep this one local.
+      if (!(e instanceof Deno.errors.NotFound)) log("Stale Hub address cleanup deferred");
     }
     return false;
   } catch {
