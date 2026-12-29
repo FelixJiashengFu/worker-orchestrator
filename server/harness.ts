@@ -406,21 +406,24 @@ export async function shutdown() {
   stopping = true;
   clearInterval(stopWatch);
   stopWatch = undefined;
+  const stoppingWorkers: Promise<void>[] = [];
   for (const run of runs.values()) {
+    let changed = false;
     for (const t of run.tasks) {
       if (run.owner === Deno.pid && !TERMINAL.has(t.state)) {
         t.cancelRequested = true;
+        changed = true;
         if (t.state === "queued") {
           t.state = "cancelled";
           publish(run, t);
-          save(run, true);
         }
         controllers.get(t)?.abort();
-        await killTree(t.pid);
+        stoppingWorkers.push(killTree(t.pid));
       }
     }
-    if (run.owner === Deno.pid && (saveTimers.has(run.id) || run.tasks.some((t) => !TERMINAL.has(t.state)))) save(run, true);
+    if (run.owner === Deno.pid && (changed || saveTimers.has(run.id))) save(run, true);
   }
+  await Promise.allSettled(stoppingWorkers);
   await Promise.allSettled(inFlight);
   await shutdownMath();
   notify();
@@ -1328,20 +1331,27 @@ async function startTask(run: Run, t: Task) {
     if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
     const created = !exists(t.worktree);
     if (created) {
-      await repoLock(run.repo).run(() => G.worktreeAdd(run.repo, t.worktree, t.branch, t.baseSha));
+      await repoLock(run.repo).run(async () => {
+        if (!t.cancelRequested && !stopping) await G.worktreeAdd(run.repo, t.worktree, t.branch, t.baseSha);
+      });
       t.prepared = false;
     }
     // A retry replaces links that are missing, so it never starts without its dependencies.
     for (const l of run.link) {
+      if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
       const at = join(t.worktree, l);
       if (created || !exists(at)) await makeLink(join(run.repo, l), at);
     }
     if (t.prepared === false) {
+      if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
       if (run.setup) {
         const r = await runCheck(run.setup, t.worktree, join(runDir(run.id), `${t.id}.setup.txt`), (pid) => (t.pid = pid));
         setupMs = r.ms;
         t.pid = undefined;
-        if (!r.ok && !t.cancelRequested) throw new Error(`setup command failed (exit ${r.code}):\n${r.tail}`);
+        if (!r.ok) {
+          if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
+          throw new Error(`setup command failed (exit ${r.code}):\n${r.tail}`);
+        }
       }
       t.prepared = true;
     }
@@ -3021,8 +3031,11 @@ export async function cancel(a: { runId: string; taskIds?: string[] }): Promise<
 
 async function doCancel(a: { runId: string; taskIds?: string[] }) {
   const run = await getRun(a.runId);
-  const tasks = a.taskIds?.length ? a.taskIds.map((id) => getTask(run, id)) : run.tasks;
+  const tasks = a.taskIds?.length ? [...new Set(a.taskIds)].map((id) => getTask(run, id)) : run.tasks;
   const hit: string[] = [];
+  const stops: Promise<void>[] = [];
+  // Mark every selected task before yielding. A finishing sibling can pump
+  // the queue while the first process tree is still shutting down.
   for (const t of tasks) {
     if (t.state === "queued") {
       t.state = "cancelled";
@@ -3031,13 +3044,14 @@ async function doCancel(a: { runId: string; taskIds?: string[] }) {
     } else if (ACTIVE.has(t.state)) {
       t.cancelRequested = true;
       controllers.get(t)?.abort();
-      await killTree(t.pid);
+      stops.push(killTree(t.pid));
       hit.push(t.id);
     }
   }
   save(run, true);
   notify();
   pump();
+  await Promise.allSettled(stops);
   return `Cancelling: ${hit.join(", ") || "nothing was queued or running"}. Partial work is kept on each task's branch.`;
 }
 
