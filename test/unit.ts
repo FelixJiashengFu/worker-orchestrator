@@ -66,7 +66,7 @@ Deno.test("positiveEnvInt falls back on garbage", () => {
   eq(U.positiveEnvInt("DH_TEST_INT", 12), 7);
   Deno.env.set("DH_TEST_INT", "7.9");
   eq(U.positiveEnvInt("DH_TEST_INT", 12), 7);
-  for (const bad of ["abc", "0", "-3", ""]) {
+  for (const bad of ["abc", "0", "-3", "", "0.25", "1e45"]) {
     Deno.env.set("DH_TEST_INT", bad);
     eq(U.positiveEnvInt("DH_TEST_INT", 12), 12, bad);
   }
@@ -149,6 +149,24 @@ Deno.test("dispatch rejects invalid input before spawning anything", async () =>
   await throws(() => H.dispatch({ repo, tasks: [one], timeoutMin: 0 }), /timeoutMin must be a positive/);
   await throws(() => H.dispatch({ repo, tasks: [one], timeoutMin: -5 }), /timeoutMin must be a positive/);
   await throws(() => H.dispatch({ repo, tasks: [one], maxParallel: 0 }), /maxParallel must be a positive/);
+});
+
+Deno.test("preview and dispatch agree on task shape, scope and parallelism before launching", async () => {
+  const one = { id: "t1", prompt: "work", engine: "codex" };
+  for (const [bad, reason] of [
+    [{ tasks: [null] }, /task must be an object/i],
+    [{ tasks: [{ ...one, files: ["../no"] }] }, /repository-relative/],
+    [{ tasks: [{ ...one, files: Array(65).fill("a") }] }, /64/],
+    [{ tasks: [{ ...one, dependsOn: "one" }] }, /dependsOn/],
+    [{ tasks: [one], maxParallel: 1.5 }, /maxParallel/],
+    [{ tasks: [one], maxParallel: "4" }, /maxParallel/],
+  ] as const) {
+    const input = { ...bad, repo, engine: "unavailable" } as unknown as Parameters<typeof H.dispatch>[0];
+    throwsSync(() => H.plan(input), reason);
+    await throws(() => H.dispatch(input), reason);
+  }
+  // A plan does not need prompts.
+  eq(H.plan({ tasks: [{ id: "ok", engine: "codex" }] } as Parameters<typeof H.plan>[0]).start, ["ok"]);
 });
 
 Deno.test("worker model resolution across engines", () => {

@@ -315,7 +315,7 @@ pub fn retrospect(input: Value) -> Result<Value, String> {
     }
     Ok(json!({
         "attemptedTasks":attempted,"tasksRetried":retried,"attempts":tries,"recovered":recovered,
-        "retryRate":(attempted>0).then(||retried as f64/attempted as f64),
+        "retryRate":if attempted > 0 { Some(retried as f64 / attempted as f64) } else { None },
         "failureCounts":counts,"repeated":repeated,"slowest":slowest,
         "workerMs":worker,"queueMs":queue,"verifyMs":checks,"setupMs":setup
     }))

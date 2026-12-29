@@ -212,14 +212,39 @@ impl Graph {
 }
 
 // Use literal prefixes up to the first wildcard, conservatively folding
-// case for worktrees on case-insensitive volumes. Broad overlaps saturate
-// the pair budget and switch to one writer at a time, not unbounded matching.
-#[derive(Default)]
+// case for worktrees on case-insensitive volumes. At most 1024 tasks means
+// even a fully overlapping plan needs just 128 KiB for its conflict index.
+#[derive(Clone, Copy, Default)]
+struct Writers([u64; MAX_TASKS.div_ceil(64)]);
+
+impl Writers {
+    fn insert(&mut self, i: usize) {
+        self.0[i / 64] |= 1 << (i % 64);
+    }
+
+    fn contains(&self, i: usize) -> bool {
+        self.0[i / 64] & (1 << (i % 64)) != 0
+    }
+
+    fn include(&mut self, other: &Self) {
+        for (bits, more) in self.0.iter_mut().zip(&other.0) {
+            *bits |= more;
+        }
+    }
+}
+
 struct Overlaps {
-    pairs: HashSet<(usize, usize)>,
-    saturated: bool,
+    // Each entry points from a narrower scope to all scopes that cover it.
+    covered_by: Vec<Writers>,
     warnings: Vec<String>,
 }
+
+impl Overlaps {
+    fn conflicts(&self, i: usize, j: usize) -> bool {
+        self.covered_by[i].contains(j) || self.covered_by[j].contains(i)
+    }
+}
+
 fn writer(t: &Task) -> bool {
     !matches!(t.role.as_deref(), Some("research" | "review"))
 }
@@ -252,36 +277,74 @@ fn overlaps(tasks: &[Task]) -> Overlaps {
     }
     entries.sort_unstable();
     entries.dedup();
-    let mut result = Overlaps::default();
-    for (pos, (prefix, wild, i)) in entries.iter().enumerate() {
-        for (other, _, j) in &entries[pos + 1..] {
-            let Some(rest) = other.strip_prefix(prefix) else {
-                break;
-            };
-            if i == j || (!wild && !rest.is_empty() && !rest.starts_with('/')) {
-                continue;
+    // Sorted prefixes form a tree. Keep just the open ancestor path. A glob
+    // covers every descendant, a literal covers only the next '/' subtree.
+    struct Scope<'a> {
+        prefix: &'a str,
+        anywhere: Writers,
+        directory: Writers,
+    }
+    let mut stack: Vec<Scope> = Vec::new();
+    let mut covered_by = vec![Writers::default(); tasks.len()];
+    for group in entries.chunk_by(|a, b| a.0 == b.0) {
+        let prefix = group[0].0.as_str();
+        while stack.last().is_some_and(|s| !prefix.starts_with(s.prefix)) {
+            stack.pop();
+        }
+        let mut anywhere = Writers::default();
+        let mut directory = Writers::default();
+        if let Some(parent) = stack.last() {
+            anywhere = parent.anywhere;
+            if prefix[parent.prefix.len()..].starts_with('/') {
+                anywhere.include(&parent.directory);
             }
-            if result.pairs.insert(((*i).min(*j), (*i).max(*j))) {
-                if result.pairs.len() > 4096 {
-                    result.saturated = true;
-                    return result;
-                }
-                if result.warnings.len() >= 32 {
-                    if result.warnings.len() == 32 {
-                        result
-                            .warnings
-                            .push("Additional file overlaps omitted.".into());
-                    }
+        }
+        for &(_, wildcard, i) in group {
+            if wildcard {
+                anywhere.insert(i);
+            } else {
+                directory.insert(i);
+            }
+        }
+        let mut all = anywhere;
+        all.include(&directory);
+        for &(_, _, i) in group {
+            covered_by[i].include(&all);
+        }
+        stack.push(Scope {
+            prefix,
+            anywhere,
+            directory,
+        });
+    }
+
+    // Only diagnostics are truncated. Never fabricate scheduling conflicts
+    // because another directory has many owners.
+    let mut warnings = Vec::new();
+    'rows: for (i, row) in covered_by.iter().enumerate() {
+        for (word, &bits) in row.0.iter().enumerate() {
+            let mut bits = bits;
+            while bits != 0 {
+                let j = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if i == j || (i > j && covered_by[j].contains(i)) {
                     continue;
                 }
-                result.warnings.push(format!(
+                if warnings.len() == 32 {
+                    warnings.push("Additional file overlaps omitted.".into());
+                    break 'rows;
+                }
+                warnings.push(format!(
                     "Possible file overlap: {} and {}. Check ownership or order the edits.",
-                    tasks[*i].id, tasks[*j].id
+                    tasks[i].id, tasks[j].id
                 ));
             }
         }
     }
-    result
+    Overlaps {
+        covered_by,
+        warnings,
+    }
 }
 
 pub fn plan(input: Value) -> Result<Value, String> {
@@ -303,7 +366,7 @@ pub fn plan(input: Value) -> Result<Value, String> {
     for t in tasks {
         assessment.inspect(&t.signals, &t.files, writer(t))?;
     }
-    if !overlaps.pairs.is_empty() {
+    if !overlaps.warnings.is_empty() {
         assessment.reasons.insert("shared".into());
     }
     let mut writing = vec![];
@@ -359,9 +422,8 @@ pub fn plan(input: Value) -> Result<Value, String> {
             waiting.push(json!({"id":t.id,"reason":"maxParallel reached"}));
         } else if request.workflow == Mode::Adaptive
             && writer(t)
-            && let Some(&other) = writing
-                .iter()
-                .find(|&&j| overlaps.saturated || overlaps.pairs.contains(&(i.min(j), i.max(j))))
+            && !overlaps.warnings.is_empty()
+            && let Some(&other) = writing.iter().find(|&&j| overlaps.conflicts(i, j))
         {
             waiting
                 .push(json!({"id":t.id,"reason":format!("Shared files with {}", tasks[other].id)}));

@@ -449,8 +449,8 @@ export function shellArgs(cmd: string): [string, string[]] {
 // A positive-integer env var, falling back when unset, non-numeric or <= 0 (Number("x") is NaN,
 // which would otherwise silently disable every scheduler comparison that uses the value).
 export function positiveEnvInt(name: string, fallback: number): number {
-  const n = Number(Deno.env.get(name) ?? fallback);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+  const n = Math.floor(Number(Deno.env.get(name) ?? fallback));
+  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
 }
 
 let cachedOsKey = "";

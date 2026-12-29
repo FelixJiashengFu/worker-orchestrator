@@ -1,0 +1,55 @@
+// Offline, synthetic measurements. All run files live under a disposable state home.
+import { join } from "node:path";
+import { core, type Plan } from "../server/core.ts";
+
+const samples = 21;
+function measure(name: string, fn: () => number) {
+  const result = fn();
+  for (let i = 0; i < 3; i++) fn();
+  const times: number[] = [];
+  for (let i = 0; i < samples; i++) {
+    const start = performance.now();
+    const got = fn();
+    times.push(performance.now() - start);
+    if (got !== result) throw new Error(name + " produced inconsistent results");
+  }
+  times.sort((a, b) => a - b);
+  const ms = (p: number) => Number(times[Math.floor(p * (samples - 1))].toFixed(3));
+  console.log(JSON.stringify({ name, samples, result, medianMs: ms(0.5), p95Ms: ms(0.95) }));
+}
+
+function scheduler(name: string, count: number, shared: number) {
+  const tasks = Array.from({ length: count }, (_, i) => ({
+    id: "task-" + i, files: [i < shared ? "src/shared/**" : "src/feature-" + i + "/index.ts"],
+  }));
+  measure(name, () => core<Plan>("plan", { tasks, maxParallel: count }).start.length);
+}
+
+const home = Deno.makeTempDirSync({ prefix: "orchestrator-scale-" });
+Deno.env.set("DS_WORKERS_HOME", home);
+Deno.env.delete("DS_WORKERS_CUSTOM_ENGINES");
+try {
+  const { panelSnapshot } = await import("../server/harness.ts");
+  const origin = Date.now() - 86_400_000;
+  const task = (i: number) => ({
+    id: "task-" + i, title: "Review package " + i, state: "done", engine: "codex",
+    model: "fixture", effort: "medium", files: [], role: "research", progress: { turns: 3, tools: 2 },
+    attempts: [{ n: 1, startedAt: origin + i, endedAt: origin + 1000 + i, resultText: "x".repeat(2048) }],
+  });
+  const addRun = (id: string, i: number, size: number) => {
+    const dir = join(home, "runs", id);
+    Deno.mkdirSync(dir, { recursive: true });
+    const run = { id, createdAt: origin + i, repo: home, tasks: Array.from({ length: size }, (_, j) => task(j)) };
+    Deno.writeTextFileSync(join(dir, "run.json"), JSON.stringify(run));
+  };
+  const panel = () => panelSnapshot().runs.reduce((n, r) => n + r.tasks.length, 0);
+  addRun("big", 0, 1024);
+  measure("panel/1024-tasks", panel);
+  for (let i = 1; i <= 240; i++) addRun("run-" + i, i, 20);
+  measure("panel/241-runs", panel);
+  scheduler("plan/8", 8, 0);
+  scheduler("plan/1024-independent", 1024, 0);
+  scheduler("plan/512-shared-512-independent", 1024, 512);
+} finally {
+  Deno.removeSync(home, { recursive: true });
+}

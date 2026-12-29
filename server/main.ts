@@ -176,7 +176,7 @@ const TOOLS = [
         link: strArr("Git-ignored folders to share read-only from the main checkout into each worktree, e.g. [\"node_modules\"]. Faster than setup; workers must not modify them."),
         model: str("Default model for tasks without their own model (see the per-task model for accepted forms, resolved against each task's engine): flash/pro for DeepSeek engines, spark/ember/wonder for muse, and a pass-through model id (optionally '<engine>:<model>' qualified, qualifier must match the task engine; opencode needs provider/model) for generic and claude-api engines. Defaults to DS_WORKERS_MODEL, else each engine's own default (flash for DeepSeek engines, ember for muse, the registry defaultModel or the CLI config default for generic/minimax)."),
         effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Default effort tier; default max (or DS_WORKERS_EFFORT). Engines map tiers they do not support to the nearest equivalent." },
-        maxParallel: { type: "number", description: "Workers running at once for this run (default 6, capped by DS_WORKERS_MAX_PARALLEL, default 12)." },
+        maxParallel: { type: "integer", minimum: 1, description: "Workers running at once for this run (default 6, capped by DS_WORKERS_MAX_PARALLEL, default 12)." },
         timeoutMin: { type: "number", description: "Per-attempt time limit in minutes (default 30)." },
         maxTurns: { type: "number", description: "Default step cap per task (claude/muse/claude-api engines only)." },
         engine: str(`Default worker for tasks without their own engine. IDs: ${ENGINE_IDS}. Use engines to check local availability. ACP and cloud are never auto-selected. Cloud tasks require a cloud object.`),

@@ -33,6 +33,7 @@ import {
   workerDepth,
 } from "./engines.ts";
 import { explainRun, explainTask, type Words } from "./explain.ts";
+import { RunHistory, type HistoryItem } from "./history.ts";
 import * as G from "./git.ts";
 import { canArchive, checkStudyBase, checkStudyTree, exportStudy, progress as studyProgress, recordStudyStage,
   type Study, studyContext, studyTargets, type Summary, validateStudyBatch } from "./study.ts";
@@ -246,6 +247,8 @@ const inFlight = new Set<Promise<void>>();
 const repoLocks = new Map<string, Mutex>();
 const listeners = new Set<() => void>();
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const unfinished = (run: Run) => run.tasks.some((t) => !TERMINAL.has(t.state));
+const history = new RunHistory(join(STATE_HOME, "runs"), unfinished);
 export interface TaskEvent {
   id: string;
   at: string;
@@ -387,10 +390,13 @@ async function adopt(run: Run): Promise<boolean> {
 
 export async function loadRuns() {
   ensureDir(join(STATE_HOME, "runs"));
-  for (const e of Deno.readDirSync(join(STATE_HOME, "runs"))) {
-    if (!e.isDirectory) continue;
+  // Completed runs stay on disk until a command needs them. Only abandoned
+  // work needs recovery, and another host may have finished it in the meantime.
+  for (const item of knownRuns()) {
+    if (!item.active || runs.has(item.id)) continue;
     try {
-      await adopt(JSON.parse(Deno.readTextFileSync(join(runDir(e.name), "run.json"))) as Run);
+      const run = item.read();
+      if (run && unfinished(run)) await adopt(run);
     } catch { /* not a run */ }
   }
 }
@@ -451,6 +457,18 @@ function getTask(run: Run, id: string): Task {
 // The panel can belong to another process. Exchange settings in a separate file so neither
 // process overwrites the worker's progress in run.json. A revision applies at most once.
 const panelSettingsPath = (runId: string, taskId: string) => join(runDir(runId), `${taskId}.settings.json`);
+
+// Settings and cross-host stop notes are sparse, even with 1,024 workers.
+// One listing per refresh avoids a failed file open for every missing note.
+function noteOwners(run: Run, suffix: string) {
+  const ids = new Set<string>();
+  try {
+    for (const e of Deno.readDirSync(runDir(run.id))) {
+      if (e.isFile && e.name.endsWith(suffix)) ids.add(e.name.slice(0, -suffix.length));
+    }
+  } catch { return undefined; } // Fall back to individual reads.
+  return ids;
+}
 
 function pendingPanelSettings(run: Run, task: Task): PanelSettings | undefined {
   try {
@@ -513,10 +531,12 @@ async function readStopNotes() {
   stopScan = true;
   try {
     for (const run of [...runs.values()]) {
-      if (run.owner !== Deno.pid) continue;
+      if (run.owner !== Deno.pid || !run.tasks.some((t) => !TERMINAL.has(t.state))) continue;
+      const notes = noteOwners(run, ".stop");
+      if (notes?.size === 0) continue;
       const hit: string[] = [];
       for (const t of run.tasks) {
-        if (TERMINAL.has(t.state)) continue;
+        if (TERMINAL.has(t.state) || (notes && !notes.has(t.id))) continue;
         let key: string;
         try {
           key = Deno.readTextFileSync(stopNote(run.id, t.id));
@@ -539,7 +559,7 @@ async function readStopNotes() {
 export async function stopFromPanel(runId: string, taskId?: string): Promise<{ stopped: string[] }> {
   if (!/^[a-z0-9_-]{1,80}$/i.test(runId)) throw new Error("Invalid run id");
   let run = runs.get(runId);
-  const mine = run?.owner === Deno.pid;
+  const mine = run?.owner === Deno.pid && unfinished(run);
   if (!mine) {
     try {
       run = JSON.parse(Deno.readTextFileSync(join(runDir(runId), "run.json"))) as Run;
@@ -1064,6 +1084,24 @@ function validateFileScopes(files: unknown): string[] | undefined {
   return files;
 }
 
+function validateTasks({ tasks, maxParallel }: Pick<DispatchInput, "tasks" | "maxParallel">) {
+  if (!Array.isArray(tasks) || !tasks.length) throw new Error("tasks must list at least one task");
+  if (tasks.length > 1024) throw new Error("tasks must contain 1..=1024 entries");
+  if (maxParallel !== undefined && (!Number.isSafeInteger(maxParallel) || maxParallel < 1)) {
+    throw new Error("maxParallel must be a positive integer");
+  }
+  for (const s of tasks) {
+    if (!s || typeof s !== "object" || Array.isArray(s)) throw new Error("Each task must be an object with an id and a prompt");
+    if (typeof s.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(s.id)) {
+      throw new Error(`Bad task id "${s.id}": use letters, digits, - and _ (max 40).`);
+    }
+    if (s.dependsOn !== undefined && (!Array.isArray(s.dependsOn) || s.dependsOn.some((id) => typeof id !== "string"))) {
+      throw new Error(`Task ${s.id} dependsOn must be a list of task ids`);
+    }
+    validateFileScopes(s.files);
+  }
+}
+
 function limits(policy: Policy) {
   for (const flag of [policy.requireReview, policy.strictScope]) {
     if (flag !== undefined && typeof flag !== "boolean") throw new Error("requireReview and strictScope must be booleans");
@@ -1126,7 +1164,7 @@ function escalate(run: Run, risk: Risk) {
 }
 
 export function plan(a: Omit<DispatchInput,"repo"> & {repo?:string;includePractices?:boolean}) {
-  if (!Array.isArray(a.tasks) || !a.tasks.length) throw new Error("tasks required");
+  validateTasks(a);
   const fallback = a.engine ?? (a.tasks.every((t) => t.engine) ? a.tasks[0].engine! : pickDefaultEngine());
   if(a.includePractices===true && (!a.repo||workerDepth())) throw new Error("Reading confirmed practice notes requires a project root and coordinator");
   const previous = recall(a.repo, a.tasks, undefined, a.includePractices===true);
@@ -1185,12 +1223,18 @@ export async function lessons(a: LessonQuery) {
   return lessonStore({ ...a, repo }, a.taskId && run ? getTask(run,a.taskId) : undefined);
 }
 
+// Rust owns priorities, dependency order, file scopes and engine limits
+// inside a run. Rotate between runs only after those checks pass.
+let lastStartedRun: string | undefined;
 function pump() {
-  watchStopNotes();
   if (stopping) return;
   let slots = GLOBAL_MAX;
-  for (const r of runs.values()) for (const t of r.tasks) if (ACTIVE.has(t.state)) slots--;
-  for (const run of runs.values()) {
+  const all = [...runs.values()];
+  const start = all.findIndex((r) => r.id === lastStartedRun) + 1;
+  const queues: { run: Run; tasks: Task[]; next: number }[] = [];
+  for (let i = 0; i < all.length; i++) {
+    const run = all[(start + i) % all.length];
+    for (const t of run.tasks) if (ACTIVE.has(t.state)) slots--;
     if (run.cleaned || !run.tasks.some((t) => t.state === "queued")) continue;
     let plan: Plan;
     try {
@@ -1198,33 +1242,46 @@ function pump() {
     } catch (e) {
       // One unreadable run must not keep the others from starting.
       for (const t of run.tasks) {
-        if (t.state === "queued") Object.assign(t, { state: "blocked", error: "Could not schedule: " + (e as Error).message, seen: false });
+        if (t.state !== "queued") continue;
+        Object.assign(t, { state: "blocked", error: "Could not schedule: " + (e as Error).message, seen: false });
+        publish(run, t);
       }
       save(run, true);
       notify();
       continue;
     }
-    for (const {id, reason} of plan.waiting) getTask(run, id).waitingFor = reason;
+    const byId = new Map(run.tasks.map((t) => [t.id, t]));
+    for (const {id, reason} of plan.waiting) byId.get(id)!.waitingFor = reason;
     for (const {id, reason} of plan.blocked) {
-      Object.assign(getTask(run, id), { state: "blocked", error: reason, seen: false });
+      Object.assign(byId.get(id)!, { state: "blocked", error: reason, seen: false });
     }
     if (plan.blocked.length) {
       save(run, true);
-      for (const { id } of plan.blocked) publish(run, getTask(run, id));
+      for (const { id } of plan.blocked) publish(run, byId.get(id)!);
       notify();
     }
-    watchStopNotes();
-    for (const id of plan.start) {
-      if (slots <= 0) break;
-      const t = getTask(run, id);
-      t.state = "preparing";
-      t.waitingFor = undefined;
-      slots--;
-      const task = startTask(run, t);
-      inFlight.add(task);
-      void task.finally(() => inFlight.delete(task));
-    }
+    if (plan.start.length) queues.push({ run, tasks: plan.start.map((id) => byId.get(id)!), next: 0 });
   }
+  // Each eligible run gets one free slot before rejoining the back of the
+  // queue. Never preempt work that's already running.
+  for (let i = 0; i < queues.length; i++) {
+    const queue = queues[i];
+    const { run, tasks } = queue;
+    if (slots <= 0) {
+      for (let j = queue.next; j < tasks.length; j++) tasks[j].waitingFor = "Global worker limit reached";
+      continue;
+    }
+    const t = tasks[queue.next++];
+    if (queue.next < tasks.length) queues.push(queue);
+    t.state = "preparing";
+    t.waitingFor = undefined;
+    lastStartedRun = run.id;
+    slots--;
+    const task = startTask(run, t);
+    inFlight.add(task);
+    void task.finally(() => inFlight.delete(task));
+  }
+  watchStopNotes();
 }
 
 // Rebuild on a new branch for changed inputs. Preserve previous commits until cleanup.
@@ -2046,27 +2103,23 @@ export function statusText(run: Run, note = ""): string {
   return lines.join("\n");
 }
 
-/** Runs in memory plus those other servers sharing this state folder have saved. */
-function knownRuns(): Run[] {
-  const byId = new Map<string, Run>();
-  try {
-    for (const e of Deno.readDirSync(join(STATE_HOME, "runs"))) {
-      if (!e.isDirectory) continue;
-      try {
-        const r = JSON.parse(Deno.readTextFileSync(join(runDir(e.name), "run.json"))) as Run;
-        if (r && typeof r.id === "string" && Array.isArray(r.tasks)) byId.set(r.id, r);
-      } catch { /* not a run */ }
-    }
-  } catch { /* no state dir yet */ }
-  for (const r of runs.values()) {
-    const saved = byId.get(r.id);
-    if (saved ? saved.owner === r.owner : r.owner === Deno.pid) byId.set(r.id, r);
+function knownRuns() {
+  return history.scan([...runs.values()].filter((r) => saveTimers.has(r.id) || unfinished(r)));
+}
+
+function readHistory(items: HistoryItem[], limit: number, includeCleaned = false): Run[] {
+  const result: Run[] = [];
+  for (const item of items) {
+    if (!includeCleaned && item.cleaned) continue;
+    const run = item.read();
+    if (run && (includeCleaned || !run.cleaned)) result.push(run);
+    if (result.length === limit) break;
   }
-  return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
+  return result;
 }
 
 export function listRunsText(): string {
-  const all = knownRuns().slice(0, 15);
+  const all = readHistory(knownRuns(), 15, true);
   if (!all.length) return "No runs yet.";
   return all.map((r) => {
     const c = (s: TaskState) => r.tasks.filter((t) => t.state === s).length;
@@ -2076,9 +2129,8 @@ export function listRunsText(): string {
 }
 
 // ---------- worker panel snapshot ----------
-// JSON-safe view of every recent run for the local panel page (server/panel.ts). In-memory runs
-// win over their run.json on disk (fresher progress); disk-only runs (driven by another harness
-// server sharing this state home) are merged in so one panel shows the whole picture.
+// Active runs first. Local workers have fresher progress than their last
+// save, while the disk is authoritative once another host can retry a run.
 
 export type PanelPhase = "working" | "resting" | "done" | "failed";
 
@@ -2194,12 +2246,14 @@ function panelWorkflow(run: Run) {
 }
 
 export function panelSnapshot(): PanelSnapshot {
-  const recent = knownRuns().filter((r) => !r.cleaned).slice(0, 8);
+  const items = knownRuns().sort((a, b) => Number(b.active) - Number(a.active));
+  const recent = readHistory(items, 8);
   return {
     generatedAt: Date.now(),
     runs: recent.map((run) => {
       const counts: Record<PanelPhase, number> = { working: 0, resting: 0, done: 0, failed: 0 };
       const missing = !exists(run.repo);
+      const settings = noteOwners(run, ".settings.json");
       const tasks: PanelTask[] = run.tasks.map((t) => {
         const { phase, label } = panelPhase(t);
         const latest = t.attempts.at(-1);
@@ -2212,7 +2266,7 @@ export function panelSnapshot(): PanelSnapshot {
         ];
         const advice = explainTask(t, engineLabel(t.engine));
         const canRetry = !missing && panelRetryable(run, t);
-        const next = pendingPanelSettings(run, t);
+        const next = !settings || settings.has(t.id) ? pendingPanelSettings(run, t) : undefined;
         const pendingSandbox = next && "sandbox" in next ? sandboxVocab(next.sandbox) : sandboxVocab(t.sandbox);
         const nextSettings = next && (next.model !== t.model || next.effort !== t.effort || pendingSandbox !== sandboxVocab(t.sandbox))
           ? { model: next.model, effort: next.effort, sandbox: pendingSandbox }
@@ -2345,7 +2399,7 @@ export async function studyStatus(runId: string) {
 }
 
 export function studyRuns() {
-  return [...runs.values()].filter((r) => r.study && !r.cleaned).sort((a, b) => b.createdAt - a.createdAt).slice(0, 40)
+  return readHistory(knownRuns().filter((r) => r.study), 40).filter((r) => r.study)
     .map((r) => ({ id: r.id, createdAt: r.createdAt, rounds: r.study!.rounds, ready: studyProgress(r).ready }));
 }
 
@@ -2425,12 +2479,9 @@ export async function resumeStudy(runId: string, confirm: boolean) {
 }
 
 async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise<string> {
-  if (!a.tasks?.length) throw new Error("tasks must list at least one task");
+  validateTasks(a);
   if (a.timeoutMin !== undefined && (!Number.isFinite(a.timeoutMin) || a.timeoutMin <= 0)) {
     throw new Error("timeoutMin must be a positive number of minutes");
-  }
-  if (a.maxParallel !== undefined && (!Number.isFinite(a.maxParallel) || a.maxParallel < 1)) {
-    throw new Error("maxParallel must be a positive number");
   }
   const repo = await G.repoRoot(a.repo);
   let run: Run;
@@ -2445,19 +2496,16 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
     const id = newRunId();
     run = {
       id, repo, createdAt: Date.now(), baseSha: "", baseLabel: "", link: [], allowedTools: [],
-      permissionMode: "acceptEdits", maxParallel: 6, tasks: [],
+      permissionMode: "acceptEdits", maxParallel: Math.min(6, GLOBAL_MAX), tasks: [],
     };
   }
   // Validate the task specs before mutating the run or probing for worker binaries, so malformed
   // input fails identically on every machine (a missing dsh/claude must not mask a bad task id).
   const ids = new Set(run.tasks.map((t) => t.id));
   for (const s of a.tasks) {
-    if (!s || typeof s !== "object") throw new Error("Each task must be an object with an id and a prompt");
     if (s.dependsOn?.some(id=>run.tasks.some(t=>t.id===id && t.auditFor))) throw new Error("Final audit is not a data dependency");
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(s.id ?? "")) throw new Error(`Bad task id "${s.id}": use letters, digits, - and _ (max 40).`);
     if (ids.has(s.id)) throw new Error(`Duplicate task id ${s.id}`);
-    if (!s.prompt?.trim()) throw new Error(`Task ${s.id} has no prompt`);
-    validateFileScopes(s.files);
+    if (typeof s.prompt !== "string" || !s.prompt.trim()) throw new Error(`Task ${s.id} has no prompt`);
     for (const e of [s.effort, a.effort]) if (e && !EFFORTS.has(e)) throw new Error(`effort must be one of ${[...EFFORTS].join(", ")}`);
     for (const sb of [s.sandbox, a.sandbox]) if (sb !== undefined && sb !== "on" && sb !== "off") throw new Error(`sandbox must be "on" or "off" (task ${s.id})`);
     ids.add(s.id);
@@ -2516,7 +2564,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
     run.link = normalizedLinks;
   }
   if (a.allowedTools) run.allowedTools = a.allowedTools;
-  if (a.maxParallel !== undefined) run.maxParallel = Math.min(GLOBAL_MAX, Math.floor(a.maxParallel));
+  if (a.maxParallel !== undefined) run.maxParallel = Math.min(GLOBAL_MAX, a.maxParallel);
   // Per-task engines: each task may name its own engine, else the dispatch engine, else the run's
   // recorded default (run.engine, kept for compat), else the machine default. Waves of one run may
   // therefore mix engines; the header and the panel list every distinct engine in the run.
@@ -2534,7 +2582,8 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
   // key, so a mismatched model (e.g. a run-level model meant for another engine) fails the same
   // way everywhere, with that engine's guidance.
   const taskModels = a.tasks.map((s, i) => resolveEngineModel(taskEngines[i], s.model ?? a.model ?? ambientModel(taskEngines[i])));
-  const destinations = a.tasks.map((s, i) => destination(taskEngines[i], taskModels[i], s, [...run.tasks, ...a.tasks]));
+  const allTasks = [...run.tasks, ...a.tasks];
+  const destinations = a.tasks.map((s, i) => destination(taskEngines[i], taskModels[i], s, allTasks));
   for (const d of destinations) {
     if (!d) continue;
     if (d.delivery === "patch" && (a.base !== "head" || run.link.length || run.setup)) {
@@ -2756,12 +2805,24 @@ export async function sessions(a: { runId?: string; limit?: number; offset?: num
   if (!Number.isSafeInteger(limit) || !Number.isSafeInteger(offset) || limit < 1 || limit > 200 || offset < 0) {
     throw new Error("Expected limit 1..200 and nonnegative offset");
   }
-  const source = a.runId ? [await getRun(a.runId)] : [...runs.values()].sort((l, r) => r.createdAt - l.createdAt);
-  const all = source.flatMap((r) => r.tasks.map((t) => ({
+  const source = a.runId ? [history.local(await getRun(a.runId))] : knownRuns();
+  const session = (r: Run, t: Task) => ({
     runId: r.id, taskId: t.id, engine: t.engine, sessionId: t.sessionId, state: t.state, attempts: t.attempts.length,
     createdAt: r.createdAt, cleaned: r.cleaned ?? false, model: t.attempts.at(-1)?.model ?? t.model,
-  })));
-  return { total: all.length, items: all.slice(offset, offset + limit) };
+  });
+  const items: ReturnType<typeof session>[] = [];
+  let total = 0;
+  for (const entry of source) {
+    if (items.length < limit && total + entry.count > offset) {
+      const r = entry.read();
+      if (!r) continue;
+      for (let i = Math.max(0, offset - total); i < r.tasks.length && items.length < limit; i++) {
+        items.push(session(r, r.tasks[i]));
+      }
+      total += r.tasks.length;
+    } else total += entry.count;
+  }
+  return { total, items };
 }
 
 export async function result(a: { runId: string; taskIds?: string[]; includeDiff?: boolean; maxDiffChars?: number }, client?: string): Promise<string> {
