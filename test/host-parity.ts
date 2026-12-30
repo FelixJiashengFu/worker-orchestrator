@@ -19,7 +19,7 @@ function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
 
-function manifest(path: string): { command: string; args: string[]; cwd?: string } {
+function manifest(path: string): { command: string; args: string[]; cwd?: string; env?: Record<string, string> } {
   return JSON.parse(Deno.readTextFileSync(resolve(root, path))).mcpServers.harness;
 }
 
@@ -30,15 +30,15 @@ Deno.test("all seven bundled host command templates start the shared MCP", async
     dsh.includes('args: ["run", "-A", "--no-config", "--quiet", join(root, "server", "main.ts")]'),
     "DSH entry changed",
   );
-  const openCode = JSON.parse(Deno.readTextFileSync(resolve(root, "opencode.json"))).mcp.harness.command;
+  const openCode = JSON.parse(Deno.readTextFileSync(resolve(root, "opencode.json"))).mcp.harness;
   const hosts = [
-    ["OpenCode", { command: openCode[0], args: openCode.slice(1) as string[], cwd: "." }, ""],
+    ["OpenCode", { command: openCode.command[0], args: openCode.command.slice(1) as string[], cwd: ".", env: openCode.environment }, ""],
     ["Claude Code", manifest(".claude-plugin/mcp.json"), "\${CLAUDE_PLUGIN_ROOT}"],
     ["Antigravity", manifest("mcp_config.json"), "\${PLUGIN_ROOT}"],
     ["Codex", codex, ""],
     ["Step Code", manifest("step.plugin.json"), ""],
     ["Qoder", manifest(".qoder-plugin/mcp.json"), "${QODER_PLUGIN_ROOT}"],
-    ["DSH", { command: "deno", args: ["run", "-A", "--no-config", "--quiet", sharedEntry], cwd: undefined }, ""],
+    ["DSH", { command: "deno", args: ["run", "-A", "--no-config", "--quiet", sharedEntry], cwd: undefined, env: {} }, ""],
   ] as const;
   const scratch = Deno.makeTempDirSync({ prefix: "harness-host-parity-" });
   try {
@@ -49,7 +49,10 @@ Deno.test("all seven bundled host command templates start the shared MCP", async
       const child = new Deno.Command(command.command, {
         args,
         cwd,
-        env: { DS_WORKERS_HOME: scratch, DS_WORKERS_PANEL: "0", DENO_NO_UPDATE_CHECK: "1" },
+        env: {
+          DENO_NO_UPDATE_CHECK: "1", DS_WORKERS_PANEL_APP: "0", ...command.env,
+          DS_WORKERS_HOME: scratch, DS_WORKERS_PANEL: "0", DS_WORKERS_HUB: "off",
+        },
         stdin: "piped",
         stdout: "piped",
         stderr: "inherit",
@@ -220,8 +223,10 @@ Deno.test("all seven bundled host command templates start the shared MCP", async
           name + " missing batch review",
         );
         const tools = (replies.get(2) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
+        const app: string[] = tools.filter((tool) => tool === "panel" || tool === "panel_request");
+        assert(app.join() === (name === "Antigravity" ? "panel,panel_request" : ""), name + " panel tools mismatch");
         assert(
-          tools.join() ===
+          tools.filter((tool) => !app.includes(tool)).join() ===
             "acceptance,cancel,cleanup,cloud,compare,compose,dispatch,engines,insights,integrate,land,lessons,math,plan,quota,research,result,retrospective,retry,sessions,sources,status,wait",
           name + " exposes different tools",
         );

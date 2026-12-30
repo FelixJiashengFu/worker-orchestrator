@@ -276,7 +276,7 @@ function parseCustomRaw(raw: string): { text: string; key: string } {
   return { text, key: `${trimmed}:${st.mtime?.getTime() ?? 0}:${st.size}` };
 }
 
-const VALID_FORMATS = new Set<EventFormat>(["claude", "dsh", "muse", "codex", "gemini", "opencode", "plain"]);
+const VALID_FORMATS = new Set<EventFormat>(["claude", "dsh", "muse", "codex", "gemini", "opencode", "stepfun", "plain"]);
 
 function validateCustomSpec(value: unknown, index: number): EngineSpec {
   const bad = (why: string): never => {

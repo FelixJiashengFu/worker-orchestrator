@@ -259,6 +259,8 @@ Deno.test("engine registry: custom engines from DS_WORKERS_CUSTOM_ENGINES", () =
     ok(E.isKnownEngine("aiderx"));
     ok(E.customEngines().some((c) => c.id === "aiderx"));
     eq(E.resolveEngineModel("aiderx", "some-model"), "some-model");
+    Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", spec({ eventFormat: "stepfun" }));
+    eq(E.getEngine("aiderx")?.eventFormat, "stepfun");
     Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", spec({ id: "codex" }));
     throwsSync(() => E.customEngines(), /collides/);
     Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", spec({ id: "badx", kind: "weird" }));

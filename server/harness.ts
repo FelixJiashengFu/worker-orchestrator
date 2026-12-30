@@ -1577,6 +1577,12 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
   const env: Record<string, string> = { ...cleanEnv() };
   if (spec.id === "stepfun") Object.assign(env, stepfunWorkerEnv());
   if (spec.id === "antigravity") env.DS_WORKERS_NESTED = "off";
+  if (spec.id === "gemini") {
+    for (const key of ["GEMINI_API_KEY", "GOOGLE_API_KEY"]) {
+      const value = Deno.env.get(key);
+      if (value) env[key] = value;
+    }
+  }
   if (spec.id === "qoder") Object.assign(env, qoderWorkerEnv());
   if (t.engine === "kimi" && Deno.env.get("KIMI_CODE_API_KEY")) env.KIMI_CODE_API_KEY = Deno.env.get("KIMI_CODE_API_KEY")!;
   if (nestedAllowed()) env.DS_WORKERS_DEPTH = String(workerDepth() + 1);

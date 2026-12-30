@@ -38,7 +38,7 @@ export const ROUTES: Record<string, string[]> = {
   stepfun: ["stepfun", "stepfun-acp"],
   zcode: ["zcode", "zcode-acp"],
 };
-const dsh = "Native DSH plugin: see docs/installation.md#deepseek-harnessdsh";
+const dsh = "DSH uses its native plugin. See docs/installation.md#deepseek-harnessdsh";
 const aliases: Record<string, string> = {
   step: "stepfun",
   mcode: "minimax",

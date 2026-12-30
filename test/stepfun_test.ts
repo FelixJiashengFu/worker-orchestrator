@@ -112,6 +112,7 @@ Deno.test("Step Code dispatch forwards stdin, records edits and restricts the AC
     DS_WORKERS_STEPFUN: Deno.execPath(), DS_WORKERS_STEPFUN_ACP: Deno.execPath(), DS_WORKERS_MODEL: "",
     DS_WORKERS_HUB: "off", DS_WORKERS_NESTED: "off", DS_WORKERS_DEPTH: "0",
     STEP_API_KEY: "fixture-only", STEP_BASE_URL: "https://step.invalid", DEEPSEEK_API_KEY: "never-forward",
+    GEMINI_API_KEY: "not-for-step", GOOGLE_API_KEY: "not-for-step",
   };
   const saved = new Map(Object.keys(env).map((key) => [key, Deno.env.get(key)]));
   for (const [key, value] of Object.entries(env)) Deno.env.set(key, value);
@@ -127,6 +128,7 @@ Deno.test("Step Code dispatch forwards stdin, records edits and restricts the AC
     if (!prompt.includes("stdin-only") || Deno.args.join(" ").includes("stdin-only")) throw Error("prompt");
     if (Deno.env.get("STEP_API_KEY") !== "fixture-only" || Deno.env.get("DEEPSEEK_API_KEY")) throw Error("environment");
     if (Deno.env.get("STEP_BASE_URL") !== "https://step.invalid") throw Error("base URL");
+    if (Deno.env.get("GEMINI_API_KEY") || Deno.env.get("GOOGLE_API_KEY")) throw Error("unrelated provider settings");
     if (flag("--mode") !== "json" || flag("--thinking") !== "off" || flag("--model") !== "test/fixture") throw Error("model");
     if (flag("--tools") !== "read,grep,find,ls,edit,write" || !Deno.args.includes("write=allow")) throw Error("permissions");
     if (Deno.realPathSync(".") !== Deno.realPathSync(flag("--cwd"))) throw Error("cwd");

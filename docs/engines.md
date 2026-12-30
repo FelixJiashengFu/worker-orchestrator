@@ -115,7 +115,7 @@
 | id | 引擎 id：小写字母开头、小写字母数字与 - _ 、最长 40；不能与内置 id 撞名 |
 | label | 展示名（状态表、面板、报错里用） |
 | kind | generic、claude-api 或 [acp](bridge.md#接入-acp) |
-| eventFormat | 事件解析形态：plain / codex / gemini / claude / dsh / muse / opencode；拿不准就用 plain（容错、退出码为准） |
+| eventFormat | 事件解析形态：plain / codex / gemini / claude / dsh / muse / opencode / stepfun；拿不准就用 plain（容错、退出码为准） |
 | promptDelivery | 提示词怎么送：stdin / arg（位置参数）/ prompt-arg（某 flag 的值）/ prompt-file |
 | promptFlag | prompt-arg 时提示词 flag（如 -p）；prompt-file 时文件 flag（默认 --prompt-file），如有 |
 | prefixArgs | 固定前导子命令，如 ["exec"]、["run"] |
