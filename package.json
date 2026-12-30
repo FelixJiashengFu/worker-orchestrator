@@ -1,6 +1,6 @@
 {
   "name": "dsh-parallel-workers",
-  "version": "0.16.1",
+  "version": "0.17.0-rc.1",
   "description": "Coordinate coding and research in Git worktrees. Compare paired experiments, draft reviewed papers and verify integration commits with CI and runtime checks.",
   "type": "module",
   "main": "lib/index.js",
@@ -37,7 +37,7 @@
     "type": "git",
     "url": "git+https://github.com/FelixJiashengFu/worker-orchestrator.git"
   },
-  "keywords": ["dsh", "deepseek-harness", "deepseek", "parallel", "agents", "worktree", "multi-engine", "codex", "gemini", "opencode", "zcode", "kimi", "minimax", "custom-engines", "muse", "claude"],
+  "keywords": ["dsh", "deepseek-harness", "deepseek", "parallel", "agents", "worktree", "multi-engine", "codex", "gemini", "opencode", "qoder", "zcode", "kimi", "minimax", "custom-engines", "muse", "claude"],
   "engines": {
     "dsh": ">=0.2.0-rc.1"
   },

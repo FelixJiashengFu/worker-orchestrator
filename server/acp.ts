@@ -1,6 +1,6 @@
 // ACP v1 client. The worker owns its filesystem and terminal; this client
 // advertises neither capability. Only explicit, local presets may approve tools.
-import { type EngineSpec, requireEngineBinary, workerDepth } from "./engines.ts";
+import { type EngineSpec, qoderWorkerArgs, qoderWorkerEnv, requireEngineBinary, workerDepth } from "./engines.ts";
 import { list, object, type Peer, type Row, RpcError, withPeer } from "./rpc.ts";
 import { cleanEnv, sandboxOn } from "./util.ts";
 
@@ -69,6 +69,7 @@ export async function runAcp(input: Input) {
   const flags = sandboxOn(input.permissionMode, input.sandbox) || input.reportOnly
     ? spec.sandboxOnArgs
     : spec.sandboxOffArgs;
+  const qoder = spec.id === "qoder-acp";
   let sessionId = "";
   let live = false;
   let text = "";
@@ -76,6 +77,7 @@ export async function runAcp(input: Input) {
   let denied = 0;
   const env: Record<string, string> = {
     ...cleanEnv(),
+    ...(qoder ? qoderWorkerEnv() : {}),
     DS_WORKERS_NESTED: "off",
     DS_WORKERS_DEPTH: String(workerDepth() + 1),
   };
@@ -88,7 +90,7 @@ export async function runAcp(input: Input) {
   }
   return await withPeer({
     cmd: requireEngineBinary(spec),
-    args: [...(spec.prefixArgs ?? []), ...(flags ?? [])],
+    args: [...(spec.prefixArgs ?? []), ...(qoder ? qoderWorkerArgs(input.reportOnly) : flags ?? [])],
     cwd,
     env,
     signal,

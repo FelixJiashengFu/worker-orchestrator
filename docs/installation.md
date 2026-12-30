@@ -6,7 +6,7 @@
 
 ## 需要什么
 
-0.16.1 内置[研究工作台](research.md)和[数学研究](mathematics.md)。研究设计与配对计算使用 Deno 和随包提供的 Wasm。数学页按需启动 Node.js 22.19+（22.x）或 24+。实际启动数学成员还需要已登录的 Codex CLI。数学内核随插件交付，无需另装数学插件。
+0.17.0-rc.1 内置[研究工作台](research.md)和[数学研究](mathematics.md)。研究设计与配对计算使用 Deno 和随包提供的 Wasm。数学页按需启动 Node.js 22.19+（22.x）或 24+。实际启动数学成员还需要已登录的 Codex CLI。数学内核随插件交付，无需另装数学插件。
 
 0.11.0 新增[风险调度、经验库与最终验收](workflow.md)。[连接指南](bridge.md)介绍 Hub、额度和云端使用。Hub 和云端会话需要 Deno 2.7+。额度检测按需启用。
 
@@ -18,10 +18,10 @@
 |---|---|
 | `dsh`、`claude` | 两者都走 DeepSeek，需 `DEEPSEEK_API_KEY` |
 | `muse` | 本机 Muse 账户 |
-| `codex`、`gemini`、`opencode`、`zcode`、`kimi` | 对应 CLI 的登录或服务商配置 |
+| `codex`、`gemini`、`opencode`、`zcode`、`kimi`、`qoder`、`qoder-acp` | 对应 CLI 的登录或服务商配置 |
 | `minimax` | Claude Code 可执行文件与 `MINIMAX_API_KEY` |
 
-未指定引擎时，调度器依次尝试 `dsh`、`claude`、`muse`、`codex`、`gemini`、`opencode`、`zcode`、`kimi`。用 `engines` 检查程序路径，再用[引擎指南](engines.md)选择任务模型。找到程序不代表额度可用。
+未指定引擎时，调度器依次尝试 `dsh`、`claude`、`muse`、`codex`、`gemini`、`opencode`、`zcode`、`kimi`、`qoder`。用 `engines` 检查程序路径，再用[引擎指南](engines.md)选择任务模型。找到程序不代表额度可用。
 
 通过宿主的受信配置传递所需环境变量，避免把密钥写进项目、命令历史或提示词。Windows 可用用户环境变量，服务也会查询用户注册表。macOS 图形应用可能读不到终端的 `export`，可从已配置的终端启动宿主。Linux 可使用启动进程的环境。
 
@@ -30,12 +30,38 @@
 | 选择入口 | 如何接入 |
 |---|---|
 | [Codex](#codex) | 插件市场，支持 CLI、App 和 IDE |
+| [Qoder](#qoder) | IDE 导入本地插件，CLI 用 `qoder plugins install .` |
 | [Claude Code](#claude-code) | 插件市场，桌面与 CLI 共用 |
 | [DeepSeek Harness](#deepseek-harnessdsh) | DSH 插件并提供会话级并行开关 |
 | [Antigravity](#antigravity) | 安装本地插件目录或单独配置 MCP |
 | [OpenCode](#opencode) | 项目级 `opencode.json` 或全局配置 |
 
-每个宿主连接同一套 [23 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。Antigravity 可以调度工人，Codex 和 OpenCode 还可以充当工人。
+每个宿主连接同一套 [23 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。Antigravity 可以调度工人，Codex、Qoder 和 OpenCode 还可以充当工人。
+
+### Qoder
+
+**作为主控**。安装 Git 和 Deno 2，确保从 Qoder 启动时也能找到 `deno`。按 [Qoder 官方指南](https://docs.qoder.com/cli/installation)安装 CLI。在本仓库根目录运行以下命令。登录只需在首次使用或登录过期时完成。
+
+```sh
+qoder login
+qoder plugins validate . --strict
+qoder plugins install .
+qoder plugins list
+```
+
+在 [Qoder IDE 的插件设置](https://docs.qoder.com/zh/extensions/plugins)中也可从本地文件夹导入。如果列表已显示启用的 `deepseek-harness`，直接新开会话，避免重复注册同名 MCP。按 [Qoder 插件规范](https://docs.qoder.com/zh/developers/plugins/specification)，清单在 [plugin.json](../.qoder-plugin/plugin.json)，[MCP 配置](../.qoder-plugin/mcp.json) 使用 `${QODER_PLUGIN_ROOT}` 定位服务，超时 62 分钟。CLI 从插件根目录自动发现六个技能。
+
+用以下请求检查主控。也可先运行 `qoder --plugin-dir .` 临时加载，再决定是否安装。预演不会启动工人，主控模型本身可能消耗额度。
+
+> 只用 harness 的 engines 和 plan。看看 qoder 与 qoder-acp 是否可用，再规划一个由 qoder 写 README.md、qoder-acp 独立复核的流程。不要派工或改文件。
+
+**作为工人**。需要单独完成 [Qoder CLI 登录](https://docs.qoder.com/cli/authentication)。执行 `qoder status` 和 `qoder --list-models` 核对账号及可用模型。插件会优先找 Windows 原生入口 `~/.qoder/bin/qodercli/qodercli.exe`，仅安装 IDE 不足以执行工人任务。
+
+- `qoder` 使用标准输入和流式 JSON，支持指定模型、`maxTurns` 和续接。`qoder-acp` 使用 [ACP v1](https://docs.qoder.com/cli/acp)，模型 ID 必须由会话声明。
+- 两个入口默认沿用 Qoder 的模型。若 Auto 被拒绝，可将 `DS_WORKERS_QODER_MODEL` 设为账号已配置的模型 ID。任务中的显式模型优先。自定义模型的显示名称和 ID 可能不同。不要把个人配置或令牌提交到仓库。
+- 工人启用 `--strict-mcp-config`，只加载用户级设置。调研与复核请求 Read、Glob、Grep，写入任务增加 Edit 和 Write。两种权限模式均不开放终端或嵌套派工。工具限制不提供系统级隔离。测试命令可交给调度方的 `verify`。
+
+将[写入与复核示例](../examples/qoder-plan.json)交给 `plan` 即可离线预演。需要真实测试时，在本仓库中运行 `deno run -A --no-config test/qoder-smoke.ts --live`。它会在临时仓库中改一行、独立复核、合并并核对结果，调用两个工人并可能消耗额度。可在 `--live` 后依次指定 CLI 和 ACP 模型 ID。
 
 ### Codex
 
@@ -155,9 +181,9 @@ codex plugin list --marketplace deepseek-harness
 codex mcp get harness
 ```
 
-若已显示 `0.16.1`、`installed, enabled`，且 `harness` 的工作目录为新版缓存，更新就已完成。只在仍未安装或仍指向旧版时使用 `codex plugin add deepseek-harness@deepseek-harness`。Windows 下重复安装同一版本可能因运行中的目录被占用而报缓存备份失败，先核对实际版本与路径。
+若已显示 `0.17.0-rc.1`、`installed, enabled`，且 `harness` 的工作目录为新版缓存，更新就已完成。只在仍未安装或仍指向旧版时使用 `codex plugin add deepseek-harness@deepseek-harness`。Windows 下重复安装同一版本可能因运行中的目录被占用而报缓存备份失败，先核对实际版本与路径。
 
-其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.16.1 started`。确认 `math`、`sources` 和 `research` 都能列出。使用 [Hub](bridge.md#本机-hub) 时，一并重启同版本的服务。
+其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.17.0-rc.1 started`。确认 `math`、`sources` 和 `research` 都能列出。使用 [Hub](bridge.md#本机-hub) 时，一并重启同版本的服务。
 
 以下提示仅做预演，预期先显示两个并行任务，再由一名负责人汇总。
 

@@ -1,0 +1,11 @@
+{
+  "name": "deepseek-harness",
+  "displayName": "Worker Orchestrator",
+  "version": "0.17.0-rc.1",
+  "description": "Plan, dispatch and review parallel coding tasks in isolated Git worktrees from Qoder.",
+  "author": { "name": "Jiasheng Fu" },
+  "repository": "https://github.com/FelixJiashengFu/worker-orchestrator",
+  "license": "MIT",
+  "mcpServers": "./.qoder-plugin/mcp.json",
+  "keywords": ["deepseek", "qoder", "agents", "worktree", "orchestration"]
+}

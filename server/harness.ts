@@ -28,6 +28,8 @@ import {
   maxWorkerDepth,
   nestedAllowed,
   pickDefaultEngine,
+  qoderWorkerArgs,
+  qoderWorkerEnv,
   requireEngineBinary,
   resolveEngineModel,
   workerDepth,
@@ -694,6 +696,8 @@ function systemPrompt(run: Run, t: Task): string {
       ? sandboxOn(run.permissionMode, t.sandbox)
         ? `- You run headless under Muse Code with approvals disabled and its sandbox on, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. If a check cannot run under the sandbox (it restricts paths and network), verify another way (type-check, run the code directly) and say so in your report.${links}`
         : `- You run headless under Muse Code with approvals disabled and its shell sandbox disabled, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. Shell commands run unsandboxed — run your checks yourself, but keep every command inside this worktree.${links}`
+      : t.engine === "qoder" || t.engine === "qoder-acp"
+      ? `- Qoder has ${reportOnly(t) ? "read-only" : "read and edit"} file tools. Do not use a shell, MCP or other agents. Report any checks that require the orchestrator to run commands.${links}`
       : spec?.kind === "acp"
       ? `- Your ACP agent controls its own sandbox. No terminal or filesystem is provided by the client. Stay inside this worktree.${links}`
       : spec?.kind === "generic"
@@ -746,7 +750,8 @@ function parseEvent(line: string): Record<string, any> | null {
   }
 }
 
-// `claude -p --output-format stream-json`
+// Qoder shares the Claude stream envelope. Its result can signal failure by
+// subtype alone. https://docs.qoder.com/cli/sdk/references-typescript
 function onClaudeEvent(t: Task, a: Attempt, line: string) {
   const e = parseEvent(line);
   if (!e) return;
@@ -766,8 +771,10 @@ function onClaudeEvent(t: Task, a: Attempt, line: string) {
       } else if (c.type === "text" && c.text?.trim()) t.progress.lastText = c.text.trim().replace(/\s+/g, " ").slice(0, 160);
     }
   } else if (e.type === "result") {
-    a.resultText = e.result ?? "";
-    a.isError = !!e.is_error;
+    const qoder = t.engine === "qoder";
+    const errors = qoder && Array.isArray(e.errors) ? e.errors.filter((v: unknown) => typeof v === "string").join("\n") : "";
+    a.resultText = qoder ? (typeof e.result === "string" && e.result ? e.result : redact(errors)) : e.result ?? "";
+    a.isError = !!e.is_error || (qoder && e.subtype !== "success");
     a.subtype = e.subtype;
     a.turns = e.num_turns;
     a.usage = {
@@ -1515,6 +1522,10 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
   if (t.model && spec.modelFlag) args.push(spec.modelFlag, t.model);
   if (spec.jsonFlag) args.push(spec.jsonFlag, ...(spec.jsonFlagValue !== undefined ? [spec.jsonFlagValue] : []));
   if (spec.alwaysArgs?.length) args.push(...spec.alwaysArgs);
+  if (spec.id === "qoder") {
+    args.push(...qoderWorkerArgs(reportOnly(t)));
+    if (t.maxTurns) args.push("--max-turns", String(t.maxTurns));
+  }
   const sandboxArgs = reportOnly(t) && spec.id === "codex"
     ? ["-s", "read-only", "--skip-git-repo-check"]
     : sandboxOn(run.permissionMode, t.sandbox) ? spec.sandboxOnArgs : spec.sandboxOffArgs;
@@ -1556,6 +1567,7 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
       break;
   }
   const env: Record<string, string> = { ...cleanEnv() };
+  if (spec.id === "qoder") Object.assign(env, qoderWorkerEnv());
   if (t.engine === "kimi" && Deno.env.get("KIMI_CODE_API_KEY")) env.KIMI_CODE_API_KEY = Deno.env.get("KIMI_CODE_API_KEY")!;
   if (nestedAllowed()) env.DS_WORKERS_DEPTH = String(workerDepth() + 1);
   return {
@@ -1907,6 +1919,13 @@ async function runWorker(run: Run, t: Task) {
   }
   a.endedAt = Date.now();
   a.exitCode = status.code;
+  if (t.engine === "qoder" && a.isError === undefined) {
+    a.isError = true;
+    a.subtype = "missing Qoder result";
+    a.resultText = /not logged in|please run \/login/i.test(errors.wholeLines())
+      ? "Not logged in. Run qoder login in a terminal, then retry."
+      : "Qoder exited without a final stream-json result. Inspect the worker stderr before retrying.";
+  }
   if (status.code !== 0 || a.isError) {
     a.stderr = tailText(redact(errors.wholeLines()), 6, 600) || undefined; // hide first, then shorten
   }
@@ -2641,9 +2660,9 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
   ensureDir(runDir(run.id));
   if ((a.maxTurns || a.tasks.some((s) => s.maxTurns)) && taskEngines.some((e) => {
     const k = getEngine(e)!.kind;
-    return k !== "claude" && k !== "muse" && k !== "claude-api";
+    return k !== "claude" && k !== "muse" && k !== "claude-api" && e !== "qoder";
   })) {
-    warnings.push("maxTurns applies only to the claude, muse and claude-api engines; workers on other engines ignore it (timeoutMin still applies).");
+    warnings.push("maxTurns applies only to the claude, muse, qoder and claude-api engines; workers on other engines ignore it (timeoutMin still applies).");
   }
   if (a.allowedTools?.length && taskEngines.some((e) => {
     const k = getEngine(e)!.kind;

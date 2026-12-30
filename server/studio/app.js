@@ -69,6 +69,8 @@ const names = {
   claude: "Claude",
   gemini: "Gemini",
   opencode: "OpenCode",
+  qoder: "Qoder",
+  "qoder-acp": "Qoder (ACP)",
   zcode: "ZCode",
   kimi: "Kimi",
   minimax: "MiniMax",

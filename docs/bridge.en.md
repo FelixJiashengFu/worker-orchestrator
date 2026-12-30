@@ -2,18 +2,24 @@
 
 [Home](../README.en.md) · [中文完整说明](bridge.md)
 
-Use Deno 2.7 or newer for Hub and cloud file locks, Git 2.38 or later and an initialized Git repository. All five hosts expose the same 23 tools. Start a new host session after upgrading. The following checks do not make model calls.
+Use Deno 2.7 or newer for Hub and cloud file locks, Git 2.38 or later and an initialized Git repository. All six hosts expose the same 23 tools. Start a new host session after upgrading. The following checks do not make model calls.
 
 | Tool | Example arguments | Expected result |
 |---|---|---|
 | `plan` | [ACP sample](../examples/acp-plan.json) | Two independent investigations and a comparison |
-| `engines` | `{}` | 9 local CLI entries, 10 ACP presets, 2 cloud connectors and any custom engines |
+| `engines` | `{}` | 10 local CLI entries, 11 ACP presets, 2 cloud connectors and any custom engines |
 | `quota` | `{"engines":["codex","muse"]}` | Provider observations, reset times and availability |
 | `sessions` | `{"limit":5}` | Run and task IDs, session IDs, engines and states |
 
+## Qoder
+
+Install the [native CLI](https://docs.qoder.com/cli/installation), then run `qoder login` and `qoder plugins install .` from this checkout. Start a new session and ask the harness to run `plan` on [this example](../examples/qoder-plan.json) without dispatch. The [plugin manifest](../.qoder-plugin/plugin.json) loads skills and the shared stdio server. Import the folder in Qoder IDE to install it separately if needed.
+
+Use `qoder` for headless editing or `qoder-acp` for ACP v1. Set `DS_WORKERS_QODER` to the CLI path if needed. `DS_WORKERS_QODER_ACP` overrides it for ACP. To pin both workers to a model your account can use, set `DS_WORKERS_QODER_MODEL` to its ID. An explicit task model takes precedence. Use `qoder --list-models` to check availability. CLI sign-in does not guarantee access to Auto. Report-only tasks request file reading tools, writers also get Edit and Write. Both disable nested MCP servers and omit shell tools. The worktree is not an OS sandbox.
+
 ## ACP v1
 
-Install and authenticate the relevant CLI first. The presets are `muse-acp`, `claude-acp`, `opencode-acp`, `kimi-acp`, `cursor-acp`, `devin-acp`, `dsh-acp`, `minimax-acp`, `zcode-acp` and `grok-acp`. Use `DS_WORKERS_MUSE_ACP` and equivalent uppercase names to override executable paths. To add a custom agent, set `DS_WORKERS_CUSTOM_ENGINES` to a JSON array or a file containing one.
+Install and authenticate the relevant CLI first. The presets are `muse-acp`, `claude-acp`, `opencode-acp`, `qoder-acp`, `kimi-acp`, `cursor-acp`, `devin-acp`, `dsh-acp`, `minimax-acp`, `zcode-acp` and `grok-acp`. Use `DS_WORKERS_MUSE_ACP` and equivalent uppercase names to override executable paths. To add a custom agent, set `DS_WORKERS_CUSTOM_ENGINES` to a JSON array or a file containing one.
 
 ```json
 [{"id":"editor-acp","kind":"acp","label":"Editor","bin":"my-agent","prefixArgs":["acp"],"permissionPolicy":"deny"}]

@@ -1,0 +1,21 @@
+{
+  "requireReview": true,
+  "strictScope": true,
+  "tasks": [
+    {
+      "id": "edit",
+      "engine": "qoder",
+      "model": "",
+      "prompt": "Add a single sentence describing the project to README.md. Leave the existing content intact.",
+      "files": ["README.md"]
+    },
+    {
+      "id": "audit",
+      "engine": "qoder-acp",
+      "model": "",
+      "role": "review",
+      "dependsOn": ["edit"],
+      "prompt": "Check the README change against the request. Report the evidence and finish with VERDICT: PASS or VERDICT: REVISE."
+    }
+  ]
+}

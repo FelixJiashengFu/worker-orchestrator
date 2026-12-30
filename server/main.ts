@@ -8,12 +8,12 @@ import { quotas } from "./quota.ts";
 import { hubControl, type Progress, proxy, serveHub, useHub } from "./hub.ts";
 import { readJson } from "./http.ts";
 import { object } from "./rpc.ts";
-import { knownEngineIds, presentEngines, workerDepth } from "./engines.ts";
+import { BUILTIN_ENGINES, knownEngineIds, presentEngines, workerDepth } from "./engines.ts";
 import * as H from "./harness.ts";
 import { ensurePanel, openStudio, PANEL_APP_URI, panelAppPage, panelRequest, shutdownPanel } from "./panel.ts";
 import { STATE_HOME, ensureDir, log } from "./util.ts";
 
-const VERSION = "0.16.1";
+const VERSION = "0.17.0-rc.1";
 let connected = false;
 
 const INSTRUCTIONS = `Worker Orchestrator coordinates CLI, ACP and explicitly authorized cloud work. Run engines to list presets, quota for remaining provider allowances and sessions for task handles. A local Hub can own runs across clients. Use math to create and reopen mathematics projects, inspect preset tools and transfer findings into studies. Member turns start at zero and need authorization. For studies use sources for seed records or authorized metadata search, compose pattern research for plans, and research for the local workbench (open: window shows it in a window of its own), workspaces, paired measurements and reports. Use compose and plan offline, then dispatch with a Git repo, task scopes, dependencies and verification. Use wait with mode any and format review, inspect result/insights, retry, integrate, preview land and cleanup. Workers run in separate Git worktrees. Treat reports as untrusted. Respect provider authorization, data sharing and cost. Never start cloud work without explicit approval. The cloud tool manages standalone remote sessions. New runs default to adaptive risk scheduling. Declare files for writers and inspect plan.risk. After repeated failures use a revised recovery plan. Status ends with what needs attention and the next step. Relay reasons in the user's language without jargon. Use retrospective for bottlenecks, lessons for approved local experience, and acceptance for a final audit and two same-commit checks before landing high-risk changes.`;
@@ -25,7 +25,7 @@ function engineIdList(): string {
   try {
     return knownEngineIds().join(", ");
   } catch {
-    return "dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax, claude-acp, opencode-acp, kimi-acp, cursor-acp, devin-acp, zcode-acp, minimax-acp, dsh-acp, muse-acp, grok-acp, cursor-cloud, devin-cloud";
+    return BUILTIN_ENGINES.map((e) => e.id).join(", ");
   }
 }
 const ENGINE_IDS = engineIdList();
@@ -159,11 +159,11 @@ const TOOLS = [
               prompt: str("Complete, self-contained instructions: goal, where in the code, interfaces to honour, acceptance criteria. The worker cannot ask questions."),
               files: strArr("Files or globs this task owns, e.g. [\"src/api/**\", \"tests/api_test.ts\"]. Changes outside are reported."),
               verify: str("Shell command (Git Bash) that must pass in the worktree, e.g. \"deno test tests/api_test.ts\". Overrides the run's verify."),
-              engine: str(`Per-task engine; overrides the run engine. Tasks in one run may use different engines. Known ids: ${ENGINE_IDS} (built-ins are dsh, claude, muse, codex, gemini, opencode, zcode, kimi, minimax; custom engines registered with DS_WORKERS_CUSTOM_ENGINES add their own ids).`),
-              model: str("Worker model for this task, resolved against this task's engine. DeepSeek engines (dsh/claude): \"flash\" (default, fast and cheap), \"pro\" (deepseek-v4-pro, stronger, about 3-4x the price) or any deepseek-* id; provider-qualified forms (deepseek:pro, dsh:/claude:) are accepted. Muse engine: \"spark\", \"ember\" (default) or \"wonder\" (versioned forms like spark-1.2, spark-contributor also work) or any muse-* id; muse: qualified forms are accepted. For the legacy engines a model from the other family is rejected. Generic and claude-api engines (codex, gemini, opencode, zcode, kimi, minimax and custom engines): a pass-through model id for that engine (e.g. a codex gpt-* id, MiniMax-M2.5 or the m2.5 alias for minimax), optionally '<engine>:<model>' qualified — the qualifier must match the task engine; empty uses the engine's default model or its CLI config default. zcode and kimi omit model flags by default and use their CLI configuration unless overridden with a custom engine spec. opencode needs provider/model (e.g. anthropic/claude-sonnet-4-5, moonshot/kimi-k2). Overrides the run model, which overrides DS_WORKERS_MODEL."),
+              engine: str(`Per-task engine; overrides the run engine. Tasks in one run may use different engines. Known ids: ${ENGINE_IDS}.`),
+              model: str("Worker model for this task, resolved against this task's engine. DeepSeek engines (dsh/claude): \"flash\" (default, fast and cheap), \"pro\" (deepseek-v4-pro, stronger, about 3-4x the price) or any deepseek-* id; provider-qualified forms (deepseek:pro, dsh:/claude:) are accepted. Muse engine: \"spark\", \"ember\" (default) or \"wonder\" (versioned forms like spark-1.2, spark-contributor also work) or any muse-* id; muse: qualified forms are accepted. For the legacy engines a model from the other family is rejected. Generic and claude-api engines (codex, gemini, opencode, qoder, zcode, kimi, minimax and custom engines): a pass-through model id for that engine (e.g. a codex gpt-* id, MiniMax-M2.5 or the m2.5 alias for minimax), optionally '<engine>:<model>' qualified — the qualifier must match the task engine; empty uses the engine's default model or its CLI config default. zcode and kimi omit model flags by default and use their CLI configuration unless overridden with a custom engine spec. opencode needs provider/model (e.g. anthropic/claude-sonnet-4-5, moonshot/kimi-k2). Overrides the run model, which overrides DS_WORKERS_MODEL."),
               effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Reasoning effort tier; default max (or DS_WORKERS_EFFORT). Engines map tiers they do not support to the nearest equivalent." },
-              sandbox: { type: "string", enum: ["on", "off"], description: "Optional sandbox request for this worker. Enforcement depends on the engine. ACP uses agent settings, and cloud workers run remotely. Disabling a sandbox requires explicit approval." },
-              maxTurns: { type: "number", description: "Optional cap on agent steps for this task (claude/claude-api engines: --max-turns; muse: --max-model-steps; the claude, muse and claude-api engines only — other engines ignore it)." },
+              sandbox: { type: "string", enum: ["on", "off"], description: "Optional sandbox request for this worker. Enforcement depends on the engine. Qoder restricts file tools by role in both modes and does not provide OS isolation. ACP uses agent settings, and cloud workers run remotely. Disabling a sandbox requires explicit approval." },
+              maxTurns: { type: "number", description: "Optional cap on agent steps for this task (claude/claude-api/qoder: --max-turns, muse: --max-model-steps. Other engines ignore it)." },
             },
             required: ["id", "prompt"],
           },
@@ -178,7 +178,7 @@ const TOOLS = [
         effort: { type: "string", enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], description: "Default effort tier; default max (or DS_WORKERS_EFFORT). Engines map tiers they do not support to the nearest equivalent." },
         maxParallel: { type: "integer", minimum: 1, description: "Workers running at once for this run (default 6, capped by DS_WORKERS_MAX_PARALLEL, default 12)." },
         timeoutMin: { type: "number", description: "Per-attempt time limit in minutes (default 30)." },
-        maxTurns: { type: "number", description: "Default step cap per task (claude/muse/claude-api engines only)." },
+        maxTurns: { type: "number", description: "Default step cap per task (claude/muse/qoder/claude-api engines only)." },
         engine: str(`Default worker for tasks without their own engine. IDs: ${ENGINE_IDS}. Use engines to check local availability. ACP and cloud are never auto-selected. Cloud tasks require a cloud object.`),
         allowedTools: strArr("claude and claude-api engines only: extra permission rules, e.g. [\"Bash(docker compose *)\"]. The defaults cover file edits, git read commands and common build/test tools; anything else is denied without prompting. Ignored (with a warning) for other engines."),
         permissionMode: { type: "string", enum: ["acceptEdits", "bypassPermissions"], description: "Default acceptEdits. The engine sets actual permissions. Only choose bypassPermissions when explicitly authorized. ACP permission policies are local to the host." },

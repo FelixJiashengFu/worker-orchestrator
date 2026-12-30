@@ -56,6 +56,7 @@ cargo run --locked -- plan < skills/harness-replicate/assets/calibration.json
 ## 宿主怎样发现技能
 
 - [Codex](https://developers.openai.com/plugins/build/plugins) 和 [Antigravity](https://antigravity.google/docs/plugins/) 的清单指向根目录 `skills/`。[Claude Code](https://code.claude.com/docs/en/plugins/manifest-reference) 默认扫描该目录，可使用 `/deepseek-harness:harness-design`。DSH 由 [lib/index.js](../lib/index.js) 注册自定义技能目录。
+- [Qoder](installation.md#qoder) 的插件会自动发现根目录 `skills/`，可用 `qoder skills list` 检查六个技能。
 - [OpenCode](https://opencode.ai/docs/skills/) 可直接让助手阅读对应的 `skills/<名称>/SKILL.md`。如需自动发现，可将选定的整个技能子目录复制到项目 `.agents/skills/`，保留附带的 `assets/` 和 `scripts/`。只注册 MCP 服务无法保证宿主发现技能。
 - 批量生成复核的[脚本](../skills/harness-review/scripts/attach-review.ts)可独立测试。执行 `deno test --no-config skills/harness-review/scripts/attach-review_test.ts` 即可。
 

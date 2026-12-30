@@ -1,6 +1,6 @@
 # Worker Orchestrator
 
-[English](README.en.md) · [安装](#快速开始) · [工作流程](#工作流程) · [工人面板](#工人面板) · [工具手册](docs/reference.md) · [v0.16.1](CHANGELOG.md)
+[English](README.en.md) · [安装](#快速开始) · [工作流程](#工作流程) · [工人面板](#工人面板) · [工具手册](docs/reference.md) · [v0.17.0-rc.1](CHANGELOG.md)
 
 **调度与工人**把编程协作、科研任务和数学研究放在同一个本机工作台里。你可以从一个问题、一张数据表或现有 Git 项目开始。工人在独立工作树里执行任务，复核结果与实际提交和尝试次数对应。
 
@@ -16,7 +16,9 @@ codex plugin add deepseek-harness@deepseek-harness
 codex mcp get harness
 ```
 
-[升级已有插件](docs/installation.md#更新与验收) · [Claude Code](docs/installation.md#claude-code) · [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) · [Antigravity](docs/installation.md#antigravity) · [OpenCode](docs/installation.md#opencode)
+[升级已有插件](docs/installation.md#更新与验收) · [Qoder](docs/installation.md#qoder) · [Claude Code](docs/installation.md#claude-code) · [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) · [Antigravity](docs/installation.md#antigravity) · [OpenCode](docs/installation.md#opencode)
+
+在 Qoder 中当主控，可从仓库根目录运行 `qoder plugins install .`，然后新开会话。要让 Qoder 当工人，先运行 `qoder login`，再选择 `qoder` 或 `qoder-acp`。[写入与复核示例](examples/qoder-plan.json)可以交给 `plan` 离线预演。
 
 在插件仓库打开一个新会话，先试一次[离线预演](examples/csv-plan.json)。这一步无需登录工人账号，也不会调用模型。
 
@@ -120,7 +122,7 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 
 ## 连接与开发
 
-五种宿主共用 [23 个 MCP 工具](docs/reference.md#工具)，可接入 [9 种本地 CLI](docs/engines.md)、[10 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
+六种宿主共用 [23 个 MCP 工具](docs/reference.md#工具)，可接入 [10 种本地 CLI](docs/engines.md)、[11 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
 
 - 用 `sessions` 查本机任务。`quota` 按需访问已登录服务商，`unknown` 表示未取得可靠读数。
 - 多个窗口需要共享运行时，在插件根目录运行 `deno task hub`，再打开新会话。Hub 和云端会话需要 Deno 2.7+。可先预演 [ACP 示例](examples/acp-plan.json)。
@@ -129,7 +131,7 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 <details>
 <summary>查看宿主、调度内核和执行引擎的关系</summary>
 
-![五种宿主连接到 Deno MCP 服务。Rust 和 Wasm 负责调度与验收规则，Deno 管理执行引擎、Git 工作树和面板。](docs/images/orchestration.svg)
+![六种宿主连接到 Deno MCP 服务。Rust 和 Wasm 负责调度与验收规则，Deno 管理执行引擎、Git 工作树和面板。](docs/images/orchestration.svg)
 
 原生 CLI 的 `plan` 只报告内核根据风险推断的检查。MCP 插件还会合并显式的 `requireAcceptance` 和 `strictScope`。核对示例的最终要求时，请查看插件返回的 `risk` 和 `warnings`。
 

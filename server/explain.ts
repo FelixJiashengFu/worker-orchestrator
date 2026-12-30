@@ -48,6 +48,14 @@ const CAUSES: [string, RegExp, (engine: string) => [[string, string], [string, s
     ],
   ],
   [
+    "qoder-model",
+    /\b403\b.{0,160}qoder\.com\/pricing/i,
+    () => [
+      ["Qoder 拒绝了当前模型的请求", "用 qoder --list-models 核对可用模型，明确选择有权限的模型后重试。若仍被拒绝，请检查套餐或额度。"],
+      ["Qoder denied access to the requested model", "check qoder --list-models and retry with an available model. Check plan access or credits if the error persists."],
+    ],
+  ],
+  [
     "quota",
     /usage limit|rate.?limit|too many requests|\b429\b|quota|insufficient[ _](?:balance|credit|quota|funds)|out of credits|billing/i,
     (e) => [
