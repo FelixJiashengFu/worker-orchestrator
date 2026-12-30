@@ -203,8 +203,9 @@ Deno.test("worker model resolution across engines", () => {
 Deno.test("engine registry: builtin ids, lookup and families", () => {
   eq(
     E.BUILTIN_ENGINES.map((e) => e.id).sort(),
-    ["claude", "claude-acp", "codex", "cursor-acp", "cursor-cloud", "devin-acp", "devin-cloud", "dsh", "dsh-acp", "gemini", "grok-acp",
-      "kimi", "kimi-acp", "minimax", "minimax-acp", "muse", "muse-acp", "opencode", "opencode-acp", "qoder", "qoder-acp", "zcode", "zcode-acp"],
+    ["antigravity", "antigravity-acp", "claude", "claude-acp", "codex", "cursor-acp", "cursor-cloud", "devin-acp", "devin-cloud",
+      "dsh", "dsh-acp", "gemini", "grok-acp", "kimi", "kimi-acp", "minimax", "minimax-acp", "muse", "muse-acp",
+      "opencode", "opencode-acp", "qoder", "qoder-acp", "stepfun", "stepfun-acp", "zcode", "zcode-acp"],
   );
   eq(E.getEngine("codex")?.label, "Codex CLI");
   eq(E.getEngine("nope"), undefined);
@@ -668,6 +669,11 @@ Deno.test("host plugin manifests stay parseable and version-aligned", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const read = (rel: string) => Deno.readTextFileSync(`${root}/${rel}`);
   const pkg = JSON.parse(read("package.json")) as { version: string };
+  const step = JSON.parse(read("step.plugin.json"));
+  eq(step.version, pkg.version, "Step Code plugin version");
+  eq(step.id, "deepseek-harness");
+  eq(step.skills, ["skills"]);
+  eq(step.mcpServers.harness.cwd, ".");
   const claude = JSON.parse(read(".claude-plugin/plugin.json")) as { version: string };
   const qoder = JSON.parse(read(".qoder-plugin/plugin.json"));
   eq(qoder.version, pkg.version, "Qoder plugin version");

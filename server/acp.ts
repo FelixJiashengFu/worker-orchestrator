@@ -3,6 +3,7 @@
 import { type EngineSpec, qoderWorkerArgs, qoderWorkerEnv, requireEngineBinary, workerDepth } from "./engines.ts";
 import { list, object, type Peer, type Row, RpcError, withPeer } from "./rpc.ts";
 import { cleanEnv, sandboxOn } from "./util.ts";
+import { stepfunAcpModel, stepfunWorkerArgs, stepfunWorkerEnv } from "./stepfun.ts";
 
 interface Input {
   spec: EngineSpec;
@@ -42,8 +43,9 @@ async function configure(peer: Peer, sessionId: string, info: Row, input: Input)
   const legacy = object(info.models);
   let observed = model?.currentValue ?? legacy.currentModelId;
   if (input.model) {
-    if (model) await select(model, input.model);
-    else if (observed !== input.model) {
+    if (model) {
+      await select(model, input.spec.id === "stepfun-acp" ? stepfunAcpModel(input.model, optionValues(model)) : input.model);
+    } else if (observed !== input.model) {
       if (!list(legacy.availableModels).some((v) => v.modelId === input.model)) {
         throw new Error("ACP worker does not advertise the requested model. Omit model for its default.");
       }
@@ -69,7 +71,8 @@ export async function runAcp(input: Input) {
   const flags = sandboxOn(input.permissionMode, input.sandbox) || input.reportOnly
     ? spec.sandboxOnArgs
     : spec.sandboxOffArgs;
-  const qoder = spec.id === "qoder-acp";
+  const workerFlags = spec.id === "qoder-acp" ? qoderWorkerArgs(input.reportOnly)
+    : spec.id === "stepfun-acp" ? stepfunWorkerArgs(input.reportOnly) : flags ?? [];
   let sessionId = "";
   let live = false;
   let text = "";
@@ -77,7 +80,8 @@ export async function runAcp(input: Input) {
   let denied = 0;
   const env: Record<string, string> = {
     ...cleanEnv(),
-    ...(qoder ? qoderWorkerEnv() : {}),
+    ...(spec.id === "qoder-acp" ? qoderWorkerEnv() : {}),
+    ...(spec.id === "stepfun-acp" ? stepfunWorkerEnv() : {}),
     DS_WORKERS_NESTED: "off",
     DS_WORKERS_DEPTH: String(workerDepth() + 1),
   };
@@ -90,7 +94,7 @@ export async function runAcp(input: Input) {
   }
   return await withPeer({
     cmd: requireEngineBinary(spec),
-    args: [...(spec.prefixArgs ?? []), ...(qoder ? qoderWorkerArgs(input.reportOnly) : flags ?? [])],
+    args: [...(spec.prefixArgs ?? []), ...workerFlags],
     cwd,
     env,
     signal,

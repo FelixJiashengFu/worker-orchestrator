@@ -1,0 +1,22 @@
+{
+  "strictScope": true,
+  "requireReview": true,
+  "tasks": [
+    {
+      "id": "edit",
+      "engine": "stepfun",
+      "model": "",
+      "effort": "low",
+      "files": ["README.md"],
+      "prompt": "Append one sentence explaining the project's purpose to README.md. Preserve the existing text."
+    },
+    {
+      "id": "audit",
+      "engine": "antigravity-acp",
+      "role": "review",
+      "model": "",
+      "dependsOn": ["edit"],
+      "prompt": "Compare the new README with the original and check the scope. Include evidence and end with VERDICT: PASS or VERDICT: REVISE."
+    }
+  ]
+}

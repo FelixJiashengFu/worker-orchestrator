@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "调度与工人 (dsh-parallel-workers)",
-    "description": "把可拆分的大任务或科研工作交给多个引擎的工人（DSH、Claude、Muse、Codex、Gemini、OpenCode、Qoder、ZCode、Kimi、MiniMax、ACP 或自定义引擎）在独立 Git worktree 中并行完成，支持配对实验、复核验收与统一落地。需要 Deno 和 git。"
+    "description": "把可拆分的大任务或科研工作交给多个引擎的工人（DSH、Claude、Muse、Codex、Gemini、OpenCode、Step Code、Antigravity、Qoder、ZCode、Kimi、MiniMax、ACP 或自定义引擎）在独立 Git worktree 中并行完成，支持配对实验、复核验收与统一落地。需要 Deno 和 git。"
   }
 }

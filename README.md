@@ -1,12 +1,16 @@
 # Worker Orchestrator
 
-[English](README.en.md) · [安装](#快速开始) · [工作流程](#工作流程) · [工人面板](#工人面板) · [工具手册](docs/reference.md) · [v0.17.0-rc.1](CHANGELOG.md)
+[English](README.en.md) · [安装](#快速开始) · [工作流程](#工作流程) · [工人面板](#工人面板) · [工具手册](docs/reference.md) · [v0.17.0](CHANGELOG.md)
 
 **调度与工人**把编程协作、科研任务和数学研究放在同一个本机工作台里。你可以从一个问题、一张数据表或现有 Git 项目开始。工人在独立工作树里执行任务，复核结果与实际提交和尝试次数对应。
 
 [研究工作台](docs/research.md) · [数学研究](docs/mathematics.md) · [离线实验样例](examples/research-evidence.json) · [编程协作](#工作流程)
 
 ## 快速开始
+
+[主控与工人对照表](docs/hosts.md)列出 15 种本地接入方式。Step Code、Qoder 和 Antigravity 均可发起任务，也能接收其他主控派发的任务。先在仓库根目录运行 `deno task host --list`。运行 `deno task host stepfun --check` 可生成 Step Code 配置，并在本地预演，不调用模型。
+
+[Step Code 安装说明](docs/installation.md#step-code) · [Step Code 写入、Antigravity 复核样例](examples/stepfun-plan.json)
 
 首次在 Codex 安装，准备好 Git 2.38+、[Deno 2](https://deno.com/) 和本仓库的读取权限。插件已包含 Wasm，无需安装 Rust。在 PowerShell 或 Bash 中逐行执行。
 
@@ -122,7 +126,7 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 
 ## 连接与开发
 
-六种宿主共用 [23 个 MCP 工具](docs/reference.md#工具)，可接入 [10 种本地 CLI](docs/engines.md)、[11 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
+[15 个本地主控入口](docs/hosts.md)共用 [23 个 MCP 工具](docs/reference.md#工具)，可接入 [12 种本地 CLI](docs/engines.md)、[13 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
 
 - 用 `sessions` 查本机任务。`quota` 按需访问已登录服务商，`unknown` 表示未取得可靠读数。
 - 多个窗口需要共享运行时，在插件根目录运行 `deno task hub`，再打开新会话。Hub 和云端会话需要 Deno 2.7+。可先预演 [ACP 示例](examples/acp-plan.json)。
@@ -131,7 +135,7 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 <details>
 <summary>查看宿主、调度内核和执行引擎的关系</summary>
 
-![六种宿主连接到 Deno MCP 服务。Rust 和 Wasm 负责调度与验收规则，Deno 管理执行引擎、Git 工作树和面板。](docs/images/orchestration.svg)
+![本地主控连接到 Deno MCP 服务。Rust 和 Wasm 负责调度与验收规则，Deno 管理执行引擎、Git 工作树和面板。](docs/images/orchestration.svg)
 
 原生 CLI 的 `plan` 只报告内核根据风险推断的检查。MCP 插件还会合并显式的 `requireAcceptance` 和 `strictScope`。核对示例的最终要求时，请查看插件返回的 `risk` 和 `warnings`。
 

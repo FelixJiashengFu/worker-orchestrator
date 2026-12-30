@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { type AcceptanceInput, type Evidence, assertUnchanged, decision, runChecks, validateChecks } from "./acceptance.ts";
 import { runAcp } from "./acp.ts";
+import { agyInput, agyParser, agyWorkerArgs } from "./antigravity.ts";
+import { stepfunParser, stepfunWorkerArgs, stepfunWorkerEnv } from "./stepfun.ts";
 import { mathActive, shutdownMath } from "./mathematics.ts";
 import { cancelCloud, type CloudTask, cloudProvider, followCloud, pollCloud, startCloud, validateCloud, type Ticket } from "./cloud.ts";
 import { applyCloudPatch, checkPatchBase, cloudPrompt, destination } from "./cloud-task.ts";
@@ -698,6 +700,8 @@ function systemPrompt(run: Run, t: Task): string {
         : `- You run headless under Muse Code with approvals disabled and its shell sandbox disabled, gated to this worktree; web tools and delegation are disabled, so work only with local files and commands. Shell commands run unsandboxed — run your checks yourself, but keep every command inside this worktree.${links}`
       : t.engine === "qoder" || t.engine === "qoder-acp"
       ? `- Qoder has ${reportOnly(t) ? "read-only" : "read and edit"} file tools. Do not use a shell, MCP or other agents. Report any checks that require the orchestrator to run commands.${links}`
+      : t.engine === "stepfun" || t.engine === "antigravity"
+      ? `- Use only the file tools available in this worktree. Do not request extra permissions or delegate work. Report any checks the orchestrator needs to run.${links}`
       : spec?.kind === "acp"
       ? `- Your ACP agent controls its own sandbox. No terminal or filesystem is provided by the client. Stay inside this worktree.${links}`
       : spec?.kind === "generic"
@@ -1475,6 +1479,8 @@ function claudeApiLaunch(run: Run, t: Task, a: Attempt, resume: boolean): Launch
 
 function parserFor(format: EngineSpec["eventFormat"], t: Task, a: Attempt): (line: string) => void {
   switch (format) {
+    case "stepfun":
+      return stepfunParser(t, a);
     case "codex":
       return (l) => onCodexEvent(t, a, l);
     case "gemini":
@@ -1522,6 +1528,8 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
   if (t.model && spec.modelFlag) args.push(spec.modelFlag, t.model);
   if (spec.jsonFlag) args.push(spec.jsonFlag, ...(spec.jsonFlagValue !== undefined ? [spec.jsonFlagValue] : []));
   if (spec.alwaysArgs?.length) args.push(...spec.alwaysArgs);
+  if (spec.id === "stepfun") args.push(...stepfunWorkerArgs(reportOnly(t)));
+  if (spec.id === "antigravity") args.push(...agyWorkerArgs(reportOnly(t)));
   if (spec.id === "qoder") {
     args.push(...qoderWorkerArgs(reportOnly(t)));
     if (t.maxTurns) args.push("--max-turns", String(t.maxTurns));
@@ -1563,10 +1571,12 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
     }
     case "stdin":
     default:
-      stdinText = promptText;
+      stdinText = spec.id === "antigravity" ? agyInput(promptText) : promptText;
       break;
   }
   const env: Record<string, string> = { ...cleanEnv() };
+  if (spec.id === "stepfun") Object.assign(env, stepfunWorkerEnv());
+  if (spec.id === "antigravity") env.DS_WORKERS_NESTED = "off";
   if (spec.id === "qoder") Object.assign(env, qoderWorkerEnv());
   if (t.engine === "kimi" && Deno.env.get("KIMI_CODE_API_KEY")) env.KIMI_CODE_API_KEY = Deno.env.get("KIMI_CODE_API_KEY")!;
   if (nestedAllowed()) env.DS_WORKERS_DEPTH = String(workerDepth() + 1);
@@ -1574,7 +1584,7 @@ function genericLaunch(run: Run, t: Task, a: Attempt, resume: boolean, promptTex
     cmd,
     args,
     env,
-    onLine: parserFor(spec.eventFormat, t, a),
+    onLine: spec.id === "antigravity" ? agyParser(t, a, resume) : parserFor(spec.eventFormat, t, a),
     ...(feedStdin === false ? { feedStdin: false } : {}),
     ...(stdinText !== undefined ? { stdinText } : {}),
   };

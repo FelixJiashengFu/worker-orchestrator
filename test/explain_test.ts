@@ -21,6 +21,7 @@ Deno.test("each way to stop has its own reason and next step", () => {
   const cases: [Task, string][] = [
     [failed("Error: Not logged in. Run codex login"), "login"],
     [failed("HTTP 429 Too Many Requests"), "quota"],
+    [failed("400: you have no active step plan subscription"), "step-plan"],
     [failed('inference.remoteChat.stream failed (403): {"pricingUrl":"https://qoder.com/pricing?client=qoder"}'), "qoder-model"],
     [failed("The model `gpt-9` does not exist"), "model"],
     [failed("getaddrinfo ENOTFOUND api.example.com"), "network"],

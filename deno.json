@@ -1,5 +1,6 @@
 {
   "tasks": {
+    "host": "deno run --no-config -A scripts/host.ts",
     "studio": "deno run -A --no-config server/main.ts --studio",
     "studio:window": "deno run -A --no-config server/main.ts --studio --window",
     "study:demo": "deno run --no-config --allow-read=server,examples scripts/study-demo.ts",

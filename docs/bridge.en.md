@@ -2,14 +2,18 @@
 
 [Home](../README.en.md) · [中文完整说明](bridge.md)
 
-Use Deno 2.7 or newer for Hub and cloud file locks, Git 2.38 or later and an initialized Git repository. All six hosts expose the same 23 tools. Start a new host session after upgrading. The following checks do not make model calls.
+Use Deno 2.7 or newer for Hub and cloud file locks, Git 2.38 or later and an initialized Git repository. All 15 local host integrations expose the same 23 tools. Start a new host session after upgrading. The following checks do not make model calls.
 
 | Tool | Example arguments | Expected result |
 |---|---|---|
 | `plan` | [ACP sample](../examples/acp-plan.json) | Two independent investigations and a comparison |
-| `engines` | `{}` | 10 local CLI entries, 11 ACP presets, 2 cloud connectors and any custom engines |
+| `engines` | `{}` | 12 local CLI entries, 13 ACP presets, 2 cloud connectors and any custom engines |
 | `quota` | `{"engines":["codex","muse"]}` | Provider observations, reset times and availability |
 | `sessions` | `{"limit":5}` | Run and task IDs, session IDs, engines and states |
+
+## Step Code and Antigravity
+
+Use the Step Code plugin ZIP or generate a TOML entry with `deno task host stepfun --check`. A plugin can expose `deepseek-harness__harness__plan` while a manually configured server can expose `harness__plan`. Verify your model access before dispatching. The Step Code CLI and ACP engines are `stepfun` and `stepfun-acp`. For Antigravity, use `antigravity` or `antigravity-acp`. Both new integrations require explicit engine selection. The [host table](hosts.md) covers the other local assistants and their individual config formats.
 
 ## Qoder
 
@@ -19,7 +23,7 @@ Use `qoder` for headless editing or `qoder-acp` for ACP v1. Set `DS_WORKERS_QODE
 
 ## ACP v1
 
-Install and authenticate the relevant CLI first. The presets are `muse-acp`, `claude-acp`, `opencode-acp`, `qoder-acp`, `kimi-acp`, `cursor-acp`, `devin-acp`, `dsh-acp`, `minimax-acp`, `zcode-acp` and `grok-acp`. Use `DS_WORKERS_MUSE_ACP` and equivalent uppercase names to override executable paths. To add a custom agent, set `DS_WORKERS_CUSTOM_ENGINES` to a JSON array or a file containing one.
+Install and authenticate the relevant CLI first. The presets are `muse-acp`, `claude-acp`, `opencode-acp`, `qoder-acp`, `stepfun-acp`, `antigravity-acp`, `kimi-acp`, `cursor-acp`, `devin-acp`, `dsh-acp`, `minimax-acp`, `zcode-acp` and `grok-acp`. Use `DS_WORKERS_MUSE_ACP` and equivalent uppercase names to override executable paths. To add a custom agent, set `DS_WORKERS_CUSTOM_ENGINES` to a JSON array or a file containing one.
 
 ```json
 [{"id":"editor-acp","kind":"acp","label":"Editor","bin":"my-agent","prefixArgs":["acp"],"permissionPolicy":"deny"}]

@@ -30,6 +30,8 @@
 // DS_WORKERS_DEPTH carries the current depth, DS_WORKERS_NESTED=off disables injection).
 
 import { isAbsolute } from "node:path";
+import { ANTIGRAVITY_ENGINES } from "./antigravity.ts";
+import { findStepfun, stepfunEngines } from "./stepfun.ts";
 import { cleanEnv, EFFORT_TIERS, exists, findClaudeOpt, findDsh, findOnPath, HOME, IS_WIN, isExecutableFile, join, resolveWorkerModel, type Engine } from "./util.ts";
 
 export type EngineKind = "dsh" | "claude" | "muse" | "claude-api" | "generic" | "acp" | "cloud";
@@ -37,7 +39,7 @@ export type EngineKind = "dsh" | "claude" | "muse" | "claude-api" | "generic" | 
 /** How the task prompt reaches the worker process. */
 export type PromptDelivery = "stdin" | "arg" | "prompt-arg" | "prompt-file";
 
-export type EventFormat = "claude" | "dsh" | "muse" | "codex" | "gemini" | "opencode" | "plain";
+export type EventFormat = "claude" | "dsh" | "muse" | "codex" | "gemini" | "opencode" | "stepfun" | "plain";
 
 export interface EngineSpec {
   id: string;
@@ -125,6 +127,8 @@ export const BUILTIN_ENGINES: EngineSpec[] = [
   acp("dsh", "dsh", "--profile", "acp"),
   acp("muse", "muse", "acp"),
   acp("grok", "grok", "--no-auto-update", "agent", "--no-leader", "stdio"),
+  ...ANTIGRAVITY_ENGINES,
+  ...stepfunEngines,
   {
     id: "dsh",
     label: "DSH (DeepSeek Harness)",
@@ -448,6 +452,14 @@ export function qoderWorkerEnv(): Record<string, string> {
 
 /** Locate an engine's binary. Legacy kinds return null here (harness.ts uses findDsh/findClaude/findMuse). */
 export function findEngineBinary(spec: EngineSpec): string | null {
+  if (spec.id === "stepfun" || spec.id === "stepfun-acp") return findStepfun(spec);
+  if (spec.id === "antigravity" || spec.id === "antigravity-acp") {
+    const configured = (spec.id === "antigravity-acp" && Deno.env.get("DS_WORKERS_ANTIGRAVITY_ACP")?.trim()) ||
+      Deno.env.get("DS_WORKERS_ANTIGRAVITY")?.trim();
+    if (configured) return configured;
+    const native = join(HOME, ".gemini", "bin", IS_WIN ? "agy.exe" : "agy");
+    if (isExecutableFile(native)) return native;
+  }
   if (spec.id === "qoder" || spec.id === "qoder-acp") return findQoder(spec);
   if (spec.kind === "dsh" || spec.kind === "muse") return null;
   if (spec.kind === "claude") return findClaudeOpt();

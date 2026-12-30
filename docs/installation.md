@@ -6,7 +6,7 @@
 
 ## 需要什么
 
-0.17.0-rc.1 内置[研究工作台](research.md)和[数学研究](mathematics.md)。研究设计与配对计算使用 Deno 和随包提供的 Wasm。数学页按需启动 Node.js 22.19+（22.x）或 24+。实际启动数学成员还需要已登录的 Codex CLI。数学内核随插件交付，无需另装数学插件。
+本版本内置[研究工作台](research.md)和[数学研究](mathematics.md)。研究设计与配对计算使用 Deno 和随包提供的 Wasm。数学页按需启动 Node.js 22.19+（22.x）或 24+。实际启动数学成员还需要已登录的 Codex CLI。数学内核随插件交付，无需另装数学插件。
 
 0.11.0 新增[风险调度、经验库与最终验收](workflow.md)。[连接指南](bridge.md)介绍 Hub、额度和云端使用。Hub 和云端会话需要 Deno 2.7+。额度检测按需启用。
 
@@ -18,7 +18,7 @@
 |---|---|
 | `dsh`、`claude` | 两者都走 DeepSeek，需 `DEEPSEEK_API_KEY` |
 | `muse` | 本机 Muse 账户 |
-| `codex`、`gemini`、`opencode`、`zcode`、`kimi`、`qoder`、`qoder-acp` | 对应 CLI 的登录或服务商配置 |
+| `codex`、`gemini`、`opencode`、`zcode`、`kimi`、`qoder`、`qoder-acp`、`stepfun`、`stepfun-acp`、`antigravity`、`antigravity-acp` | 对应 CLI 的登录或服务商配置 |
 | `minimax` | Claude Code 可执行文件与 `MINIMAX_API_KEY` |
 
 未指定引擎时，调度器依次尝试 `dsh`、`claude`、`muse`、`codex`、`gemini`、`opencode`、`zcode`、`kimi`、`qoder`。用 `engines` 检查程序路径，再用[引擎指南](engines.md)选择任务模型。找到程序不代表额度可用。
@@ -30,13 +30,25 @@
 | 选择入口 | 如何接入 |
 |---|---|
 | [Codex](#codex) | 插件市场，支持 CLI、App 和 IDE |
+| [Step Code](#step-code) | StepFun 插件包或 TOML 配置 |
+| [其他本地助手](hosts.md) | 按宿主生成独立的 JSON 或 TOML |
 | [Qoder](#qoder) | IDE 导入本地插件，CLI 用 `qoder plugins install .` |
 | [Claude Code](#claude-code) | 插件市场，桌面与 CLI 共用 |
 | [DeepSeek Harness](#deepseek-harnessdsh) | DSH 插件并提供会话级并行开关 |
 | [Antigravity](#antigravity) | 安装本地插件目录或单独配置 MCP |
 | [OpenCode](#opencode) | 项目级 `opencode.json` 或全局配置 |
 
-每个宿主连接同一套 [23 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。Antigravity 可以调度工人，Codex、Qoder 和 OpenCode 还可以充当工人。
+每个宿主连接同一套 [23 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。[主控与工人对照表](hosts.md)列出每个本地工具的两个调用方向。
+
+### Step Code
+
+StepFun 的 [Step Code CLI](https://platform.stepfun.com/docs/zh/step-code/installation) 使用 `step` 命令。运行 `step --version`、`step auth check --provider step` 核实程序与账号。未登录时运行 `step login`。
+
+使用支持本地插件的版本时，导入发布附件中的 Step Code ZIP。根目录的 [step.plugin.json](../step.plugin.json) 声明六个技能，并以插件目录为工作目录启动 `server/main.ts`。如果客户端只支持[配置 MCP](https://platform.stepfun.com/docs/zh/step-code/customization/mcp)，请在解压后的完整仓库中运行 `deno task host stepfun --check`，将生成的 TOML 部分合并到 `~/.stepcode/config.toml`。两种方式选择一种即可。
+
+原生插件中的工具名通常形如 `deepseek-harness__harness__plan`。直接配置 MCP 时通常为 `harness__plan`。看到 `no active step plan subscription` 说明当前账号不具备所选服务的推理权限，需核对已有套餐或选择已配置且获准使用的模型。
+
+在新会话里让 Step Code 用 `harness` 的 `plan` 预演[两阶段样例](../examples/stepfun-plan.json)。从其他主控派工时可选 `stepfun` 或 `stepfun-acp`，两者共用本机登录或 `STEP_API_KEY`。如果本机另有同名的证书管理命令，请用 `DS_WORKERS_STEPFUN` 指定 Step Code 可执行文件的完整路径。
 
 ### Qoder
 
@@ -181,9 +193,9 @@ codex plugin list --marketplace deepseek-harness
 codex mcp get harness
 ```
 
-若已显示 `0.17.0-rc.1`、`installed, enabled`，且 `harness` 的工作目录为新版缓存，更新就已完成。只在仍未安装或仍指向旧版时使用 `codex plugin add deepseek-harness@deepseek-harness`。Windows 下重复安装同一版本可能因运行中的目录被占用而报缓存备份失败，先核对实际版本与路径。
+若已显示 `0.17.0`、`installed, enabled`，且 `harness` 的工作目录为新版缓存，更新就已完成。只在仍未安装或仍指向旧版时使用 `codex plugin add deepseek-harness@deepseek-harness`。Windows 下重复安装同一版本可能因运行中的目录被占用而报缓存备份失败，先核对实际版本与路径。
 
-其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.17.0-rc.1 started`。确认 `math`、`sources` 和 `research` 都能列出。使用 [Hub](bridge.md#本机-hub) 时，一并重启同版本的服务。
+其他宿主可在插件页更新或重新安装。**新开会话**，从启动日志确认版本，例如 `deepseek-harness 0.17.0 started`。确认 `math`、`sources` 和 `research` 都能列出。使用 [Hub](bridge.md#本机-hub) 时，一并重启同版本的服务。
 
 以下提示仅做预演，预期先显示两个并行任务，再由一名负责人汇总。
 

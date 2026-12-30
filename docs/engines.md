@@ -2,7 +2,7 @@
 
 # 模型与推理档位
 
-下表说明10 个本地 CLI 引擎。[连接指南](bridge.md)列出 11 个 ACP 预设、2 个云端引擎和授权方式。不同入口可能连接同一产品，`engines` 返回的是适配器列表。
+下表说明 12 个本地 CLI 引擎。[连接指南](bridge.md)列出 13 个 ACP 预设、2 个云端引擎和授权方式。不同入口可能连接同一产品，`engines` 返回的是适配器列表。
 
 [模型写法](#模型怎么填) · [档位映射](#推理档位怎么填) · [本地 CLI](#各引擎速查) · [混合派工](#按任务混合引擎) · [自定义引擎](#自定义引擎) · [嵌套调度](#嵌套调度)
 
@@ -24,6 +24,8 @@
 | `codex`（Codex CLI） | 任意模型直接透传（如 `gpt-5-codex`），经 `-m` 传入；前缀限定 `codex:` / `openai:` | 不传则用你 Codex 配置的默认 |
 | `gemini`（Gemini CLI） | 任意模型直接透传，经 `-m` 传入；前缀限定 `gemini:` / `google:` | 不传则用 CLI 默认 |
 | `opencode`（OpenCode） | 显式选模型时用 `provider/model`（如 `anthropic/claude-sonnet-4-5`、`moonshot/kimi-k2`、`minimax/minimax-m2`），经 `-m` 传入 | 无（必须显式指定） |
+| `stepfun` / `stepfun-acp` | Step Code 模型 ID。CLI 支持 `provider/id` 和 `--thinking`，ACP 采用会话声明的选项 | Step Code 默认 |
+| `antigravity` / `antigravity-acp` | 用 `agy models` 核对 CLI 模型，ACP 按会话选项协商 | Antigravity 默认 |
 | `qoder` / `qoder-acp` | Qoder 模型 ID。命令行用 `--model`，ACP 会核对会话声明的选项 | `DS_WORKERS_QODER_MODEL`，缺省使用 Qoder 默认 |
 | `zcode`（Z.ai ZCode） | 没有模型 flag，以 ZCode 的 GLM 配置为准 | ZCode 配置决定 |
 | `kimi`（Kimi Code CLI） | 允许 `kimi:` / `moonshot:` 限定，内置规格未设置 `modelFlag`，以 CLI 配置为准 | CLI 默认 |
@@ -38,16 +40,16 @@
 
 逐引擎的实际落点如下（横线表示该引擎没有对应 flag、档位被忽略）：
 
-| 档位 | dsh | claude / minimax | muse | codex | 其余内置引擎 |
-|---|---|---|---|---|---|
-| none | off | low | none | minimal | — |
-| minimal | low | low | minimal | minimal | — |
-| low | low | low | low | low | — |
-| medium | high | medium | medium | medium | — |
-| high | high | high | high | high | — |
-| xhigh | max | xhigh | xhigh | xhigh | — |
-| max | max | max | max | xhigh | — |
-| ultra | max | max | ultra | xhigh | — |
+| 档位 | dsh | claude / minimax | muse | codex | stepfun | 其余 CLI |
+|---|---|---|---|---|---|---|
+| none | off | low | none | minimal | off | — |
+| minimal | low | low | minimal | minimal | minimal | — |
+| low | low | low | low | low | low | — |
+| medium | high | medium | medium | medium | medium | — |
+| high | high | high | high | high | high | — |
+| xhigh | max | xhigh | xhigh | xhigh | xhigh | — |
+| max | max | max | max | xhigh | max | — |
+| ultra | max | max | ultra | xhigh | max | — |
 
 表中是插件生成的参数。提供方是否支持请求值要看模型和实际返回。Codex 的插件映射上限为 `xhigh`。根据 [claudeApiLaunch](../server/harness.ts)，MiniMax 和自定义 `claude-api` 复用 Claude 启动器并传递 `--effort`，服务商可能忽略它。
 
@@ -70,6 +72,10 @@
 **zcode（Z.ai ZCode）**：装 ZCode 桌面/终端包，命令名 `zcode`（`DS_WORKERS_ZCODE` 自定义），在其界面里配好 GLM 模型与登录。一次性模式为 `zcode -p <提示词> --cwd <worktree>`；沙箱设为开时 harness 追加 `--mode edit`，实际隔离能力取决于 CLI。**没有模型 flag**：你在任务里写的 `model` 会被忽略并在 dispatch 回复里给警告，实际用的是 ZCode 配置的模型。
 
 **kimi（Kimi Code，中国站 kimi.com）**：装 Kimi Code CLI（通过上游发布渠道或包管理器），首次运行 `kimi` 后用 `/login` 登录（Kimi Code OAuth 或 Moonshot API key；`DS_WORKERS_KIMI` 自定义）。harness 以 `kimi -p <提示词>` 无头启动，当前内置规格没有 `modelFlag`，任务模型不会传给 CLI，需使用 CLI 配置或自定义规格。注意：Kimi Code 的 flag 随版本变化，本规格是 best-effort——如果你的版本提示词参数不同，用[自定义引擎](#自定义引擎)按你的版本重写一份规格覆盖，不要改内置规格猜。
+
+**stepfun（Step Code）** 使用 [JSON 模式](https://platform.stepfun.ai/docs/en/step-code/reference/cli)，通过标准输入接收任务。CLI 的 `none` 映射为 `off`，`ultra` 映射为 `max`，其他推理档位同名。使用文件工具，禁用项目自定义项和扩展，禁止无人确认的提权。请用 `step login` 或受信环境中的 `STEP_API_KEY` 登录。为避免与同名证书工具混淆，非标准安装请显式指定 `DS_WORKERS_STEPFUN`。
+
+**antigravity（Antigravity CLI）** 需要 `agy`，可用 `agy login --status` 检查登录。使用 [stream-json](https://antigravity.google/docs/cli/headless/) 传递任务、处理进度和终态。CLI 用工具权限限制命令和 MCP，调研及复核另限制写入。检查命令由可信的宿主 `verify` 运行。两种新引擎均须明确选择，原有自动选择顺序保持不变。
 
 **qoder（Qoder CLI）**：在 [Qoder 登录](installation.md#qoder) 后使用。提示词经标准输入传入工作树中的 [`qoder --print --output-format stream-json`](https://docs.qoder.com/cli/run-in-scripts)。支持 `maxTurns`、会话续接和工具进度。缺少终态结果或收到错误终态时，退出码为零也会报告失败。部分模型返回的用量全为零，此时统计按未报告处理。使用 `qoder-acp` 时按 [ACP 规则](bridge.md#接入-acp)协商模型和续接。
 

@@ -39,7 +39,7 @@ flowchart TD
 - **冲突有标准流程**：集成冲突停在集成 worktree 里，改完 `continue`；落地时你在 dispatch 之后改过的文件自动三方合并，合不了的给冲突标记和 `.harness-incoming` 副本，并逐项报告。
 - **保留工作现场**：`retry` 默认续接同一个工人对话（含它的上下文），失败的检查输出自动附上；也可以按授权切换引擎和模型。
 - **沙箱隔离**（`dsh` 引擎）：每个工人独立的 `DSH_HOME` 和 `workspace-write` 沙箱，只能写自己的 worktree；无人值守时需要人工审批的操作自动拒绝。
-- **多引擎混合派发**（见[模型与档位选择](engines.md)）：10 种本地 CLI、[11 个 ACP 预设与两个云端引擎](bridge.md)，也支持自定义引擎，每个任务可单独指定引擎、模型和推理档位；run 级引擎只是默认，第二波也可以加入别的引擎。派发前先用 `engines` 工具看清这台机器上有什么。
+- **多引擎混合派发**（见[模型与档位选择](engines.md)）：12 种本地 CLI、[13 个 ACP 预设与两个云端引擎](bridge.md)，也支持自定义引擎，每个任务可单独指定引擎、模型和推理档位；run 级引擎只是默认，第二波也可以加入别的引擎。派发前先用 `engines` 工具看清这台机器上有什么。
 - **嵌套调度**：跑在 `claude` / `claude-api` / `codex` 引擎上的工人自己也能拿到 harness 工具再分发子工人（深度上限默认 3，`DS_WORKERS_NESTED=off` 可关）；调研和复核任务不注入嵌套工具。
 - **多窗口协作**。Claude Code、DSH、Antigravity、Codex、OpenCode 默认共用 `~/.deepseek-harness`。本地独立进程保留各自运行的控制权。需要多个客户端管理同一批任务时，请先[启动共享 Hub](bridge.md#本机-hub)。
 
@@ -134,7 +134,7 @@ flowchart TD
 
 面板只监听 `127.0.0.1`，数据合并所有共用 `~/.deepseek-harness` 的 harness 服务状态（任一宿主发出的任务都看得到，正在跑任务的那个服务的数据最新鲜）。关闭浏览器页不影响工人继续工作，重新打开地址即可。
 
-六个宿主共用同一套面板。概览、工人列表和设置弹窗使用 [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass)（MIT © 2026 Bilal Abdullah Gürşen）。前端组件未加载时可以使用原生控件。复盘与验收区域由服务端提供的页面脚本渲染。详见[面板开发说明](../panel-ui/README.md)。
+[15 个本地主控入口](hosts.md)共用同一套面板。概览、工人列表和设置弹窗使用 [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass)（MIT © 2026 Bilal Abdullah Gürşen）。前端组件未加载时可以使用原生控件。复盘与验收区域由服务端提供的页面脚本渲染。详见[面板开发说明](../panel-ui/README.md)。
 
 ### 调整下一次执行
 
@@ -288,7 +288,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | `DS_WORKERS_HUB` | `auto` | 在连接时发现本机 Hub。可选 `required` 或 `off` |
 | `DS_WORKERS_CLOUD` | 关闭 | 只有 `on` 且任务授权并配置服务商凭据时才允许云端调用 |
 | `DS_WORKERS_QUOTA_COMMANDS` | 无 | 由本机用户配置的额度查询程序，见[连接说明](bridge.md#额度检测) |
-| `DS_WORKERS_ENGINE` | 自动探测：`dsh` → `claude` → `muse` → `codex` → `gemini` → `opencode` → `zcode` → `kimi` → `qoder` | 默认的工人引擎（内置 id 或自定义引擎 id；只是默认，任务的 `engine` 可覆盖。Antigravity 只是调度方，Codex / OpenCode / Qoder 既是调度方也是同名引擎） |
+| `DS_WORKERS_ENGINE` | 自动探测：`dsh` → `claude` → `muse` → `codex` → `gemini` → `opencode` → `zcode` → `kimi` → `qoder` | 默认的工人引擎（内置 id 或自定义引擎 id；只是默认，任务的 `engine` 可覆盖。Step Code 和 Antigravity 也能当工人，需显式选择） |
 | `DS_WORKERS_DSH` | Windows: `%LOCALAPPDATA%\Programs\DeepSeek Harness`；其余平台: PATH 与常见安装位置（含 macOS 的 `/Applications/DeepSeek Harness.app`） | DSH 的位置（目录、可执行文件或 macOS 的 `.app` 包） |
 | `DS_WORKERS_HOME` | `~/.deepseek-harness` | 存放 worktree、日志和状态 |
 | `DS_WORKERS_MAX_PARALLEL` | `12` | 每个服务进程内同时运行的工人上限（每个 run 默认 6 个）；非数字或 ≤0 时回退到 12 |
@@ -304,6 +304,8 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | `DS_WORKERS_GEMINI` | PATH 里找到的 `gemini` | `gemini` 引擎用的可执行文件 |
 | `DS_WORKERS_OPENCODE` | PATH 里找到的 `opencode` | `opencode` 引擎用的可执行文件 |
 | `DS_WORKERS_ZCODE` | PATH 里找到的 `zcode` | `zcode` 引擎用的可执行文件 |
+| `DS_WORKERS_STEPFUN` / `DS_WORKERS_STEPFUN_ACP` | Step Code 官方安装目录 | 显式指定 `step` 的完整路径，ACP 设置优先 |
+| `DS_WORKERS_ANTIGRAVITY` / `DS_WORKERS_ANTIGRAVITY_ACP` | `~/.gemini/bin` 或 PATH | 显式指定 `agy` 的完整路径，ACP 设置优先 |
 | `DS_WORKERS_QODER` | 原生安装目录或 PATH 中的 CLI | 两种 Qoder 工人共用的程序路径 |
 | `DS_WORKERS_QODER_ACP` | 同上 | 仅覆盖 ACP 程序路径 |
 | `DS_WORKERS_QODER_MODEL` | Qoder 默认模型 | 仅供 Qoder 两种工人使用的模型 ID |

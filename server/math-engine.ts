@@ -129,7 +129,7 @@ class Connection {
         try {
           const init = await peer.request("initialize", {
             protocolVersion: "2025-06-18",
-            clientInfo: { name: "worker-orchestrator", version: "0.17.0-rc.1" },
+            clientInfo: { name: "worker-orchestrator", version: "0.17.0" },
             capabilities: {},
           });
           if (object(init.serverInfo).name !== "vibe-math") {
