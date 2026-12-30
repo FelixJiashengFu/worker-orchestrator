@@ -1,7 +1,8 @@
-// Verify the five host commands start the same packaged MCP and serve the same board assets.
+// Verify all host commands start the same packaged MCP and serve the same board assets.
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensurePanel, shutdownPanel } from "../server/panel.ts";
+import { ROUTES } from "../scripts/host.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const sharedEntry = resolve(root, "server/main.ts");
@@ -18,24 +19,26 @@ function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
 
-function manifest(path: string): { command: string; args: string[]; cwd?: string } {
+function manifest(path: string): { command: string; args: string[]; cwd?: string; env?: Record<string, string> } {
   return JSON.parse(Deno.readTextFileSync(resolve(root, path))).mcpServers.harness;
 }
 
-Deno.test("all five host command templates start the shared MCP", async () => {
+Deno.test("all seven bundled host command templates start the shared MCP", async () => {
   const codex = manifest(".codex-plugin/mcp.json");
   const dsh = Deno.readTextFileSync(resolve(root, "lib/index.js"));
   assert(
     dsh.includes('args: ["run", "-A", "--no-config", "--quiet", join(root, "server", "main.ts")]'),
     "DSH entry changed",
   );
-  const openCode = JSON.parse(Deno.readTextFileSync(resolve(root, "opencode.json"))).mcp.harness.command;
+  const openCode = JSON.parse(Deno.readTextFileSync(resolve(root, "opencode.json"))).mcp.harness;
   const hosts = [
-    ["OpenCode", { command: openCode[0], args: openCode.slice(1) as string[], cwd: "." }, ""],
+    ["OpenCode", { command: openCode.command[0], args: openCode.command.slice(1) as string[], cwd: ".", env: openCode.environment }, ""],
     ["Claude Code", manifest(".claude-plugin/mcp.json"), "\${CLAUDE_PLUGIN_ROOT}"],
     ["Antigravity", manifest("mcp_config.json"), "\${PLUGIN_ROOT}"],
     ["Codex", codex, ""],
-    ["DSH", { command: "deno", args: ["run", "-A", "--no-config", "--quiet", sharedEntry], cwd: undefined }, ""],
+    ["Step Code", manifest("step.plugin.json"), ""],
+    ["Qoder", manifest(".qoder-plugin/mcp.json"), "${QODER_PLUGIN_ROOT}"],
+    ["DSH", { command: "deno", args: ["run", "-A", "--no-config", "--quiet", sharedEntry], cwd: undefined, env: {} }, ""],
   ] as const;
   const scratch = Deno.makeTempDirSync({ prefix: "harness-host-parity-" });
   try {
@@ -46,7 +49,10 @@ Deno.test("all five host command templates start the shared MCP", async () => {
       const child = new Deno.Command(command.command, {
         args,
         cwd,
-        env: { DS_WORKERS_HOME: scratch, DS_WORKERS_PANEL: "0", DENO_NO_UPDATE_CHECK: "1" },
+        env: {
+          DENO_NO_UPDATE_CHECK: "1", DS_WORKERS_PANEL_APP: "0", ...command.env,
+          DS_WORKERS_HOME: scratch, DS_WORKERS_PANEL: "0", DS_WORKERS_HUB: "off",
+        },
         stdin: "piped",
         stdout: "piped",
         stderr: "inherit",
@@ -100,6 +106,13 @@ Deno.test("all five host command templates start the shared MCP", async () => {
             },
           },
           { id: 8, method: "tools/call", params: { name: "sessions", arguments: {} } },
+          { id: 16, method: "tools/call", params: { name: "plan",
+            arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/qoder-plan.json"))) } },
+          { id: 17, method: "tools/call", params: { name: "plan",
+            arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/stepfun-plan.json"))) } },
+          { id: 18, method: "tools/call", params: { name: "plan", arguments: {
+            tasks: Object.values(ROUTES).flat().map((engine) => ({ id: engine, role: "research", engine, model: "" })),
+          } } },
           { id: 9, method: "tools/call", params: { name: "cloud", arguments: { action: "list" } } },
           { id: 10, method: "tools/call", params: { name: "quota", arguments: { engines: ["cursor-cloud"] } } },
           {
@@ -173,6 +186,9 @@ Deno.test("all five host command templates start the shared MCP", async () => {
         assert(read(5).wins === 2 && read(5).losses === 1, name + " compare failed");
         assert(read(6).tasks[2].dependsOn.length === 2, name + " compose failed");
         assert(read(7).start.length === 2 && read(7).waves[1][0] === "compare", name + " ACP plan failed");
+        assert(read(16).waves[1][0] === "audit", name + " Qoder plan failed");
+        assert(read(17).waves[1][0] === "audit", name + " Step Code plan failed");
+        assert(read(18).waves.flat().sort().join() === Object.values(ROUTES).flat().sort().join(), name + " missing worker route");
         assert(read(8).total === 0 && read(9).total === 0, name + " session inventory failed");
         assert(read(10)[0].status === "unknown", name + " quota fallback failed");
         assert(read(11).risk.requireAcceptance, name + " adaptive plan failed");
@@ -207,8 +223,10 @@ Deno.test("all five host command templates start the shared MCP", async () => {
           name + " missing batch review",
         );
         const tools = (replies.get(2) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
+        const app: string[] = tools.filter((tool) => tool === "panel" || tool === "panel_request");
+        assert(app.join() === (name === "Antigravity" ? "panel,panel_request" : ""), name + " panel tools mismatch");
         assert(
-          tools.join() ===
+          tools.filter((tool) => !app.includes(tool)).join() ===
             "acceptance,cancel,cleanup,cloud,compare,compose,dispatch,engines,insights,integrate,land,lessons,math,plan,quota,research,result,retrospective,retry,sessions,sources,status,wait",
           name + " exposes different tools",
         );

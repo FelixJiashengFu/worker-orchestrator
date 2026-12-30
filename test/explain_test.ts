@@ -17,16 +17,19 @@ const failed = (stderr: string) =>
 const run = (tasks: Task[], over: Partial<Run> = {}): Run => ({ id: "r", tasks, ...over }) as unknown as Run;
 
 Deno.test("each way to stop has its own reason and next step", () => {
+  const blocked = task({ state: "blocked", error: "Dependency base failed or was blocked" });
   const cases: [Task, string][] = [
     [failed("Error: Not logged in. Run codex login"), "login"],
     [failed("HTTP 429 Too Many Requests"), "quota"],
+    [failed("400: you have no active step plan subscription"), "step-plan"],
+    [failed('inference.remoteChat.stream failed (403): {"pricingUrl":"https://qoder.com/pricing?client=qoder"}'), "qoder-model"],
     [failed("The model `gpt-9` does not exist"), "model"],
     [failed("getaddrinfo ENOTFOUND api.example.com"), "network"],
     [failed("error: unexpected argument '--json' found"), "version"],
     [failed("Segmentation fault"), "worker"],
     [task({ state: "timeout" }), "timeout"],
     [task({ state: "interrupted" }), "interrupted"],
-    [task({ state: "blocked", error: "Dependency base failed or was blocked" }), "blocked"],
+    [blocked, "blocked"],
     [task({ state: "blocked", error: "maxTokens reached (9 tokens reported)" }), "budget"],
     [task({ state: "failed", error: "Files outside scope: x.ts", outOfScope: ["x.ts"] }), "scope"],
     [task({ state: "failed", error: "Check `npm test` failed (exit 1).", verify: "npm test" }), "check"],
@@ -53,7 +56,7 @@ Deno.test("each way to stop has its own reason and next step", () => {
     explainTask(task({ state: "failed", error: `Worker exited with code ${exitCode} and no result. See /r/t.stderr.txt`, attempts: [{ n: 1, startedAt: 1, exitCode }] }), "Codex CLI")!;
   assert.equal(silent(139).zh.what, "Codex CLI 中途退出了，没有留下说明（退出码 139）");
   assert.match(silent(137).zh.what, /内存不够/);
-  assert.match(explainTask(cases[8][0], "x")!.zh.next, /先修好 base/);
+  assert.match(explainTask(blocked, "x")!.zh.next, /先修好 base/);
 });
 
 Deno.test("waiting needs no action, silence is only mentioned after a while", () => {

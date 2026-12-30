@@ -13,6 +13,7 @@
 //     codex     OpenAI Codex CLI          (codex exec --json)
 //     gemini    Google Gemini CLI         (gemini -p ... -o stream-json)
 //     opencode  OpenCode                  (opencode run)
+//     qoder     Qoder CLI                 (qoder --print --output-format stream-json)
 //     zcode     Z.ai ZCode                (zcode -p ... --cwd ... --mode edit)
 //     kimi      Moonshot Kimi Code CLI    (kimi -p ..., best-effort flags)
 //   Claude-API engines (Claude Code binary + a provider's Anthropic-compatible endpoint,
@@ -29,14 +30,16 @@
 // DS_WORKERS_DEPTH carries the current depth, DS_WORKERS_NESTED=off disables injection).
 
 import { isAbsolute } from "node:path";
-import { cleanEnv, EFFORT_TIERS, exists, findClaudeOpt, findDsh, findOnPath, resolveWorkerModel, type Engine } from "./util.ts";
+import { ANTIGRAVITY_ENGINES } from "./antigravity.ts";
+import { findStepfun, stepfunEngines } from "./stepfun.ts";
+import { cleanEnv, EFFORT_TIERS, exists, findClaudeOpt, findDsh, findOnPath, HOME, IS_WIN, isExecutableFile, join, resolveWorkerModel, type Engine } from "./util.ts";
 
 export type EngineKind = "dsh" | "claude" | "muse" | "claude-api" | "generic" | "acp" | "cloud";
 
 /** How the task prompt reaches the worker process. */
 export type PromptDelivery = "stdin" | "arg" | "prompt-arg" | "prompt-file";
 
-export type EventFormat = "claude" | "dsh" | "muse" | "codex" | "gemini" | "opencode" | "plain";
+export type EventFormat = "claude" | "dsh" | "muse" | "codex" | "gemini" | "opencode" | "stepfun" | "plain";
 
 export interface EngineSpec {
   id: string;
@@ -115,6 +118,7 @@ export const BUILTIN_ENGINES: EngineSpec[] = [
     notes: "Remote repository only. Requires DS_WORKERS_CLOUD=on, DEVIN_API_KEY, DEVIN_ORG_ID and per-task authorization. Billable." },
   acp("claude", "claude-agent-acp"),
   acp("opencode", "opencode", "acp"),
+  { ...acp("qoder", "qodercli", "--acp"), label: "Qoder CLI (ACP)", binEnvFallback: "DS_WORKERS_QODER" },
   acp("kimi", "kimi", "acp"),
   acp("cursor", "cursor-agent", "acp"),
   acp("devin", "devin", "acp"),
@@ -123,6 +127,8 @@ export const BUILTIN_ENGINES: EngineSpec[] = [
   acp("dsh", "dsh", "--profile", "acp"),
   acp("muse", "muse", "acp"),
   acp("grok", "grok", "--no-auto-update", "agent", "--no-leader", "stdio"),
+  ...ANTIGRAVITY_ENGINES,
+  ...stepfunEngines,
   {
     id: "dsh",
     label: "DSH (DeepSeek Harness)",
@@ -199,6 +205,22 @@ export const BUILTIN_ENGINES: EngineSpec[] = [
     notes: "OpenCode run. Model must be provider/model (e.g. anthropic/claude-sonnet-4-5, moonshot/kimi-k2, minimax/minimax-m2). Output is parsed tolerantly as plain text (the JSON event flag differs between versions).",
   },
   {
+    id: "qoder",
+    label: "Qoder CLI",
+    kind: "generic",
+    eventFormat: "claude",
+    promptDelivery: "stdin",
+    bin: "qodercli",
+    binEnv: "DS_WORKERS_QODER",
+    prefixArgs: ["--print"],
+    jsonFlag: "--output-format",
+    jsonFlagValue: "stream-json",
+    cwdFlag: "--cwd",
+    modelFlag: "--model",
+    resumeFlag: "--resume",
+    notes: "Qoder CLI headless. Run qoder login first. Uses the CLI model unless specified. File tools only, no shell or nested MCP.",
+  },
+  {
     id: "zcode",
     label: "ZCode (Z.ai)",
     kind: "generic",
@@ -254,7 +276,7 @@ function parseCustomRaw(raw: string): { text: string; key: string } {
   return { text, key: `${trimmed}:${st.mtime?.getTime() ?? 0}:${st.size}` };
 }
 
-const VALID_FORMATS = new Set<EventFormat>(["claude", "dsh", "muse", "codex", "gemini", "opencode", "plain"]);
+const VALID_FORMATS = new Set<EventFormat>(["claude", "dsh", "muse", "codex", "gemini", "opencode", "stepfun", "plain"]);
 
 function validateCustomSpec(value: unknown, index: number): EngineSpec {
   const bad = (why: string): never => {
@@ -325,7 +347,11 @@ export function customEngines(): EngineSpec[] {
 }
 
 export function allEngines(): EngineSpec[] {
-  return [...BUILTIN_ENGINES, ...customEngines()];
+  const model = Deno.env.get("DS_WORKERS_QODER_MODEL")?.trim();
+  const presets = model
+    ? BUILTIN_ENGINES.map((s) => s.id === "qoder" || s.id === "qoder-acp" ? { ...s, defaultModel: model } : s)
+    : BUILTIN_ENGINES;
+  return [...presets, ...customEngines()];
 }
 
 export function getEngine(id: string): EngineSpec | undefined {
@@ -392,8 +418,49 @@ export function engineEffortValue(spec: EngineSpec, tier: string): string | null
   return (EFFORT_TIERS as readonly string[]).includes(tier) ? tier : "max";
 }
 
+// Qoder IDE also installs a qoder launcher, even without a CLI. Prefer the stable
+// native entry point when the Windows installer could not extend a long PATH.
+function findQoder(spec: EngineSpec): string | null {
+  for (const key of [spec.binEnv, spec.binEnvFallback, "QODER_CLI_BIN"]) {
+    const configured = key && Deno.env.get(key)?.trim();
+    if (configured) return configured;
+  }
+  const native = join(HOME, ".qoder", "bin", "qodercli", IS_WIN ? "qodercli.exe" : "qodercli");
+  if (isExecutableFile(native)) return native;
+  const cli = findOnPath("", "qodercli") ?? findOnPath("", "qoder");
+  return IS_WIN && cli && /[\\/]Qoder IDE[\\/]bin[\\/]/i.test(cli) ? null : cli;
+}
+
+// https://docs.qoder.com/cli/cli-reference and https://docs.qoder.com/cli/mcp-reference
+// A Qoder worker must never load the controlling Qoder session's harness.
+export function qoderWorkerArgs(readOnly: boolean): string[] {
+  return [
+    "--strict-mcp-config", "--setting-sources", "user",
+    "--permission-mode", readOnly ? "dont_ask" : "accept_edits",
+    "--tools", readOnly ? "Read,Glob,Grep" : "Read,Glob,Grep,Edit,Write",
+  ];
+}
+
+export function qoderWorkerEnv(): Record<string, string> {
+  const env: Record<string, string> = { DS_WORKERS_NESTED: "off" };
+  for (const key of ["QODER_PERSONAL_ACCESS_TOKEN", "QODER_SERVICE_ACCOUNT_KEY"]) {
+    const value = Deno.env.get(key);
+    if (value) env[key] = value;
+  }
+  return env;
+}
+
 /** Locate an engine's binary. Legacy kinds return null here (harness.ts uses findDsh/findClaude/findMuse). */
 export function findEngineBinary(spec: EngineSpec): string | null {
+  if (spec.id === "stepfun" || spec.id === "stepfun-acp") return findStepfun(spec);
+  if (spec.id === "antigravity" || spec.id === "antigravity-acp") {
+    const configured = (spec.id === "antigravity-acp" && Deno.env.get("DS_WORKERS_ANTIGRAVITY_ACP")?.trim()) ||
+      Deno.env.get("DS_WORKERS_ANTIGRAVITY")?.trim();
+    if (configured) return configured;
+    const native = join(HOME, ".gemini", "bin", IS_WIN ? "agy.exe" : "agy");
+    if (isExecutableFile(native)) return native;
+  }
+  if (spec.id === "qoder" || spec.id === "qoder-acp") return findQoder(spec);
   if (spec.kind === "dsh" || spec.kind === "muse") return null;
   if (spec.kind === "claude") return findClaudeOpt();
   const primary = spec.binEnv ? findOnPath(spec.binEnv, spec.bin ?? spec.id) : null;
@@ -447,7 +514,7 @@ export function claudeApiEnv(spec: EngineSpec, model: string, key: string): Reco
 export function pickDefaultEngine(): Engine {
   const env = Deno.env.get("DS_WORKERS_ENGINE")?.trim();
   if (env) return env;
-  for (const id of ["dsh", "claude", "muse", "codex", "gemini", "opencode", "zcode", "kimi"]) {
+  for (const id of ["dsh", "claude", "muse", "codex", "gemini", "opencode", "zcode", "kimi", "qoder"]) {
     const spec = getEngine(id);
     if (!spec) continue;
     if (spec.kind === "dsh") {

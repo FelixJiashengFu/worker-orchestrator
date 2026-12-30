@@ -1,10 +1,14 @@
 # Worker Orchestrator
 
-[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.16.1](CHANGELOG.md)
+[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.17.0](CHANGELOG.md)
 
 Worker Orchestrator coordinates coding and research in a local workbench. Start with a question, a paired dataset or an existing Git project. Local workers use separate worktrees and reviews are tied to specific revisions and attempts.
 
 ## Quick start
+
+[Choose a host and a worker](docs/hosts.md) or run `deno task host --list` from this checkout. Step Code, Qoder and Antigravity can each dispatch tasks and run as workers. Use `deno task host stepfun --check` to generate local settings and verify the stdio server without calling a model. Preview the [Step Code edit and Antigravity review](examples/stepfun-plan.json) with `plan`.
+
+For Qoder, run `qoder plugins install .` in this checkout and start a fresh session. Sign in with `qoder login` to run `qoder` or `qoder-acp` workers. Preview the [edit and review example](examples/qoder-plan.json) with `plan` before dispatching.
 
 For a new Codex installation, you need Git 2.38+, [Deno 2](https://deno.com/) and read access to this repository. The plugin includes the Wasm module. Run each command in PowerShell or Bash.
 
@@ -14,7 +18,7 @@ codex plugin add deepseek-harness@deepseek-harness
 codex mcp get harness
 ```
 
-[Upgrade an existing installation](docs/installation.md#更新与验收) · [Claude Code](docs/installation.md#claude-code) · [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) · [Antigravity](docs/installation.md#antigravity) · [OpenCode](docs/installation.md#opencode)
+[Upgrade an existing installation](docs/installation.md#更新与验收) · [Qoder](docs/installation.md#qoder) · [Claude Code](docs/installation.md#claude-code) · [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) · [Antigravity](docs/installation.md#antigravity) · [OpenCode](docs/installation.md#opencode)
 
 Open a new session in the plugin repository. Try the [offline plan](examples/csv-plan.json) before connecting a worker account. This step makes no model calls.
 
@@ -113,7 +117,7 @@ In a [real calibration run](docs/live-calibration.md), Codex and Muse fit the sa
 
 ## Connections and development
 
-Five hosts share [23 MCP tools](docs/reference.md#工具). Choose from [nine local CLIs](docs/engines.md), [ten ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
+[15 local hosts](docs/hosts.md) share [23 core MCP tools](docs/reference.md#工具). Choose from [twelve local CLIs](docs/engines.md), [thirteen ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
 
 - Use `sessions` to find local work. The `quota` tool can contact signed-in providers. A result of `unknown` means no reliable measurement was available.
 - To share runs across windows, start `deno task hub` in the plugin directory before opening new sessions. Hub and cloud sessions need Deno 2.7+. Try the [offline ACP plan](examples/acp-plan.json).
@@ -122,7 +126,7 @@ Five hosts share [23 MCP tools](docs/reference.md#工具). Choose from [nine loc
 <details>
 <summary>Architecture and native CLI examples</summary>
 
-![Five hosts connect to Deno over MCP. Rust policy runs as Wasm. Deno manages worker adapters, Git worktrees and the local panel.](docs/images/orchestration.svg)
+![Hosts connect to Deno over MCP. Rust policy runs as Wasm. Deno manages worker adapters, Git worktrees and the local panel.](docs/images/orchestration.svg)
 
 The [native Rust CLI](src/main.rs) needs no model account. Run these commands in Bash at the repository root. The first build may download Cargo dependencies.
 

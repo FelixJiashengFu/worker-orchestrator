@@ -48,6 +48,22 @@ const CAUSES: [string, RegExp, (engine: string) => [[string, string], [string, s
     ],
   ],
   [
+    "step-plan",
+    /no active step plan subscription/i,
+    () => [
+      ["Step Code 已连接，但当前账号没有有效的 Step Plan", "核对 step login 的账号及模型权限，或明确选择已经配置并获准使用的模型。"],
+      ["Step Code reported no active Step Plan", "check the signed-in account and model access or choose a configured, authorized model"],
+    ],
+  ],
+  [
+    "qoder-model",
+    /\b403\b.{0,160}qoder\.com\/pricing/i,
+    () => [
+      ["Qoder 拒绝了当前模型的请求", "用 qoder --list-models 核对可用模型，明确选择有权限的模型后重试。若仍被拒绝，请检查套餐或额度。"],
+      ["Qoder denied access to the requested model", "check qoder --list-models and retry with an available model. Check plan access or credits if the error persists."],
+    ],
+  ],
+  [
     "quota",
     /usage limit|rate.?limit|too many requests|\b429\b|quota|insufficient[ _](?:balance|credit|quota|funds)|out of credits|billing/i,
     (e) => [

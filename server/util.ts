@@ -373,7 +373,7 @@ export function inScope(path: string, globs: string[]): boolean {
   return scopeMatcher(globs)(path);
 }
 
-function isExecutableFile(p: string): boolean {
+export function isExecutableFile(p: string): boolean {
   try {
     const st = Deno.statSync(p);
     if (!st.isFile) return false;
@@ -513,7 +513,8 @@ const DROP = ["CLAUDE", "ANTHROPIC", "OTEL_", "DSH_", "ELECTRON_", "DS_WORKERS_H
 const GIT_LOCATION = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_NAMESPACE",
   "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE", "GIT_CEILING_DIRECTORIES", "GIT_EXTERNAL_DIFF"]);
 const PRIVATE_KEYS = new Set(["DEEPSEEK_API_KEY", "CURSOR_API_KEY", "DEVIN_API_KEY", "DEVIN_ORG_ID", "DS_WORKERS_QUOTA_COMMANDS",
-  "KIMI_CODE_API_KEY", "MINIMAX_API_KEY", "DS_WORKERS_MINIMAX_KEY"]);
+  "KIMI_CODE_API_KEY", "MINIMAX_API_KEY", "DS_WORKERS_MINIMAX_KEY", "QODER_PERSONAL_ACCESS_TOKEN", "QODER_SERVICE_ACCOUNT_KEY",
+  "STEP_API_KEY", "STEPFUN_API_KEY", "STEP_BASE_URL", "GEMINI_API_KEY", "GOOGLE_API_KEY"]);
 
 // The parent's environment minus everything that would tie a child to the calling Claude or DSH session.
 export function cleanEnv(): Record<string, string> {

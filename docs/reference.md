@@ -39,7 +39,7 @@ flowchart TD
 - **冲突有标准流程**：集成冲突停在集成 worktree 里，改完 `continue`；落地时你在 dispatch 之后改过的文件自动三方合并，合不了的给冲突标记和 `.harness-incoming` 副本，并逐项报告。
 - **保留工作现场**：`retry` 默认续接同一个工人对话（含它的上下文），失败的检查输出自动附上；也可以按授权切换引擎和模型。
 - **沙箱隔离**（`dsh` 引擎）：每个工人独立的 `DSH_HOME` 和 `workspace-write` 沙箱，只能写自己的 worktree；无人值守时需要人工审批的操作自动拒绝。
-- **多引擎混合派发**（见[模型与档位选择](engines.md)）：9 种本地 CLI、[10 个 ACP 预设与两个云端引擎](bridge.md)，也支持自定义引擎，每个任务可单独指定引擎、模型和推理档位；run 级引擎只是默认，第二波也可以加入别的引擎。派发前先用 `engines` 工具看清这台机器上有什么。
+- **多引擎混合派发**（见[模型与档位选择](engines.md)）：12 种本地 CLI、[13 个 ACP 预设与两个云端引擎](bridge.md)，也支持自定义引擎，每个任务可单独指定引擎、模型和推理档位；run 级引擎只是默认，第二波也可以加入别的引擎。派发前先用 `engines` 工具看清这台机器上有什么。
 - **嵌套调度**：跑在 `claude` / `claude-api` / `codex` 引擎上的工人自己也能拿到 harness 工具再分发子工人（深度上限默认 3，`DS_WORKERS_NESTED=off` 可关）；调研和复核任务不注入嵌套工具。
 - **多窗口协作**。Claude Code、DSH、Antigravity、Codex、OpenCode 默认共用 `~/.deepseek-harness`。本地独立进程保留各自运行的控制权。需要多个客户端管理同一批任务时，请先[启动共享 Hub](bridge.md#本机-hub)。
 
@@ -134,7 +134,7 @@ flowchart TD
 
 面板只监听 `127.0.0.1`，数据合并所有共用 `~/.deepseek-harness` 的 harness 服务状态（任一宿主发出的任务都看得到，正在跑任务的那个服务的数据最新鲜）。关闭浏览器页不影响工人继续工作，重新打开地址即可。
 
-五个宿主共用同一套面板。概览、工人列表和设置弹窗使用 [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass)（MIT © 2026 Bilal Abdullah Gürşen）。前端组件未加载时可以使用原生控件。复盘与验收区域由服务端提供的页面脚本渲染。详见[面板开发说明](../panel-ui/README.md)。
+[15 个本地主控入口](hosts.md)共用同一套面板。概览、工人列表和设置弹窗使用 [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass)（MIT © 2026 Bilal Abdullah Gürşen）。前端组件未加载时可以使用原生控件。复盘与验收区域由服务端提供的页面脚本渲染。详见[面板开发说明](../panel-ui/README.md)。
 
 ### 调整下一次执行
 
@@ -263,6 +263,10 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 - 按 `server/engines.ts` 里的规格无头启动（提示词投递方式各异：位置参数、`-p`、stdin 或文件）：Codex 报告类工人请求 `read-only`。其他角色使用 `codex -a never exec --json`，沙箱开时 `-s workspace-write`、关时 `-s danger-full-access`；Gemini 是 `-p … --output-format stream-json`（恒带 `--skip-trust`），审批档位开时 `--approval-mode auto_edit`、关时 `yolo`；OpenCode 是 `opencode run`（模型必须 `provider/model`，输出按纯文本容错解析）；ZCode 是一次性 `-p <提示词> --cwd <worktree> --mode edit`，不传模型、走它配置的 GLM；Kimi 是 `-p`，flag 随版本变化、属于 best-effort（与你本机版本不符时用自定义引擎规格覆盖）。
 - 规格里没写明的限制不要假设它们存在：每个结果都要看 `Outside the task's scope`（越界文件）一节再下结论，审核标准对所有引擎一样（见[用法](#用法)的流程）。
 
+**`qoder` / `qoder-acp` 引擎**
+
+[Qoder 接入与验证](installation.md#qoder)说明登录、选模及文件工具的权限。切换 `sandbox` 不会开启自动放行或终端工具。
+
 **`minimax` 引擎**
 
 - 借 Claude Code 二进制打 MiniMax 的 Anthropic 兼容接口：地址默认 `https://api.minimax.io/anthropic`（`DS_WORKERS_MINIMAX_BASE_URL` 可覆盖），key 取 `MINIMAX_API_KEY`（或 `DS_WORKERS_MINIMAX_KEY`），默认模型 `MiniMax-M2.5`，二进制走 `DS_WORKERS_MINIMAX_BIN`（回退 `DS_WORKERS_CLAUDE`）。`mmx` CLI 是多模态工具、不是编程智能体，请不要用它派编程任务。
@@ -284,7 +288,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | `DS_WORKERS_HUB` | `auto` | 在连接时发现本机 Hub。可选 `required` 或 `off` |
 | `DS_WORKERS_CLOUD` | 关闭 | 只有 `on` 且任务授权并配置服务商凭据时才允许云端调用 |
 | `DS_WORKERS_QUOTA_COMMANDS` | 无 | 由本机用户配置的额度查询程序，见[连接说明](bridge.md#额度检测) |
-| `DS_WORKERS_ENGINE` | 自动探测：`dsh` → `claude` → `muse` → `codex` → `gemini` → `opencode` → `zcode` → `kimi` | 默认的工人引擎（内置 id 或自定义引擎 id；只是默认，任务的 `engine` 可覆盖。Antigravity 只是调度方，Codex / OpenCode 既是调度方也是同名引擎） |
+| `DS_WORKERS_ENGINE` | 自动探测：`dsh` → `claude` → `muse` → `codex` → `gemini` → `opencode` → `zcode` → `kimi` → `qoder` | 默认的工人引擎（内置 id 或自定义引擎 id；只是默认，任务的 `engine` 可覆盖。Step Code 和 Antigravity 也能当工人，需显式选择） |
 | `DS_WORKERS_DSH` | Windows: `%LOCALAPPDATA%\Programs\DeepSeek Harness`；其余平台: PATH 与常见安装位置（含 macOS 的 `/Applications/DeepSeek Harness.app`） | DSH 的位置（目录、可执行文件或 macOS 的 `.app` 包） |
 | `DS_WORKERS_HOME` | `~/.deepseek-harness` | 存放 worktree、日志和状态 |
 | `DS_WORKERS_MAX_PARALLEL` | `12` | 每个服务进程内同时运行的工人上限（每个 run 默认 6 个）；非数字或 ≤0 时回退到 12 |
@@ -300,6 +304,11 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | `DS_WORKERS_GEMINI` | PATH 里找到的 `gemini` | `gemini` 引擎用的可执行文件 |
 | `DS_WORKERS_OPENCODE` | PATH 里找到的 `opencode` | `opencode` 引擎用的可执行文件 |
 | `DS_WORKERS_ZCODE` | PATH 里找到的 `zcode` | `zcode` 引擎用的可执行文件 |
+| `DS_WORKERS_STEPFUN` / `DS_WORKERS_STEPFUN_ACP` | Step Code 官方安装目录 | 显式指定 `step` 的完整路径，ACP 设置优先 |
+| `DS_WORKERS_ANTIGRAVITY` / `DS_WORKERS_ANTIGRAVITY_ACP` | `~/.gemini/bin` 或 PATH | 显式指定 `agy` 的完整路径，ACP 设置优先 |
+| `DS_WORKERS_QODER` | 原生安装目录或 PATH 中的 CLI | 两种 Qoder 工人共用的程序路径 |
+| `DS_WORKERS_QODER_ACP` | 同上 | 仅覆盖 ACP 程序路径 |
+| `DS_WORKERS_QODER_MODEL` | Qoder 默认模型 | 仅供 Qoder 两种工人使用的模型 ID |
 | `DS_WORKERS_KIMI` | PATH 里找到的 `kimi` | `kimi` 引擎用的可执行文件 |
 | `DS_WORKERS_MINIMAX_BIN` | 回退 `DS_WORKERS_CLAUDE`，再到 PATH 里的 `claude` | `minimax` 引擎借用的 Claude Code 二进制 |
 | `DS_WORKERS_MINIMAX_BASE_URL` | `https://api.minimax.io/anthropic` | `minimax` 引擎的 Anthropic 兼容接口地址 |
@@ -324,7 +333,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 - **Antigravity 里报错像"quota reached / RESOURCE_EXHAUSTED"**：那是 Antigravity 账户的模型额度问题，与本插件无关；等额度重置或换账号后再让它调度，工人的 DeepSeek 额度不受影响。
 - **Codex 里 harness 工具不可用**：先 `codex mcp get harness` 看解析出的命令/参数/`cwd` 是否指向插件安装目录、默认工具超时是否 3720 秒。若工具调用被审批策略拦住（无头 `codex exec` 下的 `approval policy is never`），插件默认已声明 `default_tools_approval_mode: "approve"`；仍被拦时多半是本机 config.toml 里对该服务器另有策略覆盖。不要改用 `.claude-plugin/mcp.json` 的写法给 Codex——它用 `${CLAUDE_PLUGIN_ROOT}`，Codex 不展开，会导致握手失败（Codex 的镜像行为若把 Claude marketplace 的同名插件也注册进来，以 Codex marketplace 安装的那份为准）。
 - **`muse` 工人起不来或立刻失败**：先在终端跑 `muse --version` 和 `muse exec --provider echo --json "reply ok"` 检查本地 CLI。echo 不会验证真实模型访问权限或账户额度；二进制不在常见路径时设 `DS_WORKERS_MUSE` 为绝对路径。任务的 stderr 在 `<task>.stderr.txt`，事件流在 `<task>.jsonl`。
-- **某个引擎的工人报「CLI not found」**：先调用 `engines` 工具看这台机器上每个引擎的二进制到底找到没有、路径是什么；找不到时装对应 CLI、把 `DS_WORKERS_CODEX` / `DS_WORKERS_GEMINI` / `DS_WORKERS_OPENCODE` / `DS_WORKERS_ZCODE` / `DS_WORKERS_KIMI`（或 `DS_WORKERS_MINIMAX_BIN`）设为绝对路径，或给这个任务换一个本机有的引擎。`minimax` 还要确认 `MINIMAX_API_KEY` 已设置（不要用 `mmx`，它不是编程智能体）。
+- **某个引擎的工人报「CLI not found」**：先调用 `engines` 工具看这台机器上每个引擎的二进制到底找到没有、路径是什么；找不到时装对应 CLI、把 `DS_WORKERS_CODEX` / `DS_WORKERS_GEMINI` / `DS_WORKERS_OPENCODE` / `DS_WORKERS_QODER` / `DS_WORKERS_ZCODE` / `DS_WORKERS_KIMI`（或 `DS_WORKERS_MINIMAX_BIN`）设为绝对路径，或给这个任务换一个本机有的引擎。`minimax` 还要确认 `MINIMAX_API_KEY` 已设置（不要用 `mmx`，它不是编程智能体）。
 - **`opencode` 任务的模型被拒或答非所问**：`opencode` 引擎要求模型写成 `provider/model`（如 `anthropic/claude-sonnet-4-5`），裸模型名没有默认可落。
 - **工人无法执行检查**。先读 stderr 和验证日志。若 Windows 上的 Muse 无法启动沙箱，可由宿主运行独立检查。关闭沙箱会放宽权限，只能在获得明确授权后进行。
 

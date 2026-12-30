@@ -203,8 +203,9 @@ Deno.test("worker model resolution across engines", () => {
 Deno.test("engine registry: builtin ids, lookup and families", () => {
   eq(
     E.BUILTIN_ENGINES.map((e) => e.id).sort(),
-    ["claude", "claude-acp", "codex", "cursor-acp", "cursor-cloud", "devin-acp", "devin-cloud", "dsh", "dsh-acp", "gemini", "grok-acp",
-      "kimi", "kimi-acp", "minimax", "minimax-acp", "muse", "muse-acp", "opencode", "opencode-acp", "zcode", "zcode-acp"],
+    ["antigravity", "antigravity-acp", "claude", "claude-acp", "codex", "cursor-acp", "cursor-cloud", "devin-acp", "devin-cloud",
+      "dsh", "dsh-acp", "gemini", "grok-acp", "kimi", "kimi-acp", "minimax", "minimax-acp", "muse", "muse-acp",
+      "opencode", "opencode-acp", "qoder", "qoder-acp", "stepfun", "stepfun-acp", "zcode", "zcode-acp"],
   );
   eq(E.getEngine("codex")?.label, "Codex CLI");
   eq(E.getEngine("nope"), undefined);
@@ -223,6 +224,9 @@ Deno.test("engine model resolution via resolveEngineModel", () => {
   eq(E.resolveEngineModel("codex", ""), "", "empty spec means the CLI's own default");
   throwsSync(() => E.resolveEngineModel("codex", "deepseek:pro"), /targets engine/);
   eq(E.resolveEngineModel("kimi", "moonshot:kimi-k2"), "kimi-k2");
+  eq(E.resolveEngineModel("qoder", "qoder:fast"), "fast");
+  eq(E.resolveEngineModel("qoder-acp", ""), Deno.env.get("DS_WORKERS_QODER_MODEL")?.trim() ?? "");
+  throwsSync(() => E.resolveEngineModel("qoder", "deepseek:pro"), /targets engine/);
   eq(E.resolveEngineModel("opencode", "anthropic/claude-sonnet-4-5"), "anthropic/claude-sonnet-4-5", "provider/model ids stay whole");
   // claude-api: the spec default and its case-insensitive aliases.
   eq(E.resolveEngineModel("minimax", ""), "MiniMax-M2.5");
@@ -255,6 +259,8 @@ Deno.test("engine registry: custom engines from DS_WORKERS_CUSTOM_ENGINES", () =
     ok(E.isKnownEngine("aiderx"));
     ok(E.customEngines().some((c) => c.id === "aiderx"));
     eq(E.resolveEngineModel("aiderx", "some-model"), "some-model");
+    Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", spec({ eventFormat: "stepfun" }));
+    eq(E.getEngine("aiderx")?.eventFormat, "stepfun");
     Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", spec({ id: "codex" }));
     throwsSync(() => E.customEngines(), /collides/);
     Deno.env.set("DS_WORKERS_CUSTOM_ENGINES", spec({ id: "badx", kind: "weird" }));
@@ -665,7 +671,19 @@ Deno.test("host plugin manifests stay parseable and version-aligned", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const read = (rel: string) => Deno.readTextFileSync(`${root}/${rel}`);
   const pkg = JSON.parse(read("package.json")) as { version: string };
+  const step = JSON.parse(read("step.plugin.json"));
+  eq(step.version, pkg.version, "Step Code plugin version");
+  eq(step.id, "deepseek-harness");
+  eq(step.skills, ["skills"]);
+  eq(step.mcpServers.harness.cwd, ".");
   const claude = JSON.parse(read(".claude-plugin/plugin.json")) as { version: string };
+  const qoder = JSON.parse(read(".qoder-plugin/plugin.json"));
+  eq(qoder.version, pkg.version, "Qoder plugin version");
+  eq(qoder.name, "deepseek-harness");
+  eq(qoder.mcpServers, "./.qoder-plugin/mcp.json");
+  const qoderServer = JSON.parse(read(qoder.mcpServers)).mcpServers.harness;
+  ok(qoderServer.timeout >= 3600000, "Qoder MCP must outlast a 3600s wait");
+  eq(qoderServer.args.at(-1), "${QODER_PLUGIN_ROOT}/server/main.ts");
   const antigravity = JSON.parse(read(".antigravity-plugin/plugin.json")) as { version: string };
   const codex = JSON.parse(read(".codex-plugin/plugin.json")) as { version: string; skills: string; mcpServers: string };
   const marketplace = JSON.parse(read(".agents/plugins/marketplace.json")) as {

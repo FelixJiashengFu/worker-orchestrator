@@ -2,6 +2,13 @@
 
 本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
 
+## [0.17.0] - 2026-12-30
+
+- [15 种本地主控接入方式](docs/hosts.md)均有对应工人。运行 `deno task host --list` 查看配置入口，`--check` 验证本地服务。云端任务仍需要单独授权。
+- Step Code、Qoder 可从插件加载六个技能和同一套 MCP 工具。新增 `stepfun`、`stepfun-acp`、`antigravity` 和 `antigravity-acp`。单次运行可混用这些引擎，原有自动选择顺序保持不变。
+- 新增 `qoder` 命令行工人和 `qoder-acp` 会话工人。两者只使用文件工具，调研和复核只读。可通过 `DS_WORKERS_QODER_MODEL` 单独设置 Qoder 模型。
+- 增加跨宿主预演、模拟工人回归测试和可选的真实写入、复核及合并检查。见 [Qoder 安装说明](docs/installation.md#qoder)。
+
 ## [0.16.1] - 2026-12-29
 
 修复 Windows 上 Hub 意外退出后多个窗口同时恢复时，个别窗口仍会尝试连接旧地址的问题。自动模式确认 Hub 已经停止后，即使有其他进程暂时占用旧地址文件，也会转到本地执行。后续会话会继续清理旧记录。正在运行的 Hub 和明确设置的 `required`、`off` 模式行为不变。
