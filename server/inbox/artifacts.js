@@ -69,9 +69,12 @@ function _interactive(data) {
       ? '<pre id="result"></pre><script>const print=(...values)=>document.querySelector("#result").append(values.map(v=>typeof v==="object"?JSON.stringify(v):String(v)).join(" ")+"\\n");console.log=console.warn=console.error=print;onerror=message=>print(message);<\/script><script>' +
         data.body.replace(/<\/script/gi, '<\\/script') + '<\/script>'
       : data.body;
+    frame.onload = () => frame.setAttribute('aria-busy', 'false');
     const load = () => {
+      frame.setAttribute('aria-busy', 'true');
       frame.srcdoc = prefix + code;
     };
+    load();
     const host = el('div', 'file-preview', frame);
     const controls = el(
       'div',
@@ -80,7 +83,6 @@ function _interactive(data) {
       btn('查看源码', () => _previewDirect(data), 'file'),
     );
     modal('交互预览 · ' + data.title, [controls, host], null, '', '停止并关闭');
-    load();
     return false;
   }, '运行预览');
 }

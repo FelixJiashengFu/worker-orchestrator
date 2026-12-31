@@ -115,6 +115,7 @@ try {
   watch(p);
   // Exercise the video path with a generated canvas. Never ask the OS to capture a real screen.
   await p.addInitScript(() => {
+    if (globalThis.top !== globalThis) return;
     const canvas = document.createElement('canvas');
     canvas.width = 360;
     canvas.height = 200;
@@ -245,16 +246,22 @@ try {
   await sheet.getByLabel('名称').fill('互动图例');
   await sheet.getByLabel('格式').fill('html');
   await sheet.getByLabel('正文').fill(
-    '<h1>图例</h1><button onclick="document.querySelector(`h1`).textContent=`已切换`">切换</button>',
+    '<h1>图例</h1><button style="padding:16px 36px" onclick="document.querySelector(`h1`).textContent=`已切换`">切换</button>',
   );
   await save();
   const row = p.locator('.desk-source-row').filter({ hasText: '互动图例' }).first();
   await by(row, '查看').click();
   await click('交互预览');
   await save(false);
+  await p.locator('.desk-prototype[aria-busy="false"]').waitFor();
   const frame = p.frameLocator('.desk-prototype');
-  await frame.getByText('切换').click();
-  await frame.getByText('已切换').waitFor();
+  const change = frame.getByRole('button', { name: '切换', exact: true });
+  await change.press('Enter');
+  await frame.getByRole('heading', { name: '已切换', exact: true }).waitFor();
+  await click('重新加载');
+  await frame.getByRole('heading', { name: '图例', exact: true }).waitFor();
+  await change.click();
+  await frame.getByRole('heading', { name: '已切换', exact: true }).waitFor();
   assert.equal(await p.locator('.desk-prototype').getAttribute('sandbox'), 'allow-scripts');
   await click('停止并关闭');
   await by(row, '编辑').click();
