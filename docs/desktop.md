@@ -1,33 +1,35 @@
 # 安装独立桌面版
 
-[返回主页](../README.md) · [v0.19.0 全部下载](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) · [模型设置](assistant.md) · [手机配对](mobile.md)
+[返回主页](../README.md) · [v0.20.0 全部下载](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.20.0) · [模型设置](assistant.md) · [手机配对](mobile.md)
 
 桌面包自带 Deno、推理引擎、浏览器驱动和应用资源。完整解压到自己的目录，保留内部路径。启动会打开本机工作台。首次进入「模型与连接」后再决定使用哪个模型。
 
+只想比较排期时，可单独[下载离线调度实验台](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-schedule-lab-0.20.0.html)。Windows 和 Linux 包中的 `Schedule-Lab.html` 在启动器旁，Mac 包中的同名文件位于 `Worker Orchestrator.app/Contents/Resources/workspace/`。用浏览器打开即可，无需运行桌面服务。
+
 | 平台 | 下载和启动 |
 | --- | --- |
-| macOS 13.3+，Apple 芯片 | [arm64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-arm64-0.19.0.zip)，双击 `Worker Orchestrator.app`。 |
-| macOS 13+，Intel | [x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-x64-0.19.0.zip)，双击应用。 |
-| Windows | [x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-x64-0.19.0.zip) 或 [ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-arm64-0.19.0.zip)，运行 `Open Worker Orchestrator.cmd`。 |
-| Linux，glibc | [x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-x64-0.19.0.zip) 或 [ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-arm64-0.19.0.zip)，运行 `./open-orchestrator`。 |
+| macOS 13.3+，Apple 芯片 | [arm64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-macos-arm64-0.20.0.zip)，双击 `Worker Orchestrator.app`。 |
+| macOS 13+，Intel | [x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-macos-x64-0.20.0.zip)，双击应用。 |
+| Windows | [x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-windows-x64-0.20.0.zip) 或 [ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-windows-arm64-0.20.0.zip)，运行 `Open Worker Orchestrator.cmd`。 |
+| Linux，glibc | [x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-linux-x64-0.20.0.zip) 或 [ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-linux-arm64-0.20.0.zip)，运行 `./open-orchestrator`。 |
 
 Mac 版使用 Swift、AppKit 和 WKWebView。应用只有本地临时签名，没有 Apple Developer ID 公证。请先检查下载来源与摘要。系统可能阻止打开，可按系统提供的安全提示处理，或使用下方源码入口。Windows 与 Linux 使用本机浏览器的独立窗口或标签页。运行时保留启动终端，按 Ctrl+C 停止。关闭工作台前先确认由它发起的任务已经结束，退出服务会停止本机推理、设备连接与未完成的生成。
 
 ### 核对下载文件
 
-下载同一版本的 [SHA256SUMS](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/SHA256SUMS)。可直接将下列命令输出和清单上的同名文件比对。完整下载后在该目录运行 `shasum -a 256 -c SHA256SUMS` 或 `sha256sum -c SHA256SUMS`。
+下载同一版本的 [SHA256SUMS](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/SHA256SUMS)。可直接将下列命令输出和清单上的同名文件比对。完整下载后在该目录运行 `shasum -a 256 -c SHA256SUMS` 或 `sha256sum -c SHA256SUMS`。
 
 ```sh
-shasum -a 256 worker-orchestrator-macos-arm64-0.19.0.zip
+shasum -a 256 worker-orchestrator-macos-arm64-0.20.0.zip
 ```
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\worker-orchestrator-windows-x64-0.19.0.zip
+Get-FileHash -Algorithm SHA256 .\worker-orchestrator-windows-x64-0.20.0.zip
 ```
 
 ### 运行源码
 
-下载[完整源码](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-0.19.0.zip)，安装 Deno 2.7+ 并进入包含 `deno.json` 的目录。macOS 可以双击 `Open Worker Orchestrator.command`。
+下载[完整源码](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-0.20.0.zip)，安装 Deno 2.7+ 并进入包含 `deno.json` 的目录。macOS 可以双击 `Open Worker Orchestrator.command`。
 
 ```sh
 deno task app
@@ -54,7 +56,7 @@ deno task inbox:herdr
 
 ```sh
 python3 -B desktop/package.py --cache /tmp/wo-build --output dist darwin-arm64
-python3 -B desktop/verify.py --launch dist/worker-orchestrator-macos-arm64-0.19.0.zip
+python3 -B desktop/verify.py --launch dist/worker-orchestrator-macos-arm64-0.20.0.zip
 ```
 
 其他目标为 `darwin-x64`、`linux-x64-glibc`、`linux-arm64-glibc`、`win32-x64` 和 `win32-arm64`。Mac 目标在 macOS 上构建。仅对当前机器兼容的压缩包使用 `--launch`。该检查在隔离数据目录与空 Deno 缓存中验证打包运行时、浏览器驱动、推理程序、服务启动和个人项目读写。

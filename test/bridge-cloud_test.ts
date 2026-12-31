@@ -394,6 +394,67 @@ Deno.test("cloud patch is pinned, isolated, independently re-reviewed, tested an
   }
 });
 
+Deno.test("a dependent waits through a cloud patch branch switch and resumes if it fails", async () => {
+  const release = Promise.withResolvers<void>();
+  const switching = Promise.withResolvers<WritableStream<Uint8Array>>();
+  const Command = Deno.Command;
+  Deno.env.set("DS_WORKERS_CLOUD", "on");
+  mock(async (path, method, body) => {
+    if (method === "POST") {
+      if (JSON.stringify(body.prompt).includes("hold sibling")) await release.promise;
+      return { agent, run };
+    }
+    if (path.includes("/usage?")) return bill;
+    return { ...run, status: "FINISHED", result: patch("proof", "first") };
+  });
+  const runId = idOf(await H.dispatch({
+    repo, base: "head", engine: "cursor-cloud", quotaPolicy: "off",
+    tasks: [
+      { id: "edit", cloud: { ...target, delivery: "patch" }, files: ["proof"], prompt: "edit" },
+      { id: "sibling", cloud: { ...target, delivery: "report" }, role: "research", prompt: "hold sibling" },
+      { id: "leaf", engine: "fixture", role: "research", dependsOn: ["edit", "sibling"], prompt: "read" },
+    ],
+  }));
+  try {
+    await H.wait({ runId, taskIds: ["edit"], timeoutSec: 15 });
+    const edit = read(runId).tasks[0];
+    assert.equal(edit.state, "done", edit.error);
+    // Only the retry's switch is replaced. Closing stdin releases its failure after the sibling finishes.
+    Deno.Command = new Proxy(Command, {
+      construct(Target, [bin, options]) {
+        if (bin !== "git" || options?.cwd !== edit.worktree || !options.args.includes("switch")) return new Target(bin, options);
+        return {
+          spawn() {
+            const child = new Target(Deno.execPath(), {
+              ...options, stdin: "piped", args: ["eval", "--no-config", "await new Response(Deno.stdin.readable).text(); Deno.exit(3);"],
+            }).spawn();
+            switching.resolve(child.stdin);
+            return child;
+          },
+        };
+      },
+    });
+    const retry = H.retry({ runId, taskId: "edit", feedback: "again", allowCloud: true });
+    const input = await Promise.race([switching.promise, retry]);
+    if (typeof input === "string") assert.fail("Retry skipped the expected branch switch");
+    release.resolve();
+    const during = await H.wait({ runId, taskIds: ["sibling"], timeoutSec: 15 })
+      .then(() => H.inspectRun(runId)!.tasks.map((t) => t.state))
+      .finally(() => input.close());
+    await assert.rejects(retry, /git switch .*failed/);
+    await finished(runId);
+    const [source, , leaf] = read(runId).tasks;
+    assert.deepEqual(during, ["done", "done", "queued"]);
+    assert.equal(source.branch, edit.branch);
+    assert.equal(leaf.state, "done", leaf.error);
+    assert.equal(leaf.pins?.find((p) => p.id === "edit")?.headSha, edit.headSha);
+  } finally {
+    Deno.Command = Command;
+    release.resolve();
+    await H.cleanup({ runId, force: true });
+  }
+});
+
 Deno.test("cloud patch scope and format checked before any file is installed", async () => {
   const dir = home + "/scope";
   await G.worktreeAdd(repo, dir, "test/scope", base);

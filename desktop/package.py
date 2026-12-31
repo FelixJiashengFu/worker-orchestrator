@@ -32,6 +32,10 @@ ASSETS = (
     "scripts/panel.ts",
     "scripts/desktop.ts",
     "scripts/host.ts",
+    "scripts/schedule-lab.ts",
+    "scripts/schedule-lab.html",
+    "scripts/schedule-lab.js",
+    "examples/weighted-plan.json",
     "desktop/DENO-LICENSE.md",
 )
 APP = "Worker Orchestrator"
@@ -86,6 +90,16 @@ def copy_workspace(dest):
             )
         else:
             shutil.copyfile(src, target)
+    # Cross builds cannot execute the target Deno binary. Inline the same
+    # template, sample and Wasm as schedule-lab.ts using the build host.
+    sample = json.loads((dest / "examples/weighted-plan.json").read_text(encoding="utf-8"))
+    page = (dest / "scripts/schedule-lab.html").read_text(encoding="utf-8")
+    script = (dest / "scripts/schedule-lab.js").read_text(encoding="utf-8")
+    wasm = base64.b64encode((dest / "server/worker_orchestrator.wasm").read_bytes()).decode("ascii")
+    page = page.replace("/* LAB */", script).replace("__WASM__", wasm).replace(
+        "__SOURCE__", json.dumps(sample, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    )
+    (dest / "Schedule-Lab.html").write_text(page, encoding="utf-8", newline="\n")
     for f in dest.rglob("*"):
         if f.is_file():
             f.chmod(0o644)

@@ -929,6 +929,8 @@ Deno.test("panel recovers from bind conflict and sets security headers", async (
     const studio = await P.openStudio(false);
     ok(studio.url.includes("/studio#session="), "openStudio recovers on ephemeral port");
     const htmlResp = await fetch(new URL("/", studio.url));
+    // Finish the response before graceful shutdown waits for the connection.
+    await htmlResp.arrayBuffer();
     eq(htmlResp.headers.get("x-content-type-options"), "nosniff");
     ok((htmlResp.headers.get("content-security-policy") ?? "").includes("frame-ancestors 'none'"));
   } finally {

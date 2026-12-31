@@ -7,6 +7,17 @@ const home = Deno.env.get("DS_WORKERS_HOME")!;
 assert.equal(basename(home), "isolated");
 assert(basename(dirname(home)).startsWith("wo-verify-"));
 const workspace = pathToFileURL(resolve("server")).href + "/";
+// Exercise the actual packaged binary, not a Wasm file from the CI checkout.
+const { core } = await import(workspace + "core.ts");
+const sample = JSON.parse(Deno.readTextFileSync("examples/weighted-plan.json"));
+const forecast = core("plan", { ...sample, scheduling: "balanced" });
+assert.deepEqual(forecast.start, ["spec", "docs"]);
+assert.equal(forecast.optimization.baselineMakespan, 11);
+assert.equal(forecast.timeline.makespan, 9);
+assert.equal(forecast.optimization.lowerBound, 9);
+assert.equal(Deno.readTextFileSync("Schedule-Lab.html").includes(
+  Deno.readFileSync("server/worker_orchestrator.wasm").toBase64()
+), true);
 const { STATE_HOME } = await import(workspace + "util.ts");
 assert.equal(STATE_HOME, home);
 const driver = createRequire(import.meta.url)(resolve("desktop/reader/index.js"));

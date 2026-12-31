@@ -6,11 +6,13 @@
 
 <p><strong>在本机管理项目、对比模型，让 15 种编程助手协作写代码和审补丁。</strong></p>
 
-<p><a href="README.en.md">English</a> · <a href="#下载"><strong>下载 v0.19.0</strong></a> · <a href="#快速开始">快速开始</a> · <a href="#手机配对">手机配对</a> · <a href="#编程助手">编程助手</a></p>
+<p><a href="README.en.md">English</a> · <a href="#下载"><strong>下载 v0.20.0</strong></a> · <a href="#快速开始">快速开始</a> · <a href="#手机配对">手机配对</a> · <a href="#编程助手">编程助手</a></p>
 
 <p><a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main" alt="主分支测试"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml/badge.svg?branch=main" alt="桌面构建"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml/badge.svg?branch=main" alt="移动端构建"></a></p>
 
 </div>
+
+**v0.20.0 · [下载离线调度实验台][dl-lab]**　无需登录或启动模型。用相同的任务、优先级和并发限制，查看不同排队顺序如何影响完工时间。[查看示例](#调度与返工)
 
 ![项目对话与可编辑的摘要并排显示。截图使用模拟的光谱记录。](docs/images/assistant-canvas.png)
 
@@ -26,7 +28,7 @@
 
 桌面包自带 Deno 和本机推理引擎，首次启动不会自动下载模型或调用付费服务。Apple 芯片版需要 macOS 13.3+，Intel 版需要 macOS 13+。Mac 应用使用临时签名，未经 Apple 公证。
 
-[全部发布文件](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) · [安装与迁移](docs/desktop.md) · [SHA-256 清单][dl-hashes] · [校验方法](docs/desktop.md#核对下载文件) · [完整源码][dl-source] · [本版功能与限制](docs/coverage.md)
+[全部发布文件](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.20.0) · [安装与迁移](docs/desktop.md) · [SHA-256 清单][dl-hashes] · [校验方法](docs/desktop.md#核对下载文件) · [完整源码][dl-source] · [本版功能与限制](docs/coverage.md)
 
 [项目与知识](docs/projects.md) · [模型与工具](docs/assistant.md) · [派工流程](#工作流程) · [工人面板](#工人面板) · [研究工作台](#研究工作台) · [版本验证](#版本验证)
 
@@ -166,6 +168,15 @@ deno task host stepfun --check
 
 ## 调度与返工
 
+**先看再派工。** [下载实验台][dl-lab] 后用浏览器打开 HTML，也可以在桌面包中找 `Schedule-Lab.html`。从源码运行 `deno task schedule:lab` 会生成 `dist/worker-schedule.html`。页面使用随包的 Rust/Wasm 内核，断网时也能编辑任务图、调整权重与并发、导出对比结果。
+
+![调度实验台对照图，关键路径策略预计 11 个单位，均衡调度预计 9 个单位](docs/images/schedule-lab-020.png)
+
+将[示例](examples/weighted-plan.json)交给 `plan`。默认策略 `critical` 先让 Codex 做基准测试，修改任务需要等待接口检查。只在顶层加入 `"scheduling": "balanced"`，调度器会让 Codex 先检查接口，随后 Muse 修改代码，Codex 同时跑基准测试。预演从 **11 降到 9 个相对工作量单位**。这是当前示例的工期估计，实际耗时还取决于模型和其他运行。
+
+- 任务 `weight` 默认为 1。均衡模式在相同优先级内比较最多四种顺序，只有工期缩短才换方案。用 `timeline: true` 查看每项任务的区间和峰值并发。`optimization.lowerBound` 给出预计工期下界。
+- 用 `insights` 临时比较运行中的策略。实际派工时在 `dispatch` 中指定 `scheduling`，去掉 `timeline`。上游重试后先查看 `schedule.stale`，按依赖顺序刷新过期结果，再重试受阻后继。即使提交未变，新的尝试编号也会让旧输入过期。
+- 若派工记录写入失败，系统会拒绝启动本批新任务。原有任务仍可继续。请检查磁盘空间和写入权限后重试。
 - 默认的 `adaptive` 模式错开写入范围重叠的任务。要把上游改动传给下一位工人，显式声明 `dependsOn`。高风险变更会要求最终验收。
 - 同一服务或 Hub 中，就绪的运行轮流获得名额。每次运行内部考虑优先级、依赖链和引擎上限。[调度示例](examples/adaptive.json) · [规模测试](docs/performance.md)
 - 给 `wait` 传入 `runId`、`mode: "any"`、`format: "review"`、`batchSize: 3`，分批读取新结果。大补丁可用 `maxDiffChars: 0` 先看检查结论，再用 `result` 定位完整差异。
@@ -274,15 +285,16 @@ cli=../target/debug/worker-orchestrator
 
 ## 版本验证
 
-[v0.19.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) 于 2026 年 12 月 31 日发布。[合并记录 #13](https://github.com/FelixJiashengFu/worker-orchestrator/pull/13) · [更新日志](CHANGELOG.md)
+[发布说明与校验文件](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.20.0) · [比较 v0.19.0 到 v0.20.0 的改动](https://github.com/FelixJiashengFu/worker-orchestrator/compare/v0.19.0...v0.20.0) · [更新日志](CHANGELOG.md)
 
-| 验证范围 | 结果 |
+| 检查 | 如何复验 |
 | --- | --- |
-| [Windows 与 Ubuntu 回归](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/53014369657) | 286 项 Deno、55 项 Rust 测试通过。浏览器测试覆盖项目、对话、嵌入面板与无障碍。 |
-| [桌面包](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/53014369667) | 结合上方 x64 回归，macOS、Windows 和 Linux 各两种架构均通过启动检查。 |
-| [移动客户端](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/53014369690) | Android 和 iPhone 模拟器启动通过。配对、照片和画面传输另用独立浏览器页面测试。 |
+| [Rust 与 Wasm](https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml) | 用 `cargo test --locked` 运行原生测试，再用 `deno task test` 检查派工、复核和故障恢复。升级内核时用 `deno task wasm` 重建随包模块。 |
+| [离线调度](docs/performance.md) | `deno task scale` 包含 1,024 个任务的完整排期测试。记录的是计算耗时，工人的实际执行时间另计。 |
+| [桌面包](https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml) | 启动检查从解压后的文件加载 Wasm，核对实验台内核、默认预演和均衡预演。Windows 与 Linux 的 x64 包由主 CI 检查。 |
+| [移动客户端](https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml) | Android 和 iPhone 模拟器启动测试。实体手机、跨运营商配对及各付费服务的可用性需另行核实。 |
 
-在 Apple 芯片 Mac 上实测了两个 Qwen3 模型的项目问答。尚未覆盖所有付费模型、真实手机和跨运营商网络。桌面与手机截图使用模拟资料。[详细验证范围](docs/coverage.md#如何复验)
+v0.19.0 在 Apple 芯片 Mac 上验证过两个 Qwen3 模型的项目问答。本版的调度回归使用离线工人和临时 Git 仓库。截图使用示例数据。[详细验证范围](docs/coverage.md#如何复验)
 
 <details>
 <summary>历史派工实测与账号要求</summary>
@@ -293,18 +305,19 @@ cli=../target/debug/worker-orchestrator
 
 [构建与测试](docs/reference.md#开发与测试) · [连接指南](docs/bridge.md) · [排查问题](docs/reference.md#排查问题) · [设计参考](docs/references.md) · [MIT 许可](LICENSE)
 
-[dl-mac]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-arm64-0.19.0.zip
-[dl-intel]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-x64-0.19.0.zip
-[dl-win]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-x64-0.19.0.zip
-[dl-winarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-arm64-0.19.0.zip
-[dl-linux]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-x64-0.19.0.zip
-[dl-linuxarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-arm64-0.19.0.zip
-[dl-android]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-android-preview-0.19.0.apk
-[dl-ios]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-ios-source-0.19.0.zip
-[dl-simulator]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-ios-simulator-arm64-0.19.0.zip
-[dl-mobile]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-mobile-web-0.19.0.zip
-[dl-source]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-0.19.0.zip
-[dl-step]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-stepcode-0.19.0.zip
-[dl-qoder]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-qoder-0.19.0.zip
-[dl-dsh]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/dsh-parallel-workers-0.19.0.tgz
-[dl-hashes]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/SHA256SUMS
+[dl-mac]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-macos-arm64-0.20.0.zip
+[dl-intel]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-macos-x64-0.20.0.zip
+[dl-win]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-windows-x64-0.20.0.zip
+[dl-winarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-windows-arm64-0.20.0.zip
+[dl-linux]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-linux-x64-0.20.0.zip
+[dl-linuxarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-linux-arm64-0.20.0.zip
+[dl-android]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-android-preview-0.20.0.apk
+[dl-ios]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-ios-source-0.20.0.zip
+[dl-simulator]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-ios-simulator-arm64-0.20.0.zip
+[dl-mobile]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-mobile-web-0.20.0.zip
+[dl-source]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-0.20.0.zip
+[dl-step]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-stepcode-0.20.0.zip
+[dl-qoder]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-qoder-0.20.0.zip
+[dl-dsh]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/dsh-parallel-workers-0.20.0.tgz
+[dl-hashes]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/SHA256SUMS
+[dl-lab]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-schedule-lab-0.20.0.html

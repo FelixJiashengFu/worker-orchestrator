@@ -60,6 +60,29 @@ try {
   scheduler("plan/8", 8, 0);
   scheduler("plan/1024-independent", 1024, 0);
   scheduler("plan/512-shared-512-independent", 1024, 512);
+  // Two independent weighted chains plus file and engine contention. The
+  // optional forecast must never omit a worker or launch one twice.
+  const workload = Array.from({ length: 1024 }, (_, i) => ({
+    id: "work-" + i, engine: "e" + i % 3, weight: i % 7 + 1,
+    files: ["src/group-" + i % 10 + "/**"],
+    dependsOn: i >= 2 && i < 512 ? ["work-" + (i - 2)] : [],
+  }));
+  measure("plan/1024-weighted-timeline", workload.length, () => {
+    const result = core<Plan>("plan", { tasks: workload, maxParallel: 8, engineLimits: { e0: 2 }, timeline: true });
+    const { tasks, peakParallel } = result.timeline!;
+    if (peakParallel > 8 || tasks.length !== workload.length) throw new Error("Invalid forecast");
+    return new Set(tasks.map((t) => t.id)).size;
+  });
+  measure("plan/1024-balanced", workload.length, () => {
+    const result = core<Plan>("plan", {
+      tasks: workload, maxParallel: 8, engineLimits: { e0: 2 }, timeline: true, scheduling: "balanced",
+    });
+    const { lowerBound, makespan, baselineMakespan } = result.optimization!;
+    if (lowerBound > makespan || makespan > baselineMakespan || result.timeline?.makespan !== makespan) {
+      throw new Error("Invalid schedule comparison");
+    }
+    return new Set(result.timeline.tasks.map((t) => t.id)).size;
+  });
   const util = await import("../server/util.ts");
   const scopes = Array.from({ length: 12 }, (_, i) => "packages/lib-" + i + "/**/*.ts");
   const paths = Array.from({ length: 5000 }, (_, i) => "packages/lib-" + (i % 20) + "/src/file-" + i + ".ts");

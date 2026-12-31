@@ -1,6 +1,6 @@
 //! Pure decisions shared by the native CLI and the packaged Wasm. Never
 //! inspect prompts, run a shell or turn model text into executable policy.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,6 +17,7 @@ pub enum Mode {
 pub struct Signals {
     risks: Vec<String>,
     observed_files: Vec<String>,
+    observed: FileSummary,
     prior_failures: u32,
     repeat_failures: u32,
 }
@@ -84,10 +85,9 @@ pub(crate) fn normalized_path(path: &str) -> String {
         .join("/")
 }
 
-fn sensitive_path(raw_file: &str) -> Option<&'static str> {
-    let file = raw_file.to_lowercase();
+fn sensitive_path(raw_file: &str, file: &str) -> Option<&'static str> {
     let name = file.rsplit('/').next()?;
-    if matches!(file.as_str(), ".github/workflows" | "deploy")
+    if matches!(file, ".github/workflows" | "deploy")
         || file.starts_with(".github/workflows/")
         || file == ".gitlab-ci.yml"
         || file.starts_with("deploy/")
@@ -153,7 +153,7 @@ fn sensitive_path(raw_file: &str) -> Option<&'static str> {
     if name.ends_with(".sql") {
         return Some("data");
     }
-    if matches!(file.as_str(), "" | ".") || file.starts_with('*') || file.starts_with('?') {
+    if matches!(file, "" | ".") || file.starts_with('*') || file.starts_with('?') {
         return Some("broadScope");
     }
     // Writing about authentication is not changing it.
@@ -175,6 +175,43 @@ fn sensitive_path(raw_file: &str) -> Option<&'static str> {
     None
 }
 
+// Union of reasons and logical OR of nonDocs give the same result for
+// any partition of a change list. Neither operation can remove a risk.
+#[derive(Default, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileSummary {
+    reasons: BTreeSet<String>,
+    non_docs: bool,
+}
+
+impl FileSummary {
+    fn inspect(&mut self, path: &str) {
+        let raw = normalized_path(path);
+        let lower = raw.to_lowercase();
+        if let Some(tag) = sensitive_path(&raw, &lower) {
+            self.reasons.insert(tag.to_owned());
+        }
+        self.non_docs |=
+            !(lower.ends_with(".md") || lower.ends_with(".rst") || lower.ends_with(".txt"));
+    }
+}
+
+pub(crate) fn classify(input: Value) -> Result<Value, String> {
+    let files = input["files"].as_array().ok_or("Expected files array")?;
+    let mut summary = FileSummary::default();
+    for file in files {
+        summary.inspect(file.as_str().ok_or("Expected a file path")?);
+    }
+    Ok(json!(summary))
+}
+
+fn file_risk(tag: &str) -> bool {
+    matches!(
+        tag,
+        "security" | "payments" | "release" | "data" | "contract" | "dependencies"
+    )
+}
+
 impl Assessment {
     pub fn inspect(
         &mut self,
@@ -182,18 +219,16 @@ impl Assessment {
         files: &[String],
         writer: bool,
     ) -> Result<(), String> {
+        if signals
+            .observed
+            .reasons
+            .iter()
+            .any(|tag| !file_risk(tag) && tag != "broadScope")
+        {
+            return Err("Unknown observed file risk".into());
+        }
         for tag in &signals.risks {
-            if !matches!(
-                tag.as_str(),
-                "security"
-                    | "payments"
-                    | "release"
-                    | "data"
-                    | "contract"
-                    | "dependencies"
-                    | "shared"
-                    | "unknownCause"
-            ) {
+            if !file_risk(tag) && !matches!(tag.as_str(), "shared" | "unknownCause") {
                 return Err("Unknown risk tag".into());
             }
             if writer {
@@ -207,16 +242,12 @@ impl Assessment {
         if !files.is_empty() {
             self.scoped += 1;
         }
-        let mut docs = !files.is_empty();
+        let mut summary = signals.observed.clone();
         for p in files.iter().chain(&signals.observed_files) {
-            let raw_path = normalized_path(p);
-            let path = raw_path.to_lowercase();
-            if let Some(tag) = sensitive_path(&raw_path) {
-                self.reasons.insert(tag.to_owned());
-            }
-            docs &= path.ends_with(".md") || path.ends_with(".rst") || path.ends_with(".txt");
+            summary.inspect(p);
         }
-        if docs {
+        self.reasons.extend(summary.reasons);
+        if !files.is_empty() && !summary.non_docs {
             self.docs_only += 1;
         }
         if signals.repeat_failures >= 2 {

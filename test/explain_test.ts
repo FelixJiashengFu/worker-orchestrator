@@ -16,6 +16,14 @@ const failed = (stderr: string) =>
   task({ state: "failed", error: "Worker exited with code 1 and no result.", attempts: [{ n: 1, startedAt: 1, exitCode: 1, stderr }] });
 const run = (tasks: Task[], over: Partial<Run> = {}): Run => ({ id: "r", tasks, ...over }) as unknown as Run;
 
+Deno.test("a stale input calls for refreshing the producer before retrying its consumer", () => {
+  const advice = explainTask(task({ state: "blocked", error: "Dependency check is stale. Refresh it before retrying." }), "cli")!;
+  assert.equal(advice.code, "stale");
+  assert.equal(advice.act, true);
+  assert.match(advice.zh.what, /check.*过期/);
+  assert.match(advice.en.next, /schedule\.stale.*check.*retry/i);
+});
+
 Deno.test("each way to stop has its own reason and next step", () => {
   const blocked = task({ state: "blocked", error: "Dependency base failed or was blocked" });
   const cases: [Task, string][] = [

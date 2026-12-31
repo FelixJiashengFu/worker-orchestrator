@@ -1,6 +1,6 @@
 # 随身工作台
 
-[桌面版](desktop.md) · [下载](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) · [能力和验证范围](coverage.md)
+[桌面版](desktop.md) · [下载](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.20.0) · [能力和验证范围](coverage.md)
 
 手机可以把多台电脑的工作动态合并到一张列表。每行都标明所属电脑，打开和回复时会回到对应的连接。电脑保留模型配置和对话数据库，两端都需要保持运行。
 
@@ -10,10 +10,10 @@
 
 | 环境 | 使用方式 |
 | --- | --- |
-| Android | [测试 APK](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-android-preview-0.19.0.apk)。需要 Android 8+ 和支持 WebRTC、CompressionStream 的新版系统 WebView。使用当次 CI 的预览签名，不同构建不能保证覆盖安装，更新时可能需要先卸载旧预览客户端。 |
-| iPhone 或 iPad | [iOS 源码包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-ios-source-0.19.0.zip)内含 Swift Playgrounds 应用项目。真机安装需在 Xcode 中选择自己的团队与可用标识并签名。也可以按下方说明使用 HTTPS 网页。 |
-| Apple 芯片 Mac 上的 iPhone 模拟器 | [iOS 模拟器包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-ios-simulator-arm64-0.19.0.zip)。先在 Xcode 中启动 iOS 17+ 模拟器，解压后用 `xcrun simctl install booted Orchestrator.app` 安装。该包仅适用于模拟器。 |
-| 其他设备 | [随身网页版](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-mobile-web-0.19.0.zip)。解压后用支持安全上下文的浏览器打开单文件，或放到自己信任的 HTTPS 静态站点。若文件预览器不支持 WebRTC，请改用浏览器或 HTTPS。 |
+| Android | [测试 APK](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-android-preview-0.20.0.apk)。需要 Android 8+ 和支持 WebRTC、CompressionStream 的新版系统 WebView。使用当次 CI 的预览签名，不同构建不能保证覆盖安装，更新时可能需要先卸载旧预览客户端。 |
+| iPhone 或 iPad | [iOS 源码包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-ios-source-0.20.0.zip)内含 Swift Playgrounds 应用项目。真机安装需在 Xcode 中选择自己的团队与可用标识并签名。也可以按下方说明使用 HTTPS 网页。 |
+| Apple 芯片 Mac 上的 iPhone 模拟器 | [iOS 模拟器包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-ios-simulator-arm64-0.20.0.zip)。先在 Xcode 中启动 iOS 17+ 模拟器，解压后用 `xcrun simctl install booted Orchestrator.app` 安装。该包仅适用于模拟器。 |
+| 其他设备 | [随身网页版](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-mobile-web-0.20.0.zip)。解压后用支持安全上下文的浏览器打开单文件，或放到自己信任的 HTTPS 静态站点。若文件预览器不支持 WebRTC，请改用浏览器或 HTTPS。 |
 
 ## 无需部署配对服务
 

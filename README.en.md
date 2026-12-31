@@ -6,11 +6,13 @@
 
 <p><strong>A local AI workspace for project chats, model comparisons and 15 coding assistants.</strong></p>
 
-<p><a href="README.md">简体中文</a> · <a href="#downloads"><strong>Download v0.19.0</strong></a> · <a href="#quick-start">Quick start</a> · <a href="#phone-pairing">Mobile</a> · <a href="#coding-agents">Agents</a></p>
+<p><a href="README.md">简体中文</a> · <a href="#downloads"><strong>Download v0.20.0</strong></a> · <a href="#quick-start">Quick start</a> · <a href="#phone-pairing">Mobile</a> · <a href="#coding-agents">Agents</a></p>
 
 <p><a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main" alt="Core tests"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml/badge.svg?branch=main" alt="Desktop builds"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml/badge.svg?branch=main" alt="Mobile builds"></a></p>
 
 </div>
+
+**v0.20.0 · [Download the offline scheduling lab][dl-lab]**　Compare two schedules with identical priorities and worker limits. No login or model required. The lab has a Chinese interface. [See the example](#scheduling-and-retries)
 
 ![A project chat beside an editable summary. The interface is in Chinese and the conversation uses sample spectroscopy notes.](docs/images/assistant-canvas.png)
 
@@ -26,7 +28,7 @@
 
 Desktop bundles include Deno and a local inference engine. First launch does not download a model or call a paid service. The Apple silicon build needs macOS 13.3+ and the Intel build needs macOS 13+. Both use ad hoc signatures and lack Apple notarization.
 
-[All release files](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) · [Setup and migration](docs/desktop.md) · [SHA-256 checksums][dl-hashes] · [Verify a download](docs/desktop.md#核对下载文件) · [Source ZIP][dl-source] · [Feature coverage](docs/coverage.md)
+[All release files](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.20.0) · [Setup and migration](docs/desktop.md) · [SHA-256 checksums][dl-hashes] · [Verify a download](docs/desktop.md#核对下载文件) · [Source ZIP][dl-source] · [Feature coverage](docs/coverage.md)
 
 [Projects](docs/projects.md) · [Models and tools](docs/assistant.md) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Research workbench](#research-workbench) · [Release verification](#release-verification)
 
@@ -168,6 +170,15 @@ Pass the [CSV plan](examples/csv-plan.json) to the MCP `plan` tool. Expect three
 
 ## Scheduling and retries
 
+**Preview before dispatch.** Open the [standalone HTML lab][dl-lab] or `Schedule-Lab.html` in a desktop package. From source, run `deno task schedule:lab` and open `dist/worker-schedule.html`. It runs the plugin's Rust/Wasm core offline. Change task weights and worker limits, edit the graph as JSON or export the results.
+
+![Two schedules for the same tasks. The default finishes at 11 relative units and balanced finishes at 9.](docs/images/schedule-lab-020.png)
+
+Pass the [example](examples/weighted-plan.json) to `plan`. The default `critical` strategy starts the benchmark first. Add only `"scheduling": "balanced"` at the top level. Codex now checks the interface first so Muse can edit while Codex runs the benchmark. The projected finish moves from **11 to 9 relative work units**. Actual duration depends on the models and competing runs.
+
+- Task `weight` defaults to 1. Balanced compares up to four orders within each priority level and switches only for a shorter forecast. Set `timeline: true` to see the intervals and peak concurrency. See `optimization.lowerBound` for the projected lower bound.
+- Use `insights` to preview a different strategy without changing an active run. For execution, set `scheduling` on `dispatch` and omit `timeline`. After an upstream retry, inspect `schedule.stale`, refresh affected tasks in dependency order and retry blocked consumers. A new attempt invalidates old inputs even at the same commit.
+- If a dispatch record cannot be saved, the new batch will not start. Existing workers can continue. Check disk space and write permissions before retrying.
 - The default `adaptive` mode staggers writes to overlapping files. Set `dependsOn` to pass changes downstream. High-risk changes require final acceptance.
 - Within a service or Hub, ready runs take turns using free slots. Each run respects priorities, dependency chains and engine limits. [Example](examples/adaptive.json) · [Offline measurements](docs/performance.md)
 - To review up to three new results at a time, call `wait` with `runId`, `mode: "any"`, `format: "review"` and `batchSize: 3`. For large patches, use `maxDiffChars: 0` to see checks first and `result` to locate the full diff.
@@ -278,15 +289,16 @@ The native `plan` command reports checks inferred from risk. The MCP plugin also
 
 ## Release verification
 
-[v0.19.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) shipped on December 31, 2026. [Pull request #13](https://github.com/FelixJiashengFu/worker-orchestrator/pull/13) · [Changelog](CHANGELOG.md)
+[Release notes and checksums](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.20.0) · [Compare v0.19.0 with v0.20.0](https://github.com/FelixJiashengFu/worker-orchestrator/compare/v0.19.0...v0.20.0) · [Changelog](CHANGELOG.md)
 
-| Scope | Result |
+| Check | What to verify |
 | --- | --- |
-| [Windows and Ubuntu](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/53014369657) | 286 Deno and 55 Rust tests passed. Browser tests cover projects, chat, the embedded panel and accessibility. |
-| [Desktop builds](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/53014369667) | Together with the x64 checks above, startup tests covered both architectures on macOS, Windows and Linux. |
-| [Mobile clients](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/53014369690) | Android and iPhone simulator startup passed. Separate browser pages exercised pairing, photos and video. |
+| [Rust and Wasm](https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml) | Run `cargo test --locked` for native checks and `deno task test` for dispatch, review and failure recovery. Rebuild the bundled core with `deno task wasm` after Rust changes. |
+| [Offline scheduling](docs/performance.md) | `deno task scale` includes a 1,024-task forecast. It measures planning overhead. Actual worker durations are separate. |
+| [Desktop packages](https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml) | Startup checks load the packaged Wasm, compare the lab binary and exercise both scheduling modes. The main CI workflow handles the Windows and Linux x64 builds. |
+| [Mobile clients](https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml) | Launch checks run in Android and iPhone simulators. Physical phones, cross-carrier pairing and paid provider availability require separate checks. |
 
-Both Qwen3 models answered project questions on an Apple silicon Mac. Coverage excludes physical phones, cross-carrier connections and an exhaustive test of paid providers. UI screenshots use sample data. [Detailed verification scope](docs/coverage.md#如何复验)
+The Apple silicon Qwen3 project tests were performed for v0.19.0. This release tests scheduling with offline workers in temporary Git repositories. Screenshots use sample data. [Detailed coverage](docs/coverage.md#如何复验)
 
 <details>
 <summary>Earlier live dispatch tests and provider access</summary>
@@ -297,18 +309,19 @@ In [v0.17.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag
 
 [Build and test](docs/reference.md#开发与测试) · [Connections](docs/bridge.en.md) · [Troubleshooting](docs/reference.md#排查问题) · [Design references](docs/references.md) · [MIT license](LICENSE)
 
-[dl-mac]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-arm64-0.19.0.zip
-[dl-intel]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-x64-0.19.0.zip
-[dl-win]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-x64-0.19.0.zip
-[dl-winarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-arm64-0.19.0.zip
-[dl-linux]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-x64-0.19.0.zip
-[dl-linuxarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-arm64-0.19.0.zip
-[dl-android]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-android-preview-0.19.0.apk
-[dl-ios]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-ios-source-0.19.0.zip
-[dl-simulator]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-ios-simulator-arm64-0.19.0.zip
-[dl-mobile]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-mobile-web-0.19.0.zip
-[dl-source]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-0.19.0.zip
-[dl-step]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-stepcode-0.19.0.zip
-[dl-qoder]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-qoder-0.19.0.zip
-[dl-dsh]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/dsh-parallel-workers-0.19.0.tgz
-[dl-hashes]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/SHA256SUMS
+[dl-mac]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-macos-arm64-0.20.0.zip
+[dl-intel]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-macos-x64-0.20.0.zip
+[dl-win]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-windows-x64-0.20.0.zip
+[dl-winarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-windows-arm64-0.20.0.zip
+[dl-linux]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-linux-x64-0.20.0.zip
+[dl-linuxarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-linux-arm64-0.20.0.zip
+[dl-android]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-android-preview-0.20.0.apk
+[dl-ios]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-ios-source-0.20.0.zip
+[dl-simulator]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-ios-simulator-arm64-0.20.0.zip
+[dl-mobile]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-mobile-web-0.20.0.zip
+[dl-source]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-0.20.0.zip
+[dl-step]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-stepcode-0.20.0.zip
+[dl-qoder]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-qoder-0.20.0.zip
+[dl-dsh]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/dsh-parallel-workers-0.20.0.tgz
+[dl-hashes]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/SHA256SUMS
+[dl-lab]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.20.0/worker-orchestrator-schedule-lab-0.20.0.html

@@ -42,7 +42,7 @@ export async function search(raw: unknown, which?: unknown) {
     }
     const headers: Record<string, string> = {
       Accept: "application/json",
-      "User-Agent": "WorkerOrchestrator/0.19 (https://github.com/FelixJiashengFu/worker-orchestrator)",
+      "User-Agent": "WorkerOrchestrator/0.20 (https://github.com/FelixJiashengFu/worker-orchestrator)",
     };
     const lang = /[\u3400-\u9FFF]/.test(query) ? "zh" : "en";
     let url = new URL("https://" + lang + ".wikipedia.org/w/api.php");
