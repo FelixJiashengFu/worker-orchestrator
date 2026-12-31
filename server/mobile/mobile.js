@@ -10,7 +10,14 @@ const initial = location.hash.slice(1);
 if (initial) history.replaceState(null, '', location.pathname);
 $('manual').hidden = !!initial;
 const computers = new Map();
-let selected = null, joining = null, view = 'all', current = null, proposal = null, photo = '', serial = 0;
+let selected = null,
+  joining = null,
+  adding = false,
+  view = 'all',
+  current = null,
+  proposal = null,
+  photo = '',
+  serial = 0;
 const show = (id, value) => {
   $(id).hidden = !value;
 };
@@ -57,6 +64,7 @@ function clearDetails() {
 }
 function resetPair() {
   joining = null;
+  adding = false;
   $('digits').textContent = '';
   $('answer').value = $('invite').value = $('ice-key').value = '';
   for (const id of ['response', 'code', 'cancel-join']) show(id, false);
@@ -81,6 +89,7 @@ function finish(d) {
   d.stream = null;
   d.feed = [];
   d.terminal = null;
+  d.reader = null;
   d.buffer = '';
   $('search').value = '';
   render();
@@ -94,25 +103,26 @@ function select(d) {
 }
 function render() {
   const all = [...computers.values()];
-  show('pair', !!joining || !all.length);
-  show('feed', !!selected && !current && !joining);
-  show('computers', all.length > 1 && !current && !joining);
-  show('disconnect', !!selected && !joining);
+  show('pair', adding || !!joining || !all.length);
+  show('feed', !!selected && !current && !adding && !joining);
+  show('computers', all.length > 1 && !current && !adding && !joining);
+  show('disconnect', !!selected && !adding && !joining);
   show('add', all.length < 4);
   show('create', !!selected?.create && !!selected.models?.length);
   $('active').replaceChildren(...all.map((d) => new Option(d.label, d.key)));
   if (selected) $('active').value = selected.key;
-  show('screen', !!selected?.screen && !joining);
-  const stream = selected?.screen && !joining ? selected.stream : null;
+  show('screen', !!selected?.screen && !adding && !joining);
+  const stream = selected?.screen && !adding && !joining ? selected.stream : null;
   if ($('stream').srcObject !== stream) $('stream').srcObject = stream || null;
-  show('console', !!selected?.terminal && !joining);
+  renderReader();
+  show('console', !!selected?.terminal && !adding && !joining);
   $('terminal').textContent = selected?.terminal?.text || '';
   $('console-label').textContent = '共享终端 · ' + (selected?.terminal?.id || '');
   if (!selected) {
     $('list').replaceChildren();
     return;
   }
-  if (!current && !joining) draw();
+  if (!current && !adding && !joining) draw();
 }
 function draw() {
   const filters = $('filters');
@@ -232,6 +242,7 @@ function received(d, m) {
     d.content = !!m.content;
     d.reply = !!m.reply;
     d.create = !!m.create;
+    d.project = m.project || '';
     d.label = m.label || '我的电脑';
     computers.set(d.key, d);
     render();
@@ -262,6 +273,9 @@ function received(d, m) {
   else if (m.type === 'screen') {
     d.screen = m.show;
     render();
+  } else if (m.type === 'reader') {
+    d.reader = m.title ? m : null;
+    renderReader();
   } else if (m.type === 'terminal') {
     d.terminal = m.id ? m : null;
     render();
@@ -457,11 +471,12 @@ $('back').onclick = () => {
 };
 $('active').onchange = () => select(computers.get($('active').value));
 $('search').oninput = draw;
-$('create').onclick = () => openThread(selected, 'new', '新建对话', 'chat');
+$('create').onclick = () =>
+  openThread(selected, 'new', selected.project ? '新对话 · ' + selected.project : '新建对话', 'chat');
 $('add').onclick = () => {
   resetPair();
-  show('pair', true);
-  show('feed', false);
+  adding = true;
+  render();
   show('cancel-join', true);
   $('invite').focus();
 };
@@ -507,3 +522,32 @@ addEventListener('pagehide', () => {
   for (const d of computers.values()) finish(d);
   if (joining) finish(joining);
 });
+
+let displayedPage;
+function renderReader() {
+  const d = selected, web = d?.reader;
+  show('web', !!web && !adding && !joining);
+  if (displayedPage === web) return;
+  displayedPage = web;
+  $('site').textContent = web ? '网页 · ' + web.title : '共享网页';
+  $('web-copy').textContent = web?.text || '';
+  $('web-image').removeAttribute('src');
+  show('web-image', !!web?.image);
+  if (web?.image) $('web-image').src = 'data:image/jpeg;base64,' + web.image;
+  $('web-links').replaceChildren();
+  show('web-controls', !!web?.control);
+  if (!web?.control) return;
+  const move = (arg) => {
+    if (d === selected && d.reader === web && d.channel.readyState === 'open') {
+      send(d, { type: 'reader', revision: web.revision, ...arg });
+    }
+  };
+  $('prev-screen').onclick = () => move({ mode: 'scroll', delta: -1 });
+  $('next-screen').onclick = () => move({ mode: 'scroll', delta: 1 });
+  for (const entry of web.links) {
+    const b = node('button');
+    b.append(node('strong', entry.title), node('small', entry.url));
+    b.onclick = () => move({ mode: 'link', index: entry.index });
+    $('web-links').append(b);
+  }
+}

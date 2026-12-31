@@ -35,6 +35,7 @@ jobs:
           name: android-preview
           path: dist/*.apk
           if-no-files-found: error
+          retention-days: 5
   ios:
     runs-on: macos-15
     timeout-minutes: 25
@@ -47,3 +48,4 @@ jobs:
           name: ios-simulator
           path: dist/*.zip
           if-no-files-found: error
+          retention-days: 5

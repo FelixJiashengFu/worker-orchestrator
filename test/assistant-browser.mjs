@@ -73,10 +73,15 @@ async function manual(secondary, label, canReply) {
   await by(secondary, '离线配对').click();
   await box.locator('textarea').first().waitFor();
   const invite = await box.locator('textarea').first().inputValue();
-  await phone.locator('#invite').fill(invite);
+  await phone.locator('#invite').waitFor();
+  await phone.locator('#invite').fill(invite).catch(() => {
+    throw new Error('Cannot fill the one-time offer');
+  });
   await by(phone, '请求配对').click();
   await phone.locator('#answer').waitFor();
-  await box.locator('textarea').last().fill(await phone.locator('#answer').inputValue());
+  await box.locator('textarea').last().fill(await phone.locator('#answer').inputValue()).catch(() => {
+    throw new Error('Cannot fill the one-time answer');
+  });
   await by(box, '核对连接').click();
   await acceptConnection(box, label, canReply);
 }
@@ -86,7 +91,7 @@ async function acceptConnection(box, label, canReply) {
   assert.equal(await phone.locator('#digits').textContent(), await box.locator('.desk-pair-code').textContent());
   if (canReply) {
     assert.equal(await phone.locator('#list button').count(), 0);
-    await box.locator('select').selectOption('reply');
+    await box.locator('select').first().selectOption('reply');
     await box.locator('input[type=checkbox]').check();
   }
   await box.getByLabel('在手机上显示的电脑名称').fill(label);
@@ -350,6 +355,18 @@ try {
   await phone.locator('#messages').getByText('已收到一张照片。').waitFor();
   await by(phone, '‹ 返回动态').click();
   await by(phone, '添加电脑').click();
+  await phone.locator('#invite').fill('holding');
+  await phone.locator('#active').evaluate((node) => {
+    const observer = new MutationObserver(() => {
+      node.dataset.renewed = 'yes';
+      observer.disconnect();
+    });
+    observer.observe(node, { childList: true });
+  });
+  await click('立即同步');
+  await phone.locator('#active[data-renewed=yes]').waitFor({ state: 'attached' });
+  assert(await phone.locator('#invite').isVisible());
+  assert.equal(await phone.locator('#invite').inputValue(), 'holding');
   const second = await ctx.newPage();
   watch(second);
   await second.goto(url);

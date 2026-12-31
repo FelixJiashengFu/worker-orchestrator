@@ -66,3 +66,7 @@ details{padding:14px 0}
 #attach button{font-size:13px;min-height:38px}
 #preview{width:100%}
 @media(max-width:370px){header,main{padding-inline:12px}header strong{font-size:19px}button{padding-inline:9px}h1{font-size:24px}}
+#web-image{max-width:100%;border-radius:9px;margin-block:12px}
+#web-copy{white-space:pre-wrap;max-height:54vh;overflow:auto}
+#web-links{max-height:40vh;overflow:auto}
+#web-links button{display:flex;flex-direction:column;width:100%;margin-bottom:6px;align-items:start;overflow-wrap:anywhere;text-align:left}

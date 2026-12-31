@@ -103,6 +103,12 @@ async function _webView() {
     }
     canvas.append(nav, el('div', 'source-head', node('h3', page.title), note(page.url)), pane);
   };
+  pageReader.paint = (page) => {
+    if (aiCurrent(v)) {
+      input.value = page.url;
+      drawPage(page);
+    }
+  };
   const drawSearch = (data) => {
     canvas.replaceChildren(sectionHeading(data.engine + ' · ' + data.query, data.results.length + ' 项'));
     if (data.warning) canvas.append(note(data.warning));
@@ -144,6 +150,7 @@ async function _webView() {
       const current = pageReader.page;
       const page = await direct('browse', { ...args, id: current?.id, revision: current?.revision });
       pageReader.page = page.closed ? null : page;
+      _syncSharedReaders();
       if (!aiCurrent(v)) return;
       if (page.closed) {
         input.value = pageReader.query;
@@ -186,7 +193,7 @@ async function _webView() {
     if (e.key === 'Enter' && !e.isComposing) act(submit)();
   };
   const tips = note(
-    '公开网页只读，禁用脚本与登录。首次打开会加载 Playwright 驱动，需本机 Chrome。搜索词交给所选来源。',
+    '公开网页只读，禁用脚本与登录。使用本机 Chrome、Edge 或 Chromium。搜索词交给所选来源。',
   );
   box.append(control, tips, status, canvas);
   $('body').append(box);

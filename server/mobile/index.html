@@ -33,6 +33,13 @@
   <div class="row"><strong>电脑共享画面</strong><button id="pip">画中画</button><button id="full">全屏查看</button></div>
  </section>
  <details id="console" hidden><summary id="console-label">共享终端</summary><pre id="terminal"></pre></details>
+ <details id="web" hidden>
+   <summary id="site">共享网页</summary>
+   <img id="web-image" alt="电脑端共享的公开网页">
+   <div class="row" id="web-controls"><button id="prev-screen">上一屏</button><button id="next-screen">下一屏</button></div>
+   <details><summary>网页正文</summary><p id="web-copy"></p></details>
+   <div id="web-links"></div>
+ </details>
  <section id="feed" hidden>
   <div class="row"><h1>工作动态</h1><button id="create" class="primary" hidden>新建对话</button><button id="refresh">刷新</button></div>
   <input id="search" type="search" placeholder="搜索对话或电脑" aria-label="搜索工作动态">

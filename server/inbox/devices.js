@@ -75,7 +75,13 @@ function updateDeviceBadge() {
   const bar = $('shared-footer');
   bar.replaceChildren();
   if (active.length) {
-    const text = active.some((d) => d.capture) ? '正在共享画面' : '已配对 ' + active.length + ' 台设备';
+    const text = active.some((d) => d.capture)
+      ? '正在共享画面'
+      : active.some((d) => d.reader)
+      ? '正在共享网页'
+      : active.some((d) => d.terminal)
+      ? '正在共享终端'
+      : '已配对 ' + active.length + ' 台设备';
     bar.append(
       btn(text, () => _devices(), 'device'),
       ib('断开所有设备', () => {
@@ -97,7 +103,7 @@ function paintDevices() {
       box.append(
         note(
           (d.reply ? '可查看对话，并在手机上核对后回复' : d.content ? '可查看对话正文' : '仅共享标题与状态') +
-            (d.create ? ' · 可新建对话' : ''),
+            (d.create ? ' · 可新建对话' + (d.startProject ? ' · ' + (aiLabel(d.startProject) || '项目') : '') : ''),
         ),
       );
       const row = el(
@@ -107,6 +113,9 @@ function paintDevices() {
         btn(d.capture ? '停止共享' : '共享画面', () => screenShare(d), 'panels'),
         btn('断开设备', () => closeDevice(d), 'close', 'danger'),
       );
+      if (d.content && (d.reader || pageReader.page)) {
+        row.append(btn(d.reader ? '停止共享网页' : '共享当前网页', () => shareReader(d), 'globe'));
+      }
       if (d.content) row.append(btn(d.terminal ? '停止共享终端' : '共享指定终端', () => shareTerminal(d), 'terminal'));
       box.append(row);
     } else if (d.code) {
@@ -120,15 +129,24 @@ function paintDevices() {
         '可查看并确认回复（可能计费）',
       ]], 'status');
       const create = boolField('同时允许使用已连接的模型发起新对话', false);
-      create.label.hidden = true;
+      const projects = select([
+        ['', '独立对话'],
+        ...(state.list?.collections || []).filter((p) => !p.archived).map((p) => [p.id, p.name]),
+      ], '');
+      const target = field('新对话所属项目', projects, '选定后，新消息预览会向手机显示该项目本轮使用的资料。');
+      create.label.hidden = target.hidden = true;
+      create.input.onchange = () => {
+        target.hidden = access.value !== 'reply' || !create.input.checked;
+      };
       access.onchange = () => {
         create.label.hidden = access.value !== 'reply';
+        create.input.onchange();
       };
       const label = textbox('我的电脑', '给这台电脑取个名字', 40);
       box.append(
         field('允许该设备查看的内容', access, '覆盖当前面板最近 32 条助手对话和 48 条工人记录。请只授权自己的设备。'),
       );
-      box.append(create.label, field('在手机上显示的电脑名称', label));
+      box.append(create.label, target, field('在手机上显示的电脑名称', label));
       box.append(el(
         'div',
         'row',
@@ -140,12 +158,14 @@ function paintDevices() {
             d.reply = access.value === 'reply';
             d.accepted = true;
             d.create = d.reply && create.input.checked;
+            d.startProject = d.create ? projects.value : '';
             clearTimeout(d.until);
             ship(d, {
               type: 'accepted',
               content: d.content,
               reply: d.reply,
               create: d.create,
+              project: d.startProject ? projects.selectedOptions[0].text : '',
               label: label.value || '我的电脑',
             });
             d.feed = setInterval(() => syncDevice(d).catch(() => {}), 5000);
@@ -265,6 +285,7 @@ async function syncDevice(d) {
       ).slice(0, 120);
     }
     ship(d, { type: 'feed', feed, models: d.models });
+    if (d.reader) syncReader(d);
     if (d.content && d.terminal) {
       const id = d.terminal;
       const data = await request('screen', { terminal: id }).catch(() => null);
@@ -335,7 +356,9 @@ async function devicePreview(d, msg) {
   if (row.kind === 'new') {
     const route = d.models?.find((m) => m.model === msg.model && m.provider === msg.provider);
     if (!route) throw new Error('请选择可用的模型。');
-    p = (await direct('preview', { data: { provider: route.provider, model: route.model, text: msg.text, images } }))
+    p = (await direct('preview', {
+      data: { provider: route.provider, model: route.model, text: msg.text, project: d.startProject || '', images },
+    }))
       .preview;
   } else if (row.kind === 'chat') {
     const data = await direct('chat', { id: row.id }), t = data.chat;
@@ -404,6 +427,7 @@ async function handleDevice(d, msg) {
   }
   if (!d.accepted) return;
   if (msg.type === 'refresh') return syncDevice(d);
+  if (msg.type === 'reader') return navigateSharedReader(d, msg);
   if (['open', 'back', 'new'].includes(msg.type)) {
     d.reading = null;
     d.proposal = null;
@@ -581,4 +605,78 @@ function _devices() {
 }
 function _disconnectAll() {
   for (const d of paired.values()) closeDevice(d);
+}
+
+function stopReader(d) {
+  d.reader = null;
+  ship(d, { type: 'reader' });
+  paintDevices();
+}
+function shareReader(d) {
+  if (d.reader) return stopReader(d);
+  const page = pageReader.page;
+  if (!page) throw new Error('请先在隔离浏览器中打开网页。');
+  const control = boolField('允许在手机上翻页和打开同一来源的链接', false);
+  modal('共享隔离浏览器', [
+    note(page.url),
+    note('将向此设备发送当前网页的画面与文字。同一网站内的后续页面也会共享。切换网站或关闭网页后自动停止。'),
+    control.label,
+  ], () => {
+    if (!d.content || d.closed || page !== pageReader.page) throw new Error('页面或设备状态已变化。');
+    d.reader = { id: page.id, origin: new URL(page.url).origin, control: control.input.checked, revision: 0 };
+    paintDevices();
+    syncReader(d);
+  }, '确认共享网页');
+}
+function syncReader(d) {
+  const p = pageReader.page, r = d.reader;
+  if (!r || d.closed) return;
+  if (!p || r.id !== p.id || new URL(p.url).origin !== r.origin) return stopReader(d);
+  if (r.revision === p.revision) return;
+  r.revision = p.revision;
+  const links = r.control
+    ? p.links.flatMap((l, index) =>
+      new URL(l.url).origin === r.origin ? [{ index, title: l.title.slice(0, 120), url: l.url.slice(0, 320) }] : []
+    ).slice(0, 30)
+    : [];
+  ship(d, {
+    type: 'reader',
+    title: p.title || r.origin,
+    text: p.text.slice(0, 13000),
+    image: p.image.length <= 190000 ? p.image : '',
+    links,
+    control: r.control,
+    revision: r.revision,
+  });
+}
+function _syncSharedReaders() {
+  for (const d of paired.values()) if (d.reader) syncReader(d);
+}
+async function navigateSharedReader(d, msg) {
+  const p = pageReader.page, r = d.reader;
+  if (
+    !d.content || !r?.control || d.closed || pageReader.pending || !p || p.id !== r.id || p.revision !== msg.revision ||
+    msg.revision !== r.revision
+  ) return;
+  let params;
+  if (msg.mode === 'scroll' && [-1, 1].includes(msg.delta)) params = { mode: 'scroll', delta: msg.delta * 630 };
+  else if (
+    msg.mode === 'link' && Number.isSafeInteger(msg.index) && p.links[msg.index] &&
+    new URL(p.links[msg.index].url).origin === r.origin
+  ) {
+    params = { mode: 'link', index: msg.index };
+  } else return;
+  pageReader.pending = true;
+  try {
+    const next = await direct('browse', { id: p.id, revision: p.revision, ...params });
+    if (p !== pageReader.page) return;
+    pageReader.page = next;
+    _syncSharedReaders();
+    pageReader.paint?.(next);
+  } catch (e) {
+    if (d.reader) stopReader(d);
+    throw e;
+  } finally {
+    pageReader.pending = false;
+  }
 }
