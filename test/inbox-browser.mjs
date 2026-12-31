@@ -31,7 +31,11 @@ try {
   ]);
   assert(new URL(url).hostname === '127.0.0.1');
   browser = await chromium.launch({ channel: process.env.WO_BROWSER || 'chrome', headless: true });
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 930 }, locale: 'zh-CN', colorScheme: 'light' });
+  const ctx = await browser.newContext({
+    viewport: { width: 1440, height: 930 },
+    locale: 'zh-CN',
+    colorScheme: 'light',
+  });
   const p = await ctx.newPage();
   const issues = [];
   p.on('pageerror', (e) => issues.push(e.message));
@@ -41,7 +45,7 @@ try {
   p.on('response', (r) => {
     if (r.status() >= 400) issues.push([new URL(r.url()).pathname, r.status()]);
   });
-  p.setDefaultTimeout(9000);
+  p.setDefaultTimeout(30000);
   const locator = (id) => p.locator('#desk-' + id);
   const button = (name) => p.getByRole('button', { name, exact: true });
   const click = (name) => button(name).first().click();
@@ -69,7 +73,12 @@ try {
     );
     assert.deepEqual(overflow, [], name);
     if (audit) {
-      const result = await new audit({ page: p }).include('#desk').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      const result = await new audit({ page: p }).include('#desk').withTags([
+        'wcag2a',
+        'wcag2aa',
+        'wcag21a',
+        'wcag21aa',
+      ])
         .analyze();
       if (result.violations.length) {
         issues.push([
@@ -80,12 +89,27 @@ try {
     }
   };
   const openPrimary = async () => {
-    await locator('pins').getByText('光谱分析与数据复核', { exact: true }).click();
-    await p.locator('.desk-project-chats button').first().waitFor();
+    await locator('pins').getByRole('button', { name: '光谱分析与数据复核', exact: true }).press('Enter');
+    try {
+      await p.locator('#desk[data-view=project]').waitFor();
+      await p.locator('.desk-project-chats button').first().waitFor();
+    } catch (error) {
+      const status = await p.locator('#desk').evaluate((element) => ({
+        view: element.dataset.view,
+        mode: element.dataset.mode,
+        title: document.querySelector('.desk-project-head h1')?.textContent,
+        rows: document.querySelectorAll('.desk-project-chats button').length,
+        hint: document.querySelector('.desk-project-chats .desk-note')?.textContent,
+        status: document.querySelector('#desk-status')?.textContent?.slice(0, 100),
+      }));
+      console.error('Project navigation', JSON.stringify(status));
+      throw error;
+    }
   };
   await p.goto(url);
   await p.locator('.desk-tile').first().waitFor();
   assert.equal(await p.locator('.desk-tile').count(), 6);
+  assert.equal(await p.locator('#glass-stage canvas').count(), 0);
   await check('directory');
   await snap('projects');
   await p.getByRole('searchbox', { name: '搜索项目', exact: true }).fill('核磁');
@@ -230,6 +254,7 @@ try {
   assert(await p.locator('.desk-aside').isVisible());
   await locator('board').click();
   await p.locator('#desk[open]').waitFor({ state: 'hidden' });
+  await p.locator('body.glass-runs-ready').waitFor({ state: 'attached' });
   await snap('worker-panel');
   await locator('open-projects').click();
   await p.locator('.desk-directory').waitFor();

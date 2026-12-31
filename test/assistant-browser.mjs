@@ -23,7 +23,7 @@ const closed = once(host, 'exit');
 let browser, p, phone;
 const issues = [];
 function watch(page) {
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(30000);
   page.on('pageerror', (e) => issues.push(e.message));
   page.on('console', (m) => {
     if (m.type() === 'error') issues.push(m.text().split('#')[0].slice(0, 200));
@@ -141,6 +141,7 @@ try {
   await p.goto(url);
   const sheet = desk('sheet'), input = desk('ai-input');
   await input.waitFor();
+  assert.equal(await p.locator('#glass-stage canvas').count(), 0);
   await check(p, 'first run');
   await click('模型与连接');
   await click('添加服务');

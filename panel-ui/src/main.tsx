@@ -19,6 +19,11 @@ function mount(id: string, render: () => ReactElement) {
 }
 
 function mountAll() {
+  const workbench = document.querySelector<HTMLDialogElement>('#desk[open]')
+  if (workbench) {
+    workbench.addEventListener('close', mountAll, { once: true })
+    return
+  }
   mount('glass-stage', () => <GlassOverview />)
   mount('glass-runs', () => <GlassRuns />)
   mount('glass-dialog', () => <GlassSettingsDialog />)

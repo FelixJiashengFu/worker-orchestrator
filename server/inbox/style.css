@@ -4,6 +4,7 @@
   background:var(--blue);color:#fff;border:none;border-radius:10px;font-weight:650;cursor:pointer
 }
 html:has(#desk[open]){overflow:hidden}
+body:has(>#desk[open])>:is(header,#board-controls,#workflow,#runs,#glass-runs,footer){display:none!important}
 #desk {
   --paper:#fbfaf7;--rail:#f3f2ed;--field:#fff;--glow:#f8eae1;--tint:#efeee8;--hover:#eae8e2;
   --text:#2e2c27;--soft:#625f58;--line:#e3e0d8;--strong:#d6d1c6;--accent:#983f23;--deep:#873a22;
