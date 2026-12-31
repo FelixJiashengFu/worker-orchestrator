@@ -27,6 +27,7 @@ export function core<T>(op: string, input: unknown): T {
 
 export interface Policy {
   workflow?: "adaptive" | "advisory";
+  scheduling?: "critical" | "balanced";
   requireAcceptance?: boolean;
   maxTokens?: number;
   engineLimits?: Record<string, number>;
@@ -61,6 +62,7 @@ export interface Plan {
   criticalPath: string[];
   remainingPath: string[];
   remainingWeight: number;
+  optimization?: { strategy: string; baselineMakespan: number; makespan: number; lowerBound: number };
   timeline?: {
     makespan: number;
     peakParallel: number;
@@ -70,6 +72,7 @@ export interface Plan {
   warnings: string[];
   waiting: { id: string; reason: string }[];
   blocked: { id: string; reason: string }[];
+  stale: { id: string; reason: string }[];
 }
 
 export interface Risk {

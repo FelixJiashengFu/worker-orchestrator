@@ -168,6 +168,10 @@ Pass the [CSV plan](examples/csv-plan.json) to the MCP `plan` tool. Expect three
 
 ## Scheduling and retries
 
+Run `deno task schedule:lab` and open `dist/worker-schedule.html` to compare schedules offline. The page embeds the same Wasm as the plugin. Adjust priorities, weights and concurrency or paste a plan, then export both results. The page never launches workers.
+
+Set `"scheduling": "balanced"` on `plan` or `dispatch` to compare up to four orders within priority levels. The [weighted example](examples/weighted-plan.json) finishes at 9 relative units instead of 11 without changing priorities. The default remains `critical`. Use `insights` to preview another strategy without changing a run. Its `schedule.stale` list identifies outdated inputs, including after a retry at the same commit. Refresh the affected tasks in dependency order before retrying their blocked consumers.
+
 - The default `adaptive` mode staggers writes to overlapping files. Set `dependsOn` to pass changes downstream. High-risk changes require final acceptance.
 - Within a service or Hub, ready runs take turns using free slots. Each run respects priorities, dependency chains and engine limits. [Example](examples/adaptive.json) · [Offline measurements](docs/performance.md)
 - Try `plan` with the [weighted example](examples/weighted-plan.json), then give `spec` a `priority` of 1. The projected finish moves from 11 to 9 relative work units because the edit can run alongside the benchmark. Task `weight` defaults to 1. Use `timeline: true` on `plan` or `insights` to see start and end points for one run. Active tasks count at full weight. The projection assumes success and excludes contention from other runs and future token usage.

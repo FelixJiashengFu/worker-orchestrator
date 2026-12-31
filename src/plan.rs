@@ -7,9 +7,18 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 mod dispatch;
+mod snapshots;
 
 const MAX_TASKS: usize = 1024;
 const JS_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+#[derive(Default, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Scheduling {
+    #[default]
+    Critical,
+    Balanced,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +27,8 @@ struct Request {
     workflow: Mode,
     #[serde(default)]
     timeline: bool,
+    #[serde(default)]
+    scheduling: Scheduling,
     tasks: Vec<Task>,
     max_parallel: usize,
     #[serde(default)]
@@ -38,6 +49,12 @@ struct Task {
     engine: String,
     #[serde(default)]
     depends_on: Vec<String>,
+    attempt: Option<u32>,
+    head_sha: Option<String>,
+    #[serde(default)]
+    pins: Value,
+    revision: Option<u32>,
+    input_revisions: Option<Vec<u32>>,
     #[serde(default)]
     priority: u8,
     #[serde(default = "unit_weight")]
@@ -77,6 +94,10 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl Request {
+    fn simulate(&self) -> bool {
+        self.timeline || self.scheduling == Scheduling::Balanced
+    }
+
     fn validate(&self) -> Result<u64, String> {
         if !(1..=MAX_TASKS).contains(&self.tasks.len()) {
             return Err(format!("tasks must contain 1..={MAX_TASKS} entries"));
@@ -214,7 +235,7 @@ impl Graph {
 
     // A zero weight cuts the path at completed or unreachable work. The
     // longest possible sum is 1024 * 1_000_000, exact in Rust and JS.
-    fn ranks(&self, mut cost: Vec<u32>) -> Ranks {
+    fn ranks(&self, mut cost: Vec<u32>, follows: impl Fn(usize) -> bool) -> Ranks {
         let n = cost.len();
         let mut successor = vec![None; n];
         for &i in self.waves.iter().flatten().rev() {
@@ -224,7 +245,7 @@ impl Graph {
             // Children are in input order. Keep the first on equal cost.
             let mut tail = 0;
             for &child in &self.children[i] {
-                if cost[child] > tail {
+                if cost[child] > tail && follows(child) {
                     tail = cost[child];
                     successor[i] = Some(child);
                 }
@@ -395,6 +416,7 @@ pub fn plan(input: Value) -> Result<Value, String> {
     let mut pending = vec![0; tasks.len()];
     let mut weights = vec![0; tasks.len()];
     let mut blocked = vec![];
+    let mut stale = vec![];
     let mut waiting = vec![];
     let mut ranked = vec![];
     // Visit prerequisites first, so even a multi-hop dependency failure
@@ -405,15 +427,30 @@ pub fn plan(input: Value) -> Result<Value, String> {
             State::Preparing | State::Running | State::Finishing => {
                 weights[i] = t.weight;
             }
-            State::Done => {}
+            State::Done => {
+                // A stale result is still a completed attempt. Only its
+                // consumers are blocked until the result is refreshed.
+                if let Some(reason) = t.stale_reason(&graph.parents[i], tasks, &failed) {
+                    failed[i] = true;
+                    stale.push(json!({"id":t.id, "reason":reason}));
+                }
+            }
             State::Queued => {
                 let deps = &graph.parents[i];
                 let reason = if exhausted {
                     Some(format!("maxTokens reached ({used} tokens reported)"))
                 } else {
-                    deps.iter()
-                        .find(|&&d| failed[d])
-                        .map(|&d| format!("Dependency {} failed or was blocked", tasks[d].id))
+                    deps.iter().find(|&&d| failed[d]).map(|&d| {
+                        let parent = &tasks[d];
+                        if parent.state == State::Done {
+                            format!(
+                                "Dependency {} is stale. Refresh it before retrying.",
+                                parent.id
+                            )
+                        } else {
+                            format!("Dependency {} failed or was blocked", parent.id)
+                        }
+                    })
                 };
                 if let Some(reason) = reason {
                     failed[i] = true;
@@ -425,7 +462,7 @@ pub fn plan(input: Value) -> Result<Value, String> {
                         waiting.push(
                             json!({"id":t.id,"reason":format!("Waiting for {}",tasks[d].id)}),
                         );
-                        if !request.timeline {
+                        if !request.simulate() {
                             continue;
                         }
                         pending[i] = 1 + unfinished.count();
@@ -439,21 +476,28 @@ pub fn plan(input: Value) -> Result<Value, String> {
 
     // Preserve the historical full-graph, unit-cost criticalPath. Only
     // feasible remaining work influences this snapshot's dispatch order.
-    let full = (!weights.iter().all(|&w| w == 1)).then(|| graph.ranks(vec![1; tasks.len()]));
-    let live = graph.ranks(weights);
+    let full = tasks
+        .iter()
+        .any(|t| t.weight != 1 || t.state != State::Queued)
+        .then(|| graph.ranks(vec![1; tasks.len()], |_| true));
+    // Active intervals start at zero, even on a recovered snapshot where
+    // their parents are also active. Count only edges into pending work.
+    let live = graph.ranks(weights, |i| tasks[i].state == State::Queued);
     let critical = full.as_ref().unwrap_or(&live);
-    ranked.sort_unstable_by_key(|&i| (Reverse(tasks[i].priority), Reverse(live.cost[i]), i));
-    let (start, timeline) =
-        dispatch::allocate(&request, &graph, &overlaps, &ranked, pending, &mut waiting);
+    let selected = dispatch::allocate(&request, &graph, &overlaps, ranked, &live.cost, pending);
+    waiting.extend(selected.waiting);
     let ids = |indices: &[usize]| indices.iter().map(|&i| &tasks[i].id).collect::<Vec<_>>();
     let waves: Vec<_> = graph.waves.iter().map(|wave| ids(wave)).collect();
     let mut result = json!({
         "waves":waves, "criticalPath":ids(&critical.path),
         "remainingPath":ids(&live.path), "remainingWeight":live.path.first().map_or(0, |&i|live.cost[i]),
-        "start":start, "blocked":blocked, "waiting":waiting,
+        "start":selected.start, "blocked":blocked, "waiting":waiting, "stale":stale,
         "warnings":overlaps.warnings, "usedTokens":used,"risk":assessment.report(request.workflow)
     });
-    if let Some(timeline) = timeline {
+    if let Some(optimization) = selected.optimization {
+        result["optimization"] = optimization;
+    }
+    if let Some(timeline) = selected.timeline {
         result["timeline"] = timeline;
     }
     if let Some(study) = study {

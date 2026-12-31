@@ -73,6 +73,16 @@ try {
     if (peakParallel > 8 || tasks.length !== workload.length) throw new Error("Invalid forecast");
     return new Set(tasks.map((t) => t.id)).size;
   });
+  measure("plan/1024-balanced", workload.length, () => {
+    const result = core<Plan>("plan", {
+      tasks: workload, maxParallel: 8, engineLimits: { e0: 2 }, timeline: true, scheduling: "balanced",
+    });
+    const { lowerBound, makespan, baselineMakespan } = result.optimization!;
+    if (lowerBound > makespan || makespan > baselineMakespan || result.timeline?.makespan !== makespan) {
+      throw new Error("Invalid schedule comparison");
+    }
+    return new Set(result.timeline.tasks.map((t) => t.id)).size;
+  });
   const util = await import("../server/util.ts");
   const scopes = Array.from({ length: 12 }, (_, i) => "packages/lib-" + i + "/**/*.ts");
   const paths = Array.from({ length: 5000 }, (_, i) => "packages/lib-" + (i % 20) + "/src/file-" + i + ".ts");

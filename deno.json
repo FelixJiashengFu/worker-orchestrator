@@ -1,5 +1,7 @@
 {
   "tasks": {
+    "schedule:lab": "deno run --no-config --allow-read=server/worker_orchestrator.wasm,examples/weighted-plan.json,scripts/schedule-lab.html,scripts/schedule-lab.js --allow-write=dist scripts/schedule-lab.ts",
+    "test:schedule-ui": "deno task schedule:lab && node test/schedule-browser.mjs",
     "app": "deno run --no-config -A scripts/panel.ts --assistant --herdr-control",
     "test:inbox-ui": "node test/inbox-browser.mjs",
     "test:assistant-ui": "node test/assistant-browser.mjs",
@@ -18,7 +20,7 @@
     "hub:stop": "deno run -A --no-config server/main.ts --hub-stop",
     "call": "deno run -A --no-config server/main.ts --call",
     "check": "deno check --no-config server/main.ts test/*.ts desktop/smoke.ts scripts/*.ts skills/harness-review/scripts/*.ts",
-    "lint": "deno lint --no-config server/*.ts server/inbox/*.js server/studio/*.js test/study-worker.ts test/collaboration.ts test/live-calibration.ts test/bridge*.ts test/*_test.ts server/assistant/*.ts server/mobile/*.js test/inbox-browser-host.ts test/inbox-browser.mjs test/assistant-browser.mjs desktop/smoke.ts scripts/*.ts skills/harness-review/scripts/*.ts",
+    "lint": "deno lint --no-config server/*.ts server/inbox/*.js server/studio/*.js test/study-worker.ts test/collaboration.ts test/live-calibration.ts test/bridge*.ts test/*_test.ts server/assistant/*.ts server/mobile/*.js test/inbox-browser-host.ts test/inbox-browser.mjs test/assistant-browser.mjs test/schedule-browser.mjs desktop/smoke.ts scripts/*.ts scripts/schedule-lab.js skills/harness-review/scripts/*.ts",
     "test": "deno test -A --no-config test/unit.ts test/host-parity.ts test/collaboration.ts test/*_test.ts skills/harness-review/scripts/attach-review_test.ts",
     "wasm": "deno run -A --no-config scripts/build-core.ts",
     "scale": "deno run --no-config --allow-env --allow-read --allow-write scripts/scale.ts",

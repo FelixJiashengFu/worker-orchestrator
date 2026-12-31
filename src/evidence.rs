@@ -5,31 +5,34 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Pin {
-    id: String,
-    head_sha: String,
+struct Pin<'a> {
+    id: &'a str,
+    head_sha: &'a str,
     attempt: u32,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 #[derive(Default)]
-struct Task {
-    id: String,
-    state: String,
-    role: String,
-    head_sha: String,
+struct Task<'a> {
+    id: &'a str,
+    state: &'a str,
+    role: &'a str,
+    head_sha: &'a str,
     attempt: u32,
-    depends_on: Vec<String>,
-    pins: Vec<Pin>,
-    verdict: String,
+    #[serde(borrow)]
+    depends_on: Vec<&'a str>,
+    #[serde(borrow)]
+    pins: Vec<Pin<'a>>,
+    verdict: &'a str,
     changed: usize,
     out_of_scope: usize,
     check_failed: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Gate {
-    tasks: Vec<Task>,
+struct Gate<'a> {
+    #[serde(borrow, alias = "taskTable")]
+    tasks: Vec<Task<'a>>,
     targets: Vec<String>,
     #[serde(default)]
     require_review: bool,
@@ -37,9 +40,68 @@ struct Gate {
     strict_scope: bool,
 }
 
+// The host can intern repeated SHAs and parent IDs for dense graphs. Keep
+// declared dependencies separate from pins and resolve both before walking
+// the graph. Borrow the original strings, including on repeated edges.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Compact<'a> {
+    #[serde(borrow)]
+    shas: Vec<&'a str>,
+    depends_on: Vec<Vec<usize>>,
+    pins: Vec<Vec<(usize, usize, u32)>>,
+}
+
+impl<'a> Gate<'a> {
+    fn decode(input: &'a Value) -> Result<Self, String> {
+        // A core predating compact evidence requires the raw "tasks" field.
+        // Never let it silently treat a compact request as dependency-free.
+        if input.get("taskTable").is_some() != input.get("compact").is_some() {
+            return Err("Compact gate evidence requires both taskTable and compact".into());
+        }
+        let mut req = Self::deserialize(input).map_err(|e| e.to_string())?;
+        let Some(table) = input.get("compact") else {
+            return Ok(req);
+        };
+        let rows = input["taskTable"].as_array().ok_or("Expected gate tasks")?;
+        if rows
+            .iter()
+            .any(|t| !t.is_object() || t.get("dependsOn").is_some() || t.get("pins").is_some())
+        {
+            return Err("Cannot mix compact and raw dependency evidence".into());
+        }
+        if !table.is_object() || rows.len() > 1024 {
+            return Err("Invalid compact gate evidence".into());
+        }
+        let compact = Compact::deserialize(table).map_err(|e| e.to_string())?;
+        let ids: Vec<_> = req.tasks.iter().map(|task| task.id).collect();
+        if compact.depends_on.len() != ids.len() || compact.pins.len() != ids.len() {
+            return Err("Expected one compact dependency and pin row per task".into());
+        }
+        let parent = |i: usize| ids.get(i).copied().ok_or("Invalid compact task index");
+        for ((task, deps), pins) in req
+            .tasks
+            .iter_mut()
+            .zip(compact.depends_on)
+            .zip(compact.pins)
+        {
+            task.depends_on = deps.into_iter().map(parent).collect::<Result<_, _>>()?;
+            task.pins.reserve(pins.len());
+            for (id, sha, attempt) in pins {
+                task.pins.push(Pin {
+                    id: parent(id)?,
+                    head_sha: compact.shas.get(sha).ok_or("Invalid compact SHA index")?,
+                    attempt,
+                });
+            }
+        }
+        Ok(req)
+    }
+}
+
 pub fn gate(input: Value) -> Result<Value, String> {
-    let req: Gate = serde_json::from_value(input).map_err(|e| e.to_string())?;
-    let index: HashMap<_, _> = req.tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+    let req = Gate::decode(&input)?;
+    let index: HashMap<_, _> = req.tasks.iter().map(|t| (t.id, t)).collect();
     if index.len() != req.tasks.len() || index.len() > 1024 {
         return Err("Invalid or duplicate tasks".into());
     }
@@ -47,16 +109,16 @@ pub fn gate(input: Value) -> Result<Value, String> {
     let mut order = Vec::new();
     for target in &req.targets {
         for task in walk(target, &index, req.strict_scope, &mut seen)? {
-            if !matches!(task.role.as_str(), "review" | "research") {
-                order.push(task.id.as_str());
+            if !matches!(task.role, "review" | "research") {
+                order.push(task.id);
             }
         }
     }
     if req.require_review {
         let mut reviewers = HashMap::<&str, Vec<&str>>::new();
         for review in req.tasks.iter().filter(|t| t.role == "review") {
-            for dep in &review.depends_on {
-                reviewers.entry(dep).or_default().push(&review.id);
+            for &dep in &review.depends_on {
+                reviewers.entry(dep).or_default().push(review.id);
             }
         }
         // Only the explicit targets and their dependencies contribute to order.
@@ -89,10 +151,10 @@ pub fn gate(input: Value) -> Result<Value, String> {
 // bounds the stack by depth even when every task depends on every earlier one.
 fn walk<'a>(
     root: &str,
-    index: &HashMap<&str, &'a Task>,
+    index: &HashMap<&str, &'a Task<'a>>,
     strict: bool,
     seen: &mut HashSet<&'a str>,
-) -> Result<Vec<&'a Task>, String> {
+) -> Result<Vec<&'a Task<'a>>, String> {
     if seen.contains(root) {
         return Ok(Vec::new());
     }
@@ -103,15 +165,15 @@ fn walk<'a>(
             .ok_or_else(|| format!("Unknown task {id}"))
     };
     let first = lookup(root)?;
-    let mut active = HashSet::from([first.id.as_str()]);
+    let mut active = HashSet::from([first.id]);
     let mut stack = vec![(first, first.depends_on.iter())];
     let mut order = Vec::new();
     while let Some((task, deps)) = stack.last_mut() {
-        if let Some(dep) = deps.next() {
-            if seen.contains(dep.as_str()) {
+        if let Some(&dep) = deps.next() {
+            if seen.contains(dep) {
                 continue;
             }
-            if !active.insert(dep.as_str()) {
+            if !active.insert(dep) {
                 return Err(format!("Cycle at {dep}"));
             }
             let parent = lookup(dep)?;
@@ -119,17 +181,17 @@ fn walk<'a>(
             continue;
         }
         task.validate(index, strict)?;
-        active.remove(task.id.as_str());
-        seen.insert(task.id.as_str());
+        active.remove(task.id);
+        seen.insert(task.id);
         order.push(*task);
         stack.pop();
     }
     Ok(order)
 }
 
-impl Task {
-    fn validate(&self, index: &HashMap<&str, &Task>, strict: bool) -> Result<(), String> {
-        let id = &self.id;
+impl Task<'_> {
+    fn validate(&self, index: &HashMap<&str, &Task<'_>>, strict: bool) -> Result<(), String> {
+        let id = self.id;
         if self.state != "done" || self.head_sha.is_empty() || self.check_failed {
             return Err(format!(
                 "Task {id} is not ready ({}). Check result or retry.",
@@ -139,7 +201,7 @@ impl Task {
         if self.role == "review" && (self.verdict != "PASS" || self.depends_on.is_empty()) {
             return Err(format!("Review {id} has no valid PASS"));
         }
-        if matches!(self.role.as_str(), "review" | "research") && self.changed > 0 {
+        if matches!(self.role, "review" | "research") && self.changed > 0 {
             return Err(format!("{id} is report-only and changed files"));
         }
         if strict && self.out_of_scope > 0 {
@@ -148,17 +210,17 @@ impl Task {
         // Consume each pin exactly once, regardless of the order in the snapshot.
         let mut pins = HashMap::new();
         for pin in &self.pins {
-            if pins.insert(pin.id.as_str(), pin).is_some() {
+            if pins.insert(pin.id, pin).is_some() {
                 return Err(format!("Task {id} has duplicate pins for {}", pin.id));
             }
         }
-        for dep in &self.depends_on {
+        for &dep in &self.depends_on {
             let p = index
-                .get(dep.as_str())
+                .get(dep)
                 .ok_or_else(|| format!("Unknown dependency {dep}"))?;
             if p.state != "done"
                 || pins
-                    .remove(dep.as_str())
+                    .remove(dep)
                     .is_none_or(|s| s.head_sha != p.head_sha || s.attempt != p.attempt)
             {
                 return Err(format!(

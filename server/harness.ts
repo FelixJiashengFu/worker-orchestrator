@@ -319,9 +319,9 @@ function notify() {
   for (const l of [...listeners]) l();
 }
 
-function save(run: Run, now = false) {
+function save(run: Run, now: boolean | "dispatch" = false) {
   const write = () => {
-    saveTimers.delete(run.id);
+    if (!now) saveTimers.delete(run.id);
     if (run.cleaned && !runs.has(run.id)) return;
     try {
       if (run.workflow && run.tasks.every((t) => TERMINAL.has(t.state))) complete(run);
@@ -350,11 +350,16 @@ function save(run: Run, now = false) {
       }
     } catch (e) {
       log("save failed", run.id, String(e));
+      if (now === "dispatch") {
+        throw new Error(`Could not save run ${run.id} to run.json. No new workers started. Check disk space and write access.`, { cause: e });
+      }
     }
   };
   if (now) {
-    clearTimeout(saveTimers.get(run.id));
+    // A failed append must leave the original run's pending progress write intact.
     write();
+    clearTimeout(saveTimers.get(run.id));
+    saveTimers.delete(run.id);
   } else if (!saveTimers.has(run.id)) saveTimers.set(run.id, setTimeout(write, 1000));
 }
 
@@ -1093,14 +1098,41 @@ function handoff(run: Run, task: Task) {
   return core<string>("handoff", { role: task.role, parents });
 }
 
-function gate(run: Run, targets: string[], checkReviews = true): string[] {
+function gateEvidence(run: Run) {
   const tasks = run.tasks.filter(t=>!t.auditFor).map((t) => ({
     id: t.id, state: t.state, role: t.role, headSha: t.headSha, attempt: t.attempts.length,
     dependsOn: t.dependsOn, pins: t.pins, verdict: t.verdict, changed: t.changed?.length,
     outOfScope: t.outOfScope?.length, checkFailed: t.verifyResult?.ok === false,
   }));
+  // With 40-byte IDs and 64-byte commits, 64K edges leave room for task
+  // metadata below the 16 MiB Wasm limit. Larger graphs use lossless tables.
+  const edges = tasks.reduce((n, t) => n + Math.max(t.dependsOn?.length ?? 0, t.pins?.length ?? 0), 0);
+  if (edges <= 65_536) return { tasks };
+  const ids = new Map(tasks.map((task, i) => [task.id, i]));
+  const commits = new Map<string, number>();
+  const parent = (id: string) => {
+    const index = ids.get(id);
+    if (index === undefined) throw new Error("Unknown task " + id);
+    return index;
+  };
+  const dependsOn: number[][] = [];
+  const pins: [number, number, number][][] = [];
+  const taskTable = tasks.map(({ dependsOn: deps = [], pins: inputs = [], ...row }) => {
+    // The declared graph and the captured inputs must stay independent.
+    // Include old SHAs too, so Rust can check every original pin itself.
+    dependsOn.push(deps.map(parent));
+    pins.push(inputs.map(({ id, headSha, attempt }) => {
+      if (!commits.has(headSha)) commits.set(headSha, commits.size);
+      return [parent(id), commits.get(headSha)!, attempt];
+    }));
+    return row;
+  });
+  return { taskTable, compact: { shas: [...commits.keys()], dependsOn, pins } };
+}
+
+function gate(run: Run, targets: string[], checkReviews = true): string[] {
   return core<{ order: string[] }>("gate", {
-    tasks, targets, strictScope: run.strictScope, requireReview: checkReviews && run.requireReview,
+    ...gateEvidence(run), targets, strictScope: run.strictScope, requireReview: checkReviews && run.requireReview,
   }).order;
 }
 
@@ -1145,7 +1177,14 @@ function validateTasks({ tasks, maxParallel }: Pick<DispatchInput, "tasks" | "ma
   }
 }
 
+function checkScheduling(value?: Policy["scheduling"]) {
+  if (value !== undefined && value !== "critical" && value !== "balanced") {
+    throw new Error("scheduling must be critical or balanced");
+  }
+}
+
 function limits(policy: Policy) {
+  checkScheduling(policy.scheduling);
   for (const flag of [policy.requireReview, policy.strictScope]) {
     if (flag !== undefined && typeof flag !== "boolean") throw new Error("requireReview and strictScope must be booleans");
   }
@@ -1162,7 +1201,8 @@ function limits(policy: Policy) {
     }
   }
   if (policy.requireAcceptance !== undefined && typeof policy.requireAcceptance !== "boolean") throw new Error("requireAcceptance must be a boolean");
-  return { engineLimits: policy.engineLimits, maxTokens: policy.maxTokens, workflow: policy.workflow ?? "adaptive" };
+  return { engineLimits: policy.engineLimits, maxTokens: policy.maxTokens, workflow: policy.workflow ?? "adaptive",
+    scheduling: policy.scheduling };
 }
 
 // Bound the contribution of each change list to the 16 MiB snapshot, even
@@ -1206,17 +1246,53 @@ function checkTimeline(timeline?: boolean) {
   if (timeline !== undefined && typeof timeline !== "boolean") throw new Error("timeline must be a boolean");
 }
 
+// Intern exact (commit, attempt) pairs once per snapshot. Dense graphs can
+// exceed the Wasm input limit if every edge repeats its entire pin.
+function snapshotRevisions(run: Run) {
+  if (!run.workflow || !run.tasks.some((t) => t.state === "done" && (t.dependsOn?.length || t.pins?.length))) return;
+  const versions = new Map<string, Map<number, number>>();
+  let next = 1; // Zero marks a missing or ambiguous version.
+  for (const t of run.tasks) {
+    if (t.state !== "done" || typeof t.headSha !== "string" || !t.headSha.trim()) continue;
+    let attempts = versions.get(t.headSha);
+    if (!attempts) versions.set(t.headSha, attempts = new Map());
+    if (!attempts.has(t.attempts.length)) attempts.set(t.attempts.length, next++);
+  }
+  return (t: Task) => {
+    if (t.state !== "done") return;
+    const revision = versions.get(t.headSha ?? "")?.get(t.attempts.length) ?? 0;
+    const deps = t.dependsOn ?? [];
+    const pins = t.pins ?? [];
+    if (!Array.isArray(pins) || pins.length !== deps.length) return { revision: 0 };
+    if (!deps.length) return { revision };
+    const inputs = new Map<string, number>();
+    for (const pin of pins) {
+      if (!pin || inputs.has(pin.id)) return { revision: 0 };
+      inputs.set(pin.id, versions.get(pin.headSha)?.get(pin.attempt) ?? 0);
+    }
+    return { revision, inputRevisions: deps.map((id) => inputs.get(id) ?? 0) };
+  };
+}
+
 function schedule(run: Run, options: {
-  extra?: TaskSpecInput[]; previous?: (Prior | undefined)[]; timeline?: boolean;
+  extra?: TaskSpecInput[]; previous?: (Prior | undefined)[]; timeline?: boolean; scheduling?: Policy["scheduling"];
 } = {}): Plan {
+  const revisions = snapshotRevisions(run);
   const tasks = run.tasks.map((t) => {
     const usage = usageOf(t);
     return { ...graphTask(t, t.prior), state: t.state, tokens: usage.input + usage.output,
-      ...observed(t.changed), repeatFailures: streak(t) };
+      ...revisions?.(t), ...observed(t.changed), repeatFailures: streak(t) };
   });
   const extra = options.extra?.map((task, i) => graphTask(task, options.previous?.[i]));
   return core<Plan>("plan", { maxParallel: run.maxParallel, engineLimits: run.engineLimits, maxTokens: run.maxTokens,
-    workflow: run.workflow ?? "advisory", timeline: options.timeline, tasks: extra ? [...tasks, ...extra] : tasks });
+    workflow: run.workflow ?? "advisory", scheduling: options.scheduling ?? run.scheduling,
+    timeline: options.timeline, tasks: extra ? [...tasks, ...extra] : tasks });
+}
+
+// Neither risk nor accounting depends on order. Avoid comparing multiple
+// simulated schedules in the bookkeeping around each worker completion.
+function schedulingSummary(run: Run): Pick<Plan, "risk" | "usedTokens"> {
+  return schedule(run, { scheduling: "critical" });
 }
 
 function escalate(run: Run, risk: Risk) {
@@ -1257,8 +1333,9 @@ export function plan(a: Omit<DispatchInput,"repo"> & {repo?:string;includePracti
   return result;
 }
 
-export async function insights(a: { runId: string; timeline?: boolean }) {
+export async function insights(a: { runId: string; timeline?: boolean; scheduling?: Policy["scheduling"] }) {
   checkTimeline(a.timeline);
+  checkScheduling(a.scheduling);
   const run = await getRun(a.runId);
   // Project metadata only. Omit prompts, shell output, raw logs, provider settings and paths.
   const tasks = run.tasks.map((t) => ({
@@ -1272,9 +1349,11 @@ export async function insights(a: { runId: string; timeline?: boolean }) {
     verifyResult: i.verifyResult && {ok: i.verifyResult.ok}, conflict: i.conflict && true,
   }});
   let gateError: string | undefined;
-  try { gate(run, run.tasks.filter((t) => !reportOnly(t) && t.changed?.length).map((t) => t.id)); }
+  const targets = run.tasks.filter((t) => !reportOnly(t) && t.changed?.length).map((t) => t.id);
+  try { if (targets.length) gate(run, targets); }
   catch (e) { gateError = (e as Error).message; }
-  return JSON.stringify({ ...metrics, schedule: schedule(run, { timeline: a.timeline }), gateError, risk: run.risk, retrospective:run.retrospective }, null, 2);
+  const preview = schedule(run, { timeline: a.timeline, scheduling: a.scheduling });
+  return JSON.stringify({ ...metrics, schedule: preview, gateError, risk: run.risk, retrospective:run.retrospective }, null, 2);
 }
 
 export async function retrospective(a: { runId:string }) {
@@ -1433,7 +1512,7 @@ async function startTask(run: Run, t: Task) {
     // Nothing here may throw: an error would end the whole server and every other run with it.
     try {
       capture(t, before, startedAt, setupMs);
-      escalate(run, schedule(run).risk);
+      escalate(run, schedulingSummary(run).risk);
     } catch (e) {
       log("could not assess the task", run.id, t.id, String(e));
       const strict = run.workflow === "adaptive";
@@ -2044,7 +2123,7 @@ async function finish(run: Run, t: Task, a: Attempt) {
       t.diffStat = await G.diffStat(run.repo, t.baseSha, t.headSha);
       t.patchFile = join(runDir(run.id), `${t.id}.patch`);
       Deno.writeFileSync(t.patchFile, await G.patch(run.repo, t.baseSha, t.headSha), { mode: 0o600 });
-      escalate(run, schedule(run).risk);
+      escalate(run, schedulingSummary(run).risk);
     }
   } catch (e) {
     recordError = `Could not record the worker's changes: ${(e as Error).message}`;
@@ -2594,7 +2673,7 @@ export async function resumeStudy(runId: string, confirm: boolean) {
     ) {
       throw new Error("Repair failed or stale stages with retry and wait for them before resuming untouched stages.");
     }
-    if (run.maxTokens && schedule(run).usedTokens >= run.maxTokens) throw new Error("Study token budget exhausted.");
+    if (run.maxTokens && schedulingSummary(run).usedTokens >= run.maxTokens) throw new Error("Study token budget exhausted.");
     for (const t of pending) {
       t.state = "queued";
       t.queuedAt = Date.now();
@@ -2693,6 +2772,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"], turn?: C
   if (run.workflow === "adaptive" && a.workflow === "advisory") throw new Error("Cannot weaken workflow after dispatch");
   if (run.requireAcceptance && a.requireAcceptance === false) throw new Error("Cannot disable acceptance after dispatch");
   run.workflow = a.workflow ?? run.workflow ?? (original ? "advisory" : "adaptive");
+  run.scheduling = a.scheduling ?? run.scheduling ?? "critical";
   run.requireAcceptance = a.requireAcceptance ?? run.requireAcceptance;
   if ((run.requireReview && a.requireReview === false) || (run.strictScope && a.strictScope === false)) {
     throw new Error("A later wave cannot disable an existing review or scope gate");
@@ -2766,14 +2846,17 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"], turn?: C
   // not fail (or fetch a DeepSeek key) because dsh is missing, and vice versa.
   const waveEngines = [...new Set(taskEngines)];
   const previous = turn ? a.tasks.map(() => undefined) : recall(repo, a.tasks, run);
+  const priorRisk = original?.risk;
   const preview = schedule(run, { extra: a.tasks.map((s,i) => ({ ...s, engine: taskEngines[i] })), previous });
-  escalate(run,preview.risk);
-  if (run.requireAcceptance) {
-    if (a.tasks.some(t => t.role !== "research" && t.role !== "review" && !t.files?.length)) {
+  const assessWave = (risk: Risk) => {
+    // A run promoted from advisory to adaptive must retain earlier high-risk findings.
+    if (run.workflow === "adaptive" && run.risk?.level === "high") run.requireAcceptance = true;
+    escalate(run, risk);
+    if (run.requireAcceptance && a.tasks.some(t => t.role !== "research" && t.role !== "review" && !t.files?.length)) {
       throw new Error("Acceptance requires files for each writer. Inspect the plan before dispatch.");
     }
-    warnings.push("Landing requires a final audit, CI and a runtime smoke check against the integration commit.");
-  }
+  };
+  assessWave(preview.risk);
   for (const [i,p] of previous.entries()) if (p) warnings.push(a.tasks[i].id + " · project lesson: " + p.advice);
   warnings.push(...preview.warnings);
   for (const eng of waveEngines) await probeEngine(eng);
@@ -2884,13 +2967,21 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"], turn?: C
   if (a.tasks.some((s) => !sandboxOn(run.permissionMode, s.sandbox ?? run.sandbox))) {
     warnings.push("sandbox off for this dispatch: workers run without their engine's sandbox (each engine maps this to its own flags; the engines tool lists them). They are still expected to stay inside their worktree.");
   }
+  // Worker completion can escalate the live run during Git or quota checks. Reassess
+  // the staged tasks under the new policy before replacing that live snapshot.
+  if (original?.risk && original.risk !== priorRisk) {
+    escalate(run, original.risk);
+    assessWave(schedulingSummary(run).risk);
+  }
+  if (run.requireAcceptance) warnings.push("Landing requires a final audit, CI and a runtime smoke check against the integration commit.");
   turn?.guard();
-  turn?.started(run.id);
   run.owner = Deno.pid;
+  // Commit the staged wave before exposing its tasks or policy to any worker.
+  save(run, "dispatch");
   if (original) run = Object.assign(original, run);
   runs.set(run.id, run);
-  save(run, true);
   pump();
+  turn?.started(run.id);
   const engineCounts = new Map<string, number>();
   for (const t of run.tasks) engineCounts.set(t.engine, (engineCounts.get(t.engine) ?? 0) + 1);
   const workersText = [...engineCounts.entries()].map(([eng, n]) => `${engineLabel(eng)} x${n}`).join(" + ");
@@ -3149,7 +3240,7 @@ async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   if (hasActiveDownstream(run, t.id)) {
     throw new Error("Wait for active downstream tasks before retrying " + t.id);
   }
-  if (run.maxTokens && schedule(run).usedTokens >= run.maxTokens) {
+  if (run.maxTokens && schedulingSummary(run).usedTokens >= run.maxTokens) {
     throw new Error("maxTokens reached. Increase the run budget in a new dispatch wave before retry.");
   }
   guard?.();
@@ -3359,7 +3450,7 @@ async function doIntegrate(a: { runId: string; taskIds?: string[]; verify?: stri
     const files = (await G.rawDiff(run.repo, from, I.headSha)).map(c=>c.path);
     const merged = core<Plan>("plan",{workflow:run.workflow,maxParallel:1,tasks:[{id:"combined",...observed(files)}]});
     if (merged.risk.level === "high") {
-      const current = schedule(run).risk;
+      const current = schedulingSummary(run).risk;
       escalate(run,{ ...merged.risk, writers:current.writers, unscopedWriters:current.unscopedWriters });
     }
   }
@@ -3408,7 +3499,7 @@ export async function acceptance(a:AcceptanceInput){
     if (a.action==="audit") {
       if(!a.engine || cloudProvider(a.engine))throw new Error("Select an explicitly authorized local reviewer engine.");
       if (a.focus!==undefined && (typeof a.focus!=="string"||a.focus.length>2000))throw new Error("Invalid review focus");
-      if (run.maxTokens && schedule(run).usedTokens >= run.maxTokens) {
+      if (run.maxTokens && schedulingSummary(run).usedTokens >= run.maxTokens) {
         throw new Error("maxTokens reached before audit. Increase maxTokens via a new dispatch wave or start a fresh run.");
       }
       const taskId="audit-"+crypto.randomUUID().slice(0,12);

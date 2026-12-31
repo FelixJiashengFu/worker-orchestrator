@@ -1,6 +1,6 @@
 # 多模型协作的设计依据与取舍
 
-**适用版本 0.8 · 资料核对日期 2026-12-12**
+**外部资料于 0.8 版核对，日期为 2026-12-12。下文的本地调度说明包含尚未发布的改动。**
 
 假设两个工人同时改解析器和导出器。它们各自的测试都通过了，但一个把时间写成毫秒，另一个按秒读取。再加一个只读两份总结的模型，仍可能漏掉这个错误。更有用的安排是让复核者拿到**两个实际提交**，用已知时长的样例跑一次完整的解析、导出和重读。任何一方重试后，旧的复核结论都需要更新。
 
@@ -8,7 +8,9 @@
 
 ## 谁决定何时启动工人
 
-[调度器](../src/plan.rs)对任务快照做拓扑排序。所有直接依赖成功后，工人就有资格启动，无须等同一层的其他任务。就绪任务按显式优先级、剩余可执行依赖链的最大工作量、输入顺序排序。每项任务的工作量默认是 1，可用 [`weight` 调整](collaboration.md#按工作量预演排队)。实际用时需要另行测量。
+[调度器](../src/plan.rs)对任务快照做拓扑排序。直接依赖全部成功且输入版本仍有效时，工人就有资格启动，无须等同一层的其他任务。默认策略 `critical` 按显式优先级、剩余可执行依赖链的最大工作量、输入顺序排序。每项任务的工作量默认是 1，可用 [`weight` 调整](collaboration.md#按工作量预演排队)。实际用时需要另行测量。
+
+若某个引擎名额紧张，先执行短任务有时能让另一引擎提早开工。[`balanced`](../src/plan/dispatch.rs) 在不改变显式优先级的前提下，对同一快照尝试最多四种排序，分别优先考虑剩余链工作量、后续链工作量、短任务和写入冲突较少的任务。每种安排都按同一套资源限制预演，选预计总工期最短的一种。达到由依赖链和并发容量算出的下界时即可停止比较。候选数量有限，通常无法证明全局最优，且预演会增加调度开销。[示例和计算方式](collaboration.md#同优先级的任务如何排序)
 
 | 一手资料 | 可借鉴的机制 | 本项目的选择与代价 |
 |---|---|---|
@@ -16,13 +18,15 @@
 | DeepSeek [Agent Team](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/team/agent-team) · MIT | 持久化共享任务板，认领前先核对任务当前归属，避免重复认领 | 宿主管理任务归属和依赖。跨进程会检查运行归属，未实现多台机器同时认领任务的分布式锁。 |
 | Google [ADK 并行工作流](https://adk.dev/agents/workflow-agents/parallel-agents/) · [Python SDK](https://github.com/google/adk-python) Apache-2.0 | 并行分支分别保存结果，再交给汇总者 | 任务 ID 标识来源，`dependsOn` 选取汇总所需的输入。遇到 Git 冲突先修上游，避免下游在残缺代码上继续。 |
 | AWS [Strands Graph](https://strandsagents.com/latest/documentation/docs/user-guide/concepts/multi-agent/graph/) · [SDK](https://github.com/strands-agents/harness-sdk) Apache-2.0 | 明确区分任一前驱完成和全部前驱完成两种条件 | 固定采用全部前驱成功。任一必需输入失败都会阻断后继，不支持“最先返回者胜出”。 |
-| [Apache Airflow 优先权重](https://airflow.apache.org/docs/apache-airflow/stable/administration-and-deployment/priority-weight.html) · 工程文档 | 按下游工作量调整排队顺序 | 同优先级时优先推进较长的依赖链。连续多个短步骤可能排在一个耗时长的步骤前面。 |
+| [Apache Airflow 优先权重](https://airflow.apache.org/docs/apache-airflow/stable/administration-and-deployment/priority-weight.html) · 工程文档 | 按下游工作量调整排队顺序 | 默认比较从当前任务起的最重依赖链。`balanced` 还会考虑扣除本任务自身权重后的链工作量。 |
 | 微软 [AutoGen](https://github.com/microsoft/autogen)（已归档，[代码 MIT](https://github.com/microsoft/autogen/blob/main/LICENSE-CODE)）与 [Agent Framework](https://github.com/microsoft/agent-framework) · MIT | 从对话式委派到显式工作流和检查点 | 用有向无环图表达已知顺序，修订走显式重试。允许追加任务，但不允许形成依赖环。 |
-| [LangGraph 持久化](https://docs.langchain.com/oss/python/langgraph/persistence) · [项目](https://github.com/langchain-ai/langgraph) MIT | 按会话保存图状态，支持恢复执行 | [宿主](../server/harness.ts)保存运行记录和分支，重启后标记未完成任务以便重试。无法回滚工人的外部副作用。 |
+| [LangGraph 持久化](https://docs.langchain.com/oss/python/langgraph/persistence) · [项目](https://github.com/langchain-ai/langgraph) MIT | 按会话保存图状态，支持恢复执行 | [宿主](../server/harness.ts)先保存新波次再启动工人。重启后标记失去宿主的未完成任务以便重试。无法回滚工人的外部副作用。 |
 
 ## 交给下一个模型的内容
 
 [Git 快照合并](../server/git.ts)负责让下游看到上游代码。[交接与复核规则](../src/evidence.rs)负责选择可见的报告、校验提交和尝试编号。复核者能看到改动和检查信息，交接消息省略作者自评。共享提示、提交内容和测试结果仍可能影响判断，因此只能称为部分遮蔽。
+
+[输入版本检查](../src/plan/snapshots.rs)在派工前沿依赖关系传播过期标记。即便 Git 提交相同，尝试编号变化也可能意味着报告或验证结果已经改变。对于依赖密集的图，宿主为同一份快照里重复的提交和尝试编号组合分配临时编号，避免在每条边上重复传输哈希。集成时仍逐项核对原始记录和直接复核结论。
 
 | 一手资料 | 本项目如何使用这一思路 | 仍需注意 |
 |---|---|---|

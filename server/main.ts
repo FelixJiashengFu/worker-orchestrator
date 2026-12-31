@@ -55,6 +55,8 @@ const timeline = { type: "boolean", default: false,
   description: "Include a per-run schedule in relative work units, assuming pending work succeeds. Active tasks count at full weight. Excludes other runs and future token usage." };
 const policyFields = {
   study:studySchema,
+  scheduling: { type: "string", enum: ["critical", "balanced"],
+    description: "New runs default to critical (weighted remaining path). Balanced compares feasible orders within priority levels. Returns the selected strategy, baseline and projected makespans and a lower bound in relative work units." },
   workflow: {type:"string",enum:["adaptive","advisory"],description:"Adaptive (new run default) serializes overlapping writes, elevates high-risk changes to exact-commit acceptance and stops repeated identical failures. Advisory reports risk only."},
   requireAcceptance:{type:"boolean",description:"Require a separate final audit, CI and runtime smoke test of the same integration revision before land. Bind each writer to declared files."},
   engineLimits: {type:"object", additionalProperties:{type:"integer",minimum:1,maximum:1024}, description:"Per-engine concurrent worker limits within this run."},
@@ -131,8 +133,10 @@ const TOOLS = [
   },
   {
     name:"insights",annotations:offline,
-    description:"Summarize run evidence, current scheduling, stale approvals, verification, attempts, overlap and missing usage without log or prompt text.",
-    inputSchema:{type:"object",properties:{runId:str("Run id."),timeline},required:["runId"]},
+    description:"Summarize run evidence, scheduling, stale inputs and approvals, verification, attempts, overlap and missing usage without log or prompt text.",
+    inputSchema:{type:"object",properties:{runId:str("Run id."),timeline,
+      scheduling:{ ...policyFields.scheduling, description: "Preview another strategy without changing this run. Defaults to the saved strategy." },
+    },required:["runId"]},
   },
   {
     name:"compare",annotations:offline,
