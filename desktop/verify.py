@@ -65,8 +65,10 @@ def validate(path, launch):
             env = {
                 k: v
                 for k, v in os.environ.items()
-                if k in ("SystemRoot", "TEMP", "TMP", "TMPDIR", "PATH", "HOME", "USERPROFILE", "LOCALAPPDATA")
+                if k.upper() in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "PATH", "HOME", "USERPROFILE", "LOCALAPPDATA")
             }
+            if os.name == "nt":
+                assert "SYSTEMROOT" in env, "Winsock requires SYSTEMROOT in the isolated process"
             env.update(
                 {
                     "DS_WORKERS_HOME": str(root / "isolated"),
