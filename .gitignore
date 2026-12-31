@@ -1,8 +1,10 @@
 *.log
 .DS_Store
+._*
 node_modules/
 dist/
 .env
 coverage/
 
 /target/
+__pycache__/

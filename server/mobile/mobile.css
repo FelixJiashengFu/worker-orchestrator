@@ -1,0 +1,91 @@
+:root{color-scheme:light;--bg:#faf9f6;--field:#fff;--ink:#292820;--soft:#685e53;--line:#e1ddd4;--tint:#f1efe8;--accent:#a04425;--action:#af4625}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#252522;--field:#30302c;--ink:#f1efe8;--soft:#c2bbaf;--line:#47443e;--tint:#383733;--accent:#f1a581}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;background:var(--bg);color:var(--ink);overflow-wrap:anywhere}
+header,main{max-width:760px;margin:auto;padding:16px 20px}
+header{display:flex;align-items:center;gap:9px;padding-top:max(16px,env(safe-area-inset-top));border-bottom:1px solid var(--line)}
+header strong{font:600 22px Georgia,serif;letter-spacing:-.7px}
+header button{margin-left:auto}
+main{padding-bottom:max(28px,env(safe-area-inset-bottom))}
+h1,h2{font:600 29px/1.38 Georgia,"Songti SC",serif;letter-spacing:-.6px;margin:20px 0 15px}
+h2{font-size:22px}
+#detail h1{font-size:21px;margin:16px 0;line-height:1.45}
+h3{font-size:13px;margin:25px 0 7px;color:var(--soft)}
+p,small,#status{color:var(--soft)}
+p,#status{font-size:14px}
+#status{white-space:pre-line;padding:8px 0}
+button,input,textarea{font:inherit;color:inherit;border:1px solid var(--line);background:var(--field);border-radius:11px}
+button{cursor:pointer;min-height:40px;font-size:14px;padding:6px 12px}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button.primary{background:var(--action);color:white;border:none;font-weight:600;min-height:46px}
+button:disabled{opacity:.6}
+label{color:var(--soft);font-size:14px}
+input,textarea{display:block;padding:12px;width:100%;font-size:16px;color:var(--ink);margin:6px 0 15px}
+#join,#preview{width:100%}
+#pair{max-width:420px;margin:6vh auto 12px}
+#code{border-radius:16px;padding:12px 8px;background:var(--tint);text-align:center;margin-top:24px}
+#digits{font:600 34px/1.4 ui-monospace,monospace;letter-spacing:6px;color:var(--accent)}
+.row,nav,#options{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.row{justify-content:space-between}
+nav button{border:0;background:none;color:var(--soft)}
+nav button[aria-pressed=true]{color:var(--ink);background:var(--tint);font-weight:590}
+#list button{width:100%;text-align:left;border:none;display:grid;gap:4px;background:none;padding:14px 1px;border-bottom:1px solid var(--line);border-radius:0}
+#list strong{font-size:16px;font-weight:560}
+#list small{font-size:13px}
+#list button[data-alert=true] small{color:var(--accent)}
+#notify{margin-top:25px}
+article{display:flex;flex-direction:column;gap:4px;padding:10px 0;margin:14px 0}
+article>div{white-space:pre-wrap;font:17px/1.75 Georgia,"Songti SC",serif}
+article.user{background:var(--tint);width:fit-content;max-width:93%;margin-left:auto;border-radius:15px;padding:12px 15px}
+article.user>div{font:15px/1.65 system-ui,sans-serif}
+#compose{padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--field)}
+#options button{color:var(--accent);margin-bottom:7px;text-align:left;white-space:normal}
+textarea{border:0;resize:vertical}
+video{width:100%;background:#161613;border-radius:12px;max-height:70vh}
+dialog{background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:20px;padding:18px;width:min(94vw,550px);max-height:95dvh;overflow:auto}
+dialog::backdrop{background:#100f0d80}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;background:var(--tint);padding:13px;font:14px/1.6 system-ui;border-radius:10px}
+
+
+label,summary{font-size:14px;font-weight:540}
+summary{cursor:pointer;color:var(--soft)}
+details{padding:14px 0}
+#pair textarea,select{width:100%;border-radius:12px;border:1px solid var(--line);padding:10px;background:var(--field);font:16px/1.55 system-ui;color:var(--ink);margin:4px auto 10px;display:block}
+#join {width:100%}
+#search{background:var(--tint);border:none}
+#code{text-align:center}
+#digits{font:600 33px/1.5 ui-monospace,monospace;letter-spacing:6px}
+#console pre,article pre{font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap}
+#console pre{background:#272621;color:#faf8f2;max-height:72vh}
+#feed>.row:last-child{margin-top:20px}
+#notify{margin:0}
+#thumbnail,#check-photo{max-width:100%;object-fit:contain;border-radius:10px}
+#check-photo{max-height:30vh}
+#attach{padding:5px 0}
+#attach button{font-size:13px;min-height:38px}
+#preview{width:100%}
+@media(max-width:370px){header,main{padding-inline:12px}header strong{font-size:19px}button{padding-inline:9px}h1{font-size:24px}}
+#web-image{max-width:100%;border-radius:9px;margin-block:12px}
+#web-copy{white-space:pre-wrap;max-height:54vh;overflow:auto}
+#web-links{max-height:40vh;overflow:auto}
+#web-links button{display:flex;flex-direction:column;width:100%;margin-bottom:6px;align-items:start;overflow-wrap:anywhere;text-align:left}
+article>.desk-rich{white-space:normal;line-height:1.82;letter-spacing:.005em}
+.desk-rich p,.desk-rich ul,.desk-rich ol{color:var(--ink);font-size:inherit;margin:12px 0}
+.desk-rich h4{font:600 18px/1.45 system-ui,sans-serif;margin:8px 0 12px}
+.desk-rich ol,.desk-rich ul{padding-inline-start:23px}
+.desk-rich li{margin-bottom:8px}
+.desk-rich blockquote{padding:4px 12px;margin:8px 0;border-left:3px solid var(--accent)}
+.desk-rich code{background:var(--tint);font:14px/1.65 ui-monospace,monospace}
+.desk-rich pre{margin:0;white-space:pre}
+.desk-code{background:var(--tint);border-radius:10px;overflow:hidden}
+.desk-code>div{display:flex;align-items:center;justify-content:space-between;padding:6px 12px;font:13px/1.5 system-ui;border-bottom:1px solid var(--line)}
+.desk-code button{min-height:34px}
+.desk-rich .hljs-string,.desk-rich .hljs-keyword{color:var(--accent)}
+.desk-static,.desk-math-block{overflow:auto;max-width:100%;margin:12px 0}
+.desk-math-block{padding:8px 0;text-align:center}
+.desk-static table{border-collapse:collapse;font:14px/1.6 system-ui}
+.desk-static td,.desk-static th{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;min-width:90px}
+.source-link{font:inherit;padding:0;border:0;min-height:0;color:var(--accent);background:none;text-decoration:underline}
+.notices{margin-top:24px;border-top:1px solid var(--line)}
+.notices summary,.notices pre{font-size:12px}

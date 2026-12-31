@@ -4,7 +4,7 @@
 // session key in a window or browser tab. It saves no settings, starts no workers and calls no models.
 
 import { controlPage, ensurePanel, shutdownPanel } from "../server/panel.ts";
-import { openIn, openPage, type OpenIn } from "../server/window.ts";
+import { type OpenIn, openIn, openPage } from "../server/window.ts";
 import { shutdown } from "../server/harness.ts";
 
 export type OpenChoice = "preference" | OpenIn | "none";
@@ -14,8 +14,10 @@ export interface PanelOptions {
   open: OpenChoice;
   bot?: boolean;
   inbox?: boolean;
+  projects?: boolean;
   herdr?: boolean;
   control?: boolean;
+  assistant?: boolean;
 }
 
 export const HELP = `独立打开工人面板（调度与工人）：不需要有任务在运行，也不影响其他进程里的任务。
@@ -23,9 +25,11 @@ export const HELP = `独立打开工人面板（调度与工人）：不需要�
 用法：deno run -A --no-config scripts/panel.ts [选项]
 
 选项
+  --assistant  进入独立助手，直接使用模型、项目与工具
   --herdr     连接当前用户已运行的本地 herdr-core
   --herdr-control  允许预览并确认启动本地助手及向受管终端发消息
   --inbox     打开会话中心，管理收件箱和多人讨论
+  --projects  打开项目目录，管理对话、指令和知识
   --bot       打开后直接进入会话 Bot
   --window    在独立窗口中打开（没有可用窗口时退回浏览器）
   --browser   在默认浏览器中打开
@@ -36,12 +40,27 @@ export const HELP = `独立打开工人面板（调度与工人）：不需要�
 启动时不会派工、调用模型或修改设置。请保持终端开着，按 Ctrl+C 结束。`;
 
 export function parseArgs(args: string[]): PanelOptions {
-  let help = false, bot = false, inbox = false, herdr=false, control=false;
+  let help = false, bot = false, inbox = false, herdr = false, control = false;
   let open: OpenChoice = "preference";
+  let assistant = false, projects = false;
   for (const arg of args) {
-    if (arg === "--herdr-control") { control=herdr=true; continue; }
-    if (arg === "--herdr") { herdr=true; continue; }
-    if (arg === "--inbox") { inbox = true; continue; }
+    if (arg === "--projects") {
+      projects = inbox = true;
+      continue;
+    }
+    if (arg === "--assistant") { assistant = inbox = true; continue; }
+    if (arg === "--herdr-control") {
+      control = herdr = true;
+      continue;
+    }
+    if (arg === "--herdr") {
+      herdr = true;
+      continue;
+    }
+    if (arg === "--inbox") {
+      inbox = true;
+      continue;
+    }
     if (arg === "--bot") {
       bot = true;
       continue;
@@ -64,13 +83,24 @@ export function parseArgs(args: string[]): PanelOptions {
     throw new Error(`Unexpected argument: ${arg}. Run with --help to see the options.`);
   }
   if (bot && inbox) throw new Error("请选择 --inbox 或 --bot 其中一个入口。");
-  return {help,open,...(inbox?{inbox}:{}),...(bot?{bot}:{}),...(herdr?{herdr}:{}),...(control?{control}:{})};
+  if (assistant && projects) throw new Error("请选择助手或项目作为首页。");
+  return {
+    help,
+    open,
+    ...(inbox ? { inbox } : {}),
+    ...(projects ? { projects } : {}),
+    ...(bot ? { bot } : {}),
+    ...(herdr ? { herdr } : {}),
+    ...(control ? { control } : {}),
+    ...(assistant ? {assistant} : {}),
+  };
 }
 
 /** How this launch opens the page: explicit flag, else the saved preference; null for --no-open. */
 export function openChoice(options: PanelOptions, saved?: OpenIn): OpenIn | null {
   if (options.open === "none") return null;
   if (options.open !== "preference") return options.open;
+  if(options.assistant || options.projects) return saved ?? "window";
   return saved ?? openIn();
 }
 
@@ -88,25 +118,31 @@ async function main() {
     return;
   }
 
-  if(options.herdr&&!Deno.env.get("DS_WORKERS_HERDR_SOCKET"))Deno.env.set("DS_WORKERS_HERDR_SOCKET","auto");
-  if(options.control)Deno.env.set("DS_WORKERS_HERDR_CONTROL","1");
+  if (options.herdr && !Deno.env.get("DS_WORKERS_HERDR_SOCKET")) Deno.env.set("DS_WORKERS_HERDR_SOCKET", "auto");
+  if (options.control) Deno.env.set("DS_WORKERS_HERDR_CONTROL", "1");
   let stopping = false;
   const stop = async () => {
     if (stopping) return;
     stopping = true;
-    try { await shutdownPanel(); } catch { /* already closed */ }
-    try { await shutdown(); } catch { /* best effort */ }
+    try {
+      await shutdownPanel();
+    } catch { /* already closed */ }
+    try {
+      await shutdown();
+    } catch { /* best effort */ }
     Deno.exit(0);
   };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {
     try {
-      Deno.addSignalListener(signal, () => { void stop(); });
+      Deno.addSignalListener(signal, () => {
+        void stop();
+      });
     } catch { /* signal not supported on this OS */ }
   }
 
   const info = await ensurePanel({ port: 0, open: false });
   if (!info) throw new Error("The worker panel could not start.");
-  const page = options.inbox ? "?inbox=1" : options.bot ? "?bot=1" : "";
+  const page = options.assistant ? "?inbox=1&view=assistant" : options.projects ? "?inbox=1&view=projects" : options.inbox ? "?inbox=1" : options.bot ? "?bot=1" : "";
   const how = openChoice(options);
   let opened: OpenIn | null = null;
   if (how) {

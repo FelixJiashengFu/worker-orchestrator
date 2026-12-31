@@ -1,6 +1,6 @@
 {
   "name": "dsh-parallel-workers",
-  "version": "0.19.0-dev.1",
+  "version": "0.19.0",
   "description": "Coordinate coding and research in Git worktrees. Compare paired experiments, draft reviewed papers and verify integration commits with CI and runtime checks.",
   "type": "module",
   "main": "lib/index.js",
@@ -19,6 +19,7 @@
     "scripts/panel.ts",
     "Open Session Bot.command",
     "Open Agent Inbox.command",
+    "Open Worker Orchestrator.command",
     "scripts/host.ts",
     "step.plugin.json",
     "deno.json",

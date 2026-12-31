@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+ <meta name="theme-color" content="#f8f7f3"><link rel="manifest" href="/manifest.webmanifest">
+ <link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/mobile.css">
+ <title>Orchestrator · 随身工作台</title>
+</head>
+<body>
+<header><img src="/icon.svg" width="28" height="28" alt=""><strong>Orchestrator</strong><button type="button" id="disconnect" hidden>断开</button></header>
+<main>
+ <section id="pair"><h1>连接电脑</h1>
+  <p>在电脑的「设备」页创建邀请。无需配对服务器时，可选择「离线配对」并交换两段文字。</p>
+  <label>设备名称<input type="text" id="name" maxlength="50" autocomplete="off" value="随身设备"></label>
+  <label id="manual" hidden>电脑邀请<textarea id="invite" rows="3" maxlength="100000" autocomplete="off" placeholder="粘贴 wo1.offer.… 或本服务的邀请链接" spellcheck="false"></textarea></label>
+  <details id="advanced"><summary>跨网络连接（可选）</summary>
+    <p>同一网络留空即可。只使用自己信任的服务器，凭据仅用于本次连接。</p>
+    <label>ICE 服务器<input id="ice" placeholder="turns:example.org:5349" maxlength="260" autocomplete="off"></label>
+    <label>TURN 用户名<input id="ice-user" maxlength="180" autocomplete="off"></label>
+    <label>TURN 密码<input id="ice-key" type="password" maxlength="300" autocomplete="new-password"></label>
+  </details>
+  <button type="button" class="primary" id="join">请求配对</button>
+  <div id="response" hidden><label>将手机应答粘贴回电脑<textarea id="answer" rows="3" readonly spellcheck="false"></textarea></label><button id="copy-answer">复制手机应答</button></div>
+  <button id="cancel-join" hidden>取消配对</button>
+  <div id="code" hidden><p>请核对电脑上显示的数字是否一致</p><output id="digits"></output></div>
+ </section>
+ <div id="status" role="status"></div>
+ <section id="computers" hidden>
+   <label>当前电脑<select id="active"></select></label>
+ </section>
+ <section id="screen" hidden>
+  <video playsinline autoplay muted id="stream"></video>
+  <div class="row"><strong>电脑共享画面</strong><button id="pip">画中画</button><button id="full">全屏查看</button></div>
+ </section>
+ <details id="console" hidden><summary id="console-label">共享终端</summary><pre id="terminal"></pre></details>
+ <details id="web" hidden>
+   <summary id="site">共享网页</summary>
+   <img id="web-image" alt="电脑端共享的公开网页">
+   <div class="row" id="web-controls"><button id="prev-screen">上一屏</button><button id="next-screen">下一屏</button></div>
+   <details><summary>网页正文</summary><p id="web-copy"></p></details>
+   <div id="web-links"></div>
+ </details>
+ <section id="feed" hidden>
+  <div class="row"><h1>工作动态</h1><button id="create" class="primary" hidden>新建对话</button><button id="refresh">刷新</button></div>
+  <input id="search" type="search" placeholder="搜索对话或电脑" aria-label="搜索工作动态">
+  <nav aria-label="动态筛选" id="filters"></nav>
+  <div id="list"></div>
+  <div class="row"><button id="notify">开启本机提醒</button><button id="add">添加电脑</button></div>
+ </section>
+ <section id="detail" hidden>
+   <button type="button" id="back">‹ 返回动态</button>
+   <h1 id="title"></h1>
+   <div id="messages"></div>
+   <div id="compose" hidden>
+     <label id="route" hidden>模型<select id="models"></select></label>
+     <div id="options"></div><textarea id="text" rows="3" aria-label="回复内容" placeholder="输入回复…" maxlength="4000"></textarea>
+     <div id="attach" class="row"><button id="pick">添加照片</button><input type="file" accept="image/jpeg,image/png,image/webp" hidden id="photo"><img id="thumbnail" width="62" alt="本次照片" hidden><button id="remove" hidden>移除照片</button></div>
+     <button id="preview" class="primary">预览回复</button>
+   </div>
+ </section>
+ <dialog id="confirm"><h2>确认回复</h2><p id="target"></p><p>将请求模型，可能计费。以下包含本轮消息和将共享的资料。</p>
+  <img id="check-photo" alt="待发送照片" hidden><pre id="body"></pre><div class="row"><button id="cancel">取消</button><button class="primary" id="send">确认发送</button></div></dialog>
+</main>
+<dialog id="copy-fallback"><label>复制选中内容<textarea id="copy-text" readonly rows="5"></textarea></label><button id="copy-end">关闭</button></dialog>
+<script src="/rich-text.js"></script><script src="/format.js"></script><script src="/rtc.js"></script><script src="/mobile.js"></script>
+</body></html>

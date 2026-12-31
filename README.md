@@ -1,33 +1,51 @@
 # Worker Orchestrator
 
-[English](README.en.md) · [下载 v0.18.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.18.0) · [快速开始](#快速开始) · [主控与工人](docs/hosts.md) · [工作流程](#工作流程) · [工人面板](#工人面板) · [研究工作台](#研究工作台) · [工具手册](docs/reference.md#工具)
+[English](README.en.md) · [下载 v0.19.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) · [快速开始](#快速开始) · [主控与工人](docs/hosts.md) · [工作流程](#工作流程) · [工人面板](#工人面板) · [研究工作台](#研究工作台) · [工具手册](docs/reference.md#工具)
 
-**在一个对话里调度多个编程助手。** 例如，你可以在 Qoder 里让 DeepSeek Harness（DSH）排查问题，也可以在 Codex 里让 Step Code 写补丁、Antigravity 复核。每个本地工人使用独立的 Git 工作树，你可以先看差异和测试结果，再决定是否写回。
+**在同一个工作台里对话、整理项目、调度编程助手。** 你可以先让模型读一份文档，把核对后的结论存为项目知识，再把写代码和复核分别交给不同工人。它们各自使用独立的 Git 工作树。你可以检查差异、测试结果和证据，再决定是否合并。
 
-v0.18.0 支持 **15 种本地助手双向协作**。发起任务的助手叫主控，接收任务的助手叫工人。同一个助手可以在不同任务中担任两种角色。
+[**Apple 芯片 Mac**](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-arm64-0.19.0.zip) · [Intel Mac](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-x64-0.19.0.zip) · [Windows x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-x64-0.19.0.zip) · [Windows ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-arm64-0.19.0.zip) · [Linux x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-x64-0.19.0.zip) · [Linux ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-arm64-0.19.0.zip)
 
-**新版会话 Bot**　运行 `deno task bot`，或从工人面板进入[会话管理](docs/session-bot.md)，可以查看历史、跟进进度，确认后停止或重试单个任务。
+![工作台中的项目对话与可编辑产物，使用演示资料](docs/images/assistant-canvas.png)
 
-## 会话中心 · 开发版
+## 第一次打开
 
-在这个分支运行 `deno task inbox`，或双击 `Open Agent Inbox.command`。可以按工作区浏览工人聊天，查看待处理问题、Git 文件和补丁，保存项目记忆，再选择工人继续。通过 `@昵称` 或 `@全体` 邀请 Bot 讨论。每次派工先预览，再确认。
+1. **打开桌面包。** 解压后运行 Mac 的 `Worker Orchestrator.app`、Windows 的 `Open Worker Orchestrator.cmd` 或 Linux 的 `./open-orchestrator`。桌面包包含运行时和本机推理引擎，无需安装 Alma。Mac 包使用临时签名，未经 Apple 公证。也可从源码运行 `deno task app`。
+2. **选模型。** 在「模型与连接」中下载并启动一个内置文字模型，或连接你已有的本地服务和云端 API。内置模型首次下载约 640 MB 或 2.5 GB。启动应用不会自动下载模型或发出付费请求。
+3. **建立项目。** 打开「项目」→「新建项目」，放入指令、记忆和参考资料，直接在项目里提问。个人项目不需要 Git。点发送前可以逐一核对会交给模型的内容。
 
-[会话中心、herdr 与资料库使用指南](docs/agent-inbox.md) · [设计参考与实现范围](docs/agent-inbox.md#设计参考)
+[桌面安装与校验](docs/desktop.md) · [助手与工具](docs/assistant.md) · [项目、知识和看板](docs/projects.md) · [会话中心与终端](docs/agent-inbox.md) · [手机配对](docs/mobile.md) · [功能与限制](docs/coverage.md)
 
-上方和下方的 v0.18.0 下载链接指向稳定版。会话中心需要本分支代码。
+| 要做的事 | 操作 |
+| --- | --- |
+| 同时查看几种解法 | 在输入框右下角选择「并排对比」，选 2–4 个模型 |
+| 取用同一批资料 | 在项目中放入文件、提示词和已核实的结论，在多条会话间复用 |
+| 修改一段生成内容 | 点回复下的「在侧边编辑回复」，预览、保存版本或带回对话 |
+| 看谁在等你 | 打开「今日动态」，查看未读回复、待确认工具、工人请求和到期事项 |
+| 确认一处代码改动 | 关联 Git 工作区，在独立分支生成提案，或交给工人并行实现与复核 |
+| 在手机上跟进 | 下载 [Android 预览包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-android-preview-0.19.0.apk) 或 [随身网页版](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-mobile-web-0.19.0.zip)，按[配对指南](docs/mobile.md)连接电脑 |
 
-![会话中心，含测试项目的示例对话和待答复选项](docs/images/agent-inbox.png)
+<details>
+<summary>查看项目、模型对比和深色界面</summary>
+
+![在项目主页直接提问](docs/images/assistant-project.png)
+![两种回复并排阅读](docs/images/assistant-compare.png)
+![深色界面和最近对话](docs/images/assistant-dark.png)
+
+以上均为应用运行截图，对话内容由本地测试服务提供。
+
+</details>
 
 ## 快速开始
 
-准备 Git 2.38+ 和 [Deno 2](https://deno.com/)。发布包已包含 Wasm，无需安装 Rust。先选一个主控，再为实际接收任务的工人安装并登录相应的 CLI。
+如果要从编程助手中派工，先准备 Git 2.38+、[Deno 2.7+](https://deno.com/) 和需要使用的 CLI。发布包已包含 Wasm，无需安装 Rust。**15 种本地助手支持双向协作**。发起任务的助手叫主控，接收任务的助手叫工人。也可从 `deno task bot` 进入[会话 Bot](docs/session-bot.md)处理历史任务。
 
 | 在哪里发起任务 | 如何接入主控 | 作为工人时的 `engine` |
 |---|---|---|
 | [Codex](docs/installation.md#codex) | 使用下方插件市场命令 | `codex` |
-| [Qoder](docs/installation.md#qoder) | 解压 [Qoder 插件](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-qoder-0.18.0.zip)，在解压目录运行 `qoder plugins install .` | `qoder`、`qoder-acp` |
-| [StepFun Step Code](docs/installation.md#step-code) | 导入 [Step Code 插件 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-stepcode-0.18.0.zip)，或生成 TOML 配置 | `stepfun`、`stepfun-acp` |
-| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | 在桌面版插件页添加本仓库，或下载 [DSH 插件包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/dsh-parallel-workers-0.18.0.tgz) | `dsh`、`dsh-acp` |
+| [Qoder](docs/installation.md#qoder) | 解压 [Qoder 插件](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-qoder-0.19.0.zip)，在解压目录运行 `qoder plugins install .` | `qoder`、`qoder-acp` |
+| [StepFun Step Code](docs/installation.md#step-code) | 导入 [Step Code 插件 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-stepcode-0.19.0.zip)，或生成 TOML 配置 | `stepfun`、`stepfun-acp` |
+| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | 在桌面版插件页添加本仓库，或下载 [DSH 插件包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/dsh-parallel-workers-0.19.0.tgz) | `dsh`、`dsh-acp` |
 | [Antigravity](docs/installation.md#antigravity) | 在插件页选择从本地目录安装，指向解压后的完整仓库 | `antigravity`、`antigravity-acp` |
 
 [查看全部 15 种接入方式](docs/hosts.md)，包括 Claude Code、OpenCode、Muse、Gemini、Kimi、ZCode、Cursor、Devin CLI、MiniMax Code 和 Grok。每个主控只需选一种接入方式，避免重复注册 `harness`。
@@ -46,7 +64,7 @@ codex mcp get harness
 
 ### 先检查连接，再预演任务
 
-**在终端离线检查。** 解压[完整仓库 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-0.18.0.zip)，在包含 `deno.json` 的根目录运行以下命令。
+**在终端离线检查。** 解压[完整仓库 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-0.19.0.zip)，在包含 `deno.json` 的根目录运行以下命令。
 
 ```sh
 deno task host --list
@@ -67,7 +85,7 @@ deno task host stepfun --check
 - Codex → Antigravity、Qoder → DSH 均在临时仓库中完成了真实派工。工人读取随机值，主控收到的结果与文件内容一致。
 - Qoder CLI 修改文件后，Qoder ACP 在独立工作树复核，随后验证了集成和写回。
 - Step Code 0.3.1 使用真实客户端和本机模拟模型验证了主控调用、文件写入和 ACP 回传。在线测试遇到 `no active step plan subscription`。如果看到这条消息，请核对所选账号和模型权限。
-- 所有本地入口均通过配置和任务预演检查。未逐一测试每种主控与工人的在线组合。[查看发布版 Windows 和 Ubuntu 测试](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/52861110248)。
+- 所有本地入口均通过配置和任务预演检查。未逐一测试每种主控与工人的在线组合。[查看发布版 Windows 和 Ubuntu 测试](https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml?query=branch%3Amain)。
 
 </details>
 

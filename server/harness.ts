@@ -145,6 +145,8 @@ interface PanelSettings extends WorkerSettings {
 
 export interface Conversation {
   thread: string;
+  projectId?: string;
+  projectTask?: string;
   parent?: string;
   text: string;
   agent: string;
@@ -2586,6 +2588,8 @@ export async function resumeStudy(runId: string, confirm: boolean) {
 // An inbox turn has its own run, with no inherited setup, links or verification commands.
 interface ConversationInput {
   thread?: string;
+  projectId?: string;
+  projectTask?: string;
   parent?: string;
   text: string;
   mode: Conversation["mode"];
@@ -2823,6 +2827,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"], turn?: C
     run.tasks.push({
       ...(turn ? { conversation: {
         thread: turn.thread ?? run.id + "/" + a.tasks[0].id, parent: turn.parent,
+        projectId: turn.projectId, projectTask: turn.projectTask,
         text: turn.text, mode: turn.mode, agent: turn.agents[i], quoted: turn.quoted, sharedMemory: turn.sharedMemory,
       }} : {}),
       id: s.id,

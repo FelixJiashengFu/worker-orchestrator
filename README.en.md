@@ -1,29 +1,42 @@
 # Worker Orchestrator
 
-[中文](README.md) · [Download v0.18.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.18.0) · [Quick start](#quick-start) · [Hosts and workers](docs/hosts.md) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Research workbench](#research-workbench) · [Tools](docs/reference.md#工具)
+[中文](README.md) · [Download v0.19.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) · [Quick start](#quick-start) · [Hosts and workers](docs/hosts.md) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Research workbench](#research-workbench) · [Tools](docs/reference.md#工具)
 
-**Coordinate several coding assistants from one conversation.** Ask Qoder to have DeepSeek Harness (DSH) investigate a bug, or use Codex to assign a patch to Step Code and a review to Antigravity. Each local worker gets a separate Git worktree. Inspect the diff and test results before applying changes to your checkout.
+**Chat with models, keep project knowledge together, and coordinate coding agents.** Ask a model to read a document, save a checked answer to a project and hand off implementation and review to different workers. Each local worker gets a separate Git worktree. You choose what to merge after inspecting the diff and test evidence.
 
-In v0.18.0, **15 local assistants can both assign and receive work**. The assistant you start from is the host. The assistants it calls are workers.
+[**Mac · Apple silicon**](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-arm64-0.19.0.zip) · [Intel Mac](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-x64-0.19.0.zip) · [Windows x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-x64-0.19.0.zip) · [Windows ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-arm64-0.19.0.zip) · [Linux x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-x64-0.19.0.zip) · [Linux ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-arm64-0.19.0.zip)
 
-**New session manager**　Run `deno task bot` or open the [Session Bot](#session-bot) on the worker panel to find archived sessions, follow progress and confirm targeted stops or retries.
+![A project chat alongside an editable artifact. The UI is in Chinese and the conversation uses a local fixture.](docs/images/assistant-canvas.png)
 
-## Agent Inbox · development preview
+## First launch
 
-Run `deno task inbox` from this branch to open the attention queue, grouped conversations, workspace and artifact library. Choose agents with @mentions and confirm the exact message before sending. Run `deno task inbox:herdr` to connect an existing local herdr-core instance on demand.
+1. Extract your desktop build. Launch `Worker Orchestrator.app`, `Open Worker Orchestrator.cmd` or `./open-orchestrator`. Desktop bundles include Deno and a local inference engine. Mac builds are ad hoc signed and have no Apple notarization. Alma is not required.
+2. Open **模型与连接** to download and start a local text model (about 640 MB or 2.5 GB), or connect an existing provider. Model downloads and paid requests require a user action.
+3. Create a project in **项目**. Add instructions, memory and source material and start a thread. Personal projects work without Git. Review exactly which documents and history will accompany each message.
 
-[Guide and implementation notes](docs/agent-inbox.md). The v0.18.0 download links on this page point to the stable release. The inbox requires this branch.
+Run `deno task app` from source for the assistant, `deno task projects` for the worker project directory or `deno task inbox` for worker conversations. The desktop bundles include additional binaries for offline inference. The source entry point can connect to a running local or cloud API.
+
+[Desktop builds](docs/desktop.md) · [Assistant and tools](docs/assistant.md) · [Projects](docs/projects.md) · [Agent Inbox and herdr](docs/agent-inbox.md) · [Phone pairing](docs/mobile.md) · [Coverage](docs/coverage.md)
+
+<details>
+<summary>See the project page, model comparison and dark mode</summary>
+
+![Project workspace](docs/images/assistant-project.png)
+![Side-by-side model responses](docs/images/assistant-compare.png)
+![Assistant in dark mode](docs/images/assistant-dark.png)
+
+</details>
 
 ## Quick start
 
-Install Git 2.38+ and [Deno 2](https://deno.com/). The release includes the Wasm module, so you can skip the Rust build. Choose one host, then install and sign in to the CLI for each worker you intend to run.
+**15 local assistants can both assign and receive work.** The assistant you start from is the host. The assistants it calls are workers. For CLI dispatch, install Git 2.38+, [Deno 2.7+](https://deno.com/) and sign in to the CLIs you plan to use. The package contains prebuilt Wasm. Run `deno task bot` to use the [Session Bot](#session-bot).
 
 | Host | How to connect | Worker `engine` IDs |
 |---|---|---|
 | [Codex](docs/installation.md#codex) | Use the marketplace commands below. | `codex` |
-| [Qoder](docs/installation.md#qoder) | Extract the [Qoder plugin](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-qoder-0.18.0.zip) and run `qoder plugins install .` inside the extracted folder. | `qoder`, `qoder-acp` |
-| [StepFun Step Code](docs/installation.md#step-code) | Import the [Step Code plugin ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-stepcode-0.18.0.zip) or generate the TOML configuration. | `stepfun`, `stepfun-acp` |
-| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | Add this repository in the desktop plugin manager or download the [DSH package](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/dsh-parallel-workers-0.18.0.tgz). | `dsh`, `dsh-acp` |
+| [Qoder](docs/installation.md#qoder) | Extract the [Qoder plugin](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-qoder-0.19.0.zip) and run `qoder plugins install .` inside the extracted folder. | `qoder`, `qoder-acp` |
+| [StepFun Step Code](docs/installation.md#step-code) | Import the [Step Code plugin ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-stepcode-0.19.0.zip) or generate the TOML configuration. | `stepfun`, `stepfun-acp` |
+| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | Add this repository in the desktop plugin manager or download the [DSH package](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/dsh-parallel-workers-0.19.0.tgz). | `dsh`, `dsh-acp` |
 | [Antigravity](docs/installation.md#antigravity) | In the plugin manager, install from the extracted full repository directory. | `antigravity`, `antigravity-acp` |
 
 [See all 15 integrations](docs/hosts.md), including Claude Code, OpenCode, Muse, Gemini, Kimi, ZCode, Cursor, Devin CLI, MiniMax Code and Grok. Choose one installation method per host to avoid registering `harness` twice.
@@ -42,7 +55,7 @@ To upgrade, run `codex plugin marketplace upgrade deepseek-harness`, then check 
 
 ### Check the connection and preview a task
 
-**Run an offline check.** Extract the [full repository ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-0.18.0.zip) and run these commands from the directory containing `deno.json`.
+**Run an offline check.** Extract the [full repository ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-0.19.0.zip) and run these commands from the directory containing `deno.json`.
 
 ```sh
 deno task host --list
@@ -63,7 +76,7 @@ Expect `edit` first, then `audit`. Compare the output with the [Step Code and An
 - Codex → Antigravity and Qoder → DSH ran live tasks in disposable repositories. Each worker read a random value and the host returned the matching result.
 - Qoder CLI edited a file, Qoder ACP reviewed the change in a separate worktree, and the test verified integration and application to the original checkout.
 - Step Code 0.3.1 ran against a local mock model for host tool calls, file edits and ACP responses. The live request returned `no active step plan subscription`. Check your account and model access if you see this message.
-- Configuration and planning checks covered all local entries. Live model tests covered selected pairings. See the [Windows and Ubuntu release checks](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/52861110248).
+- Configuration and planning checks covered all local entries. Live model tests covered selected pairings. See the [Windows and Ubuntu release checks](https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml?query=branch%3Amain).
 
 </details>
 

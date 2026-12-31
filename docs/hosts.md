@@ -44,6 +44,10 @@ deno task host muse --out muse-harness.json
 
 上述 Cursor 和 Devin 设置适用于本机客户端。云端执行入口 `cursor-cloud` 与 `devin-cloud` 仅作工人，需要另行[授权](bridge.md)。不要把本机服务、Hub 地址或控制令牌暴露到公网。
 
+## 从独立助手连接工具
+
+在「自定义 → MCP 与工具」中使用 stdio 或 Streamable HTTP 服务。配置和确认流程见[助手指南](assistant.md)。只需要提供一组项目文档时，可从「项目 → 更多 → 只读 MCP 连接」生成独立配置。该连接可以[随时撤销](projects.md#分享备份与撤销)。
+
 ## 验证两个方向
 
 1. 以 Step Code 主控为例，使用[原生插件](installation.md#step-code)，或将生成的 TOML 段合并后执行 `step mcp get harness`，重开会话，用 `/mcp` 检查工具。其他宿主可在各自的 MCP 页面检查连接。

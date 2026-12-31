@@ -9,7 +9,10 @@ Deno.test({
   ignore: Deno.build.os === "windows",
   fn: async () => {
     const root = Deno.makeTempDirSync({ prefix: "wo-hc-" });
-    const repo = join(root, "repo"), address = join(root, "hc.sock"), cli = join(root, ".local", "bin", "pi");
+    Deno.mkdirSync(join(root, "herdr-core"));
+    const repo = join(root, "repo"),
+      address = join(root, "herdr-core", "lab.1.sock"),
+      cli = join(root, ".local", "bin", "pi");
     Deno.mkdirSync(join(root, ".local", "bin"), { recursive: true });
     Deno.writeTextFileSync(cli, "", { mode: 0o700 });
     Deno.env.set("HOME", root);
@@ -44,6 +47,8 @@ Deno.test({
         calls.push({ method, params });
         const result = method === "terminal.list"
           ? { terminals: [t] }
+          : method === "terminal.put"
+          ? { path: "/fixture/check.md", bytes: 4 }
           : method === "terminal.read"
           ? { text: "\x1b[31mHello\x1b[0m", complete: true }
           : t;
@@ -57,6 +62,16 @@ Deno.test({
       const preview = () => herdrPreview({ terminal: "t1", text: "Please continue" }, client);
       const list = await herdr("terminals");
       assert.equal(list.terminals?.length, 1);
+      Deno.env.delete("HC_SOCKET");
+      Deno.env.set("HC_SESSION", "lab.1");
+      Deno.env.set("XDG_RUNTIME_DIR", root);
+      Deno.env.set("DS_WORKERS_HERDR_SOCKET", "auto");
+      assert.equal(
+        (await herdr("terminals")).terminals?.[0].id,
+        "t1",
+        "XDG runtime sockets sit directly inside herdr-core",
+      );
+      Deno.env.set("DS_WORKERS_HERDR_SOCKET", address);
       assert.equal((await herdr("screen", "t1")).text, "Hello");
       await assert.rejects(preview());
       await assert.rejects(herdr("screen", "machine/t1"));
@@ -75,6 +90,14 @@ Deno.test({
       t.foreground.name = "sh";
       await assert.rejects(preview());
       t.foreground.name = "pi";
+      const file = { name: "check.md", data: btoa("docs") };
+      await assert.rejects(herdrPreview({ terminal: "t1", file }, "embedded"));
+      await assert.rejects(herdrPreview({ terminal: "t1", file: { ...file, name: "../check.md" } }, client));
+      const upload = await herdrPreview({ terminal: "t1", file }, client);
+      assert(!("data" in upload.preview));
+      assert.equal((await herdrConfirm(upload.preview.token, client)).path, "/fixture/check.md");
+      await assert.rejects(herdrConfirm(upload.preview.token, client));
+      assert.equal(calls.filter((c) => c.method === "terminal.put").length, 1);
       const active = await preview();
       await herdrConfirm(active.preview.token, client);
       await assert.rejects(herdrConfirm(active.preview.token, client));

@@ -175,3 +175,25 @@ Deno.test("uses mode 0600 and leaves only the state and lock files", () =>
       ok((Deno.statSync(root).mode! & 0o077) === 0);
     }
   }));
+
+Deno.test("the outbox is local text only, bounded and conflict checked", () =>
+  withRoot((root) => {
+    const pending = ["First", "Next\nstep"];
+    editPrefs(root, KEY, { outbox: pending }, 0);
+    deepStrictEqual(readPrefs(root)[KEY].outbox, pending);
+    deepStrictEqual(editPrefs(root, KEY, { pinned: true }, 1).outbox, pending);
+    throws(() => editPrefs(root, KEY, { outbox: [] }, 1), /conflict/);
+    for (
+      const invalid of [
+        [null],
+        ["x", "x"],
+        [" "],
+        ["x".repeat(4001)],
+        ["password=fake"],
+        Array.from({ length: 9 }, (_, k) => String(k)),
+      ]
+    ) {
+      throws(() => editPrefs(root, KEY, { outbox: invalid }, 2));
+    }
+    deepStrictEqual(editPrefs(root, KEY, { outbox: [] }, 2), { pinned: true, version: 3 });
+  }));

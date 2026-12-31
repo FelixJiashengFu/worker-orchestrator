@@ -1,0 +1,51 @@
+name: Mobile clients
+
+on:
+  push:
+    paths: ['mobile/**', 'server/mobile/**', 'server/inbox/format.js', 'server/panel-assets/rich-text.js', 'package.json', '.github/workflows/mobile.yml']
+  pull_request:
+    paths: ['mobile/**', 'server/mobile/**', 'server/inbox/format.js', 'server/panel-assets/rich-text.js', 'package.json', '.github/workflows/mobile.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and verify the preview APK
+        run: python3 -B mobile/build.py android dist
+      - name: Enable the runner's hardware virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Boot the packaged UI in an Android emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash mobile/android/check.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-preview
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 5
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and boot in an iPhone simulator
+        run: python3 -B mobile/build.py ios dist --test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 5

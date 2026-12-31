@@ -2,7 +2,9 @@
 
 会话中心把 Worker Orchestrator 调度过的任务整理成对话。它能从同一数据目录读取多个宿主的运行记录。原来的工人面板、[会话 Bot](session-bot.md)、复核和集成入口继续可用。
 
-![收件箱、工人对话和任务详情，屏幕内容使用合成示例](images/agent-inbox.png)
+![收件箱、工人回复与待答复选项，屏幕内容使用合成示例](images/project-chat.png)
+
+通过[项目](projects.md)管理一组对话的指令、知识、记忆和看板。通过[独立助手](assistant.md)管理模型、个人记忆、技能、工具和对话。
 
 ## 第一次打开
 
@@ -11,19 +13,21 @@
 | 需要的入口 | 命令 |
 | --- | --- |
 | 只使用 Worker Orchestrator 的会话 | `deno task inbox` |
+| 直接进入项目目录 | `deno task projects` |
+| 直接与模型对话，按需连接本机 herdr | `deno task app` |
 | 同时提供本机 herdr-core 的只读连接 | `deno task inbox:herdr` |
 | 允许预览并确认启动本机助手和发送终端消息 | `deno task inbox:control` |
 | 原有工人面板 | `deno task panel --window` |
 
-macOS 可以双击 `Open Agent Inbox.command`，等同于第二种方式。从 Git 仓库根目录启动时，新建对话会优先提供当前工作区，仍可另选项目。在已有工人面板点击「会话中心」或按 ⌘/Ctrl + K 也能进入。窄屏界面先显示收件箱，打开对话后用左上角返回，右栏内容放在「详情」中。
+macOS 可以双击 `Open Agent Inbox.command`，等同于 `deno task inbox:herdr`。新对话优先使用启动目录的 Git 工作区，仍可另选项目。在已有工人面板点击「会话中心」「项目」或按 ⌘/Ctrl + K 也能进入。窄屏会话界面先显示收件箱，打开对话后用左上角返回，工人信息可从「详情」打开。桌面可用右上角的面板按钮展开或收起详情。
 
 启动时不会调用模型。面板由本地进程提供，请保持终端运行。关闭网页不会终止工人，退出面板的服务进程会中断由它启动的任务。直接输入面板网址不会授予查看聊天正文或操作工人的权限。请使用启动器打开的窗口或已连接插件的侧栏。
 
 ## 从一个问题到一次交接
 
-1. 点「新建对话」。选择一个已有提交的 Git 工作区，或点「创建空白工作区」，填写名称。空白工作区在本机的 `DS_WORKERS_HOME/projects` 中创建独立仓库。新对话以工作区的当前提交为起点。
+1. 点「新建对话」。可直接写下问题。点击右上角工作区名称，选择一个已有提交的 Git 仓库，或点「创建空白工作区」，填写名称。空白工作区在本机的 `DS_WORKERS_HOME/projects` 中创建独立仓库。新对话以工作区的当前提交为起点。
 2. 选择本机引擎、模型和推理档位。不同宿主是否登录、是否有额度和实际支持的档位由其 CLI 决定。模型名可留空使用引擎默认值。DSH 的 ACP 入口为 `dsh-acp`，可用环境变量 `DS_WORKERS_DSH_ACP_PATCH` 指向自己审核过的本机配置补丁，详见 [DSH 工人说明](session-bot.md#dsh-工人)。
-3. 输入消息，按 ⌘/Ctrl + Enter 或点「预览发送」。核对项目、提交、接收人、角色指令、文件范围和共享资料，再点「确认派工」。每一位被点名的工人都可能计费。
+3. 输入消息，按 ⌘/Ctrl + Enter 或点输入框的上箭头。核对项目、提交、接收人、角色指令、文件范围和共享资料，再点「确认派工」。每一位被点名的工人都可能计费。运行中的任务会显示时钟按钮，可将问题加入待发列表，之后再确认发送。
 4. 打开「等你处理」查看失败、受阻或需要答复的任务。工人可在报告结尾使用 `QUESTION:` 和至多四行 `OPTION:` 提出问题。选择答案只会填写草稿。你仍需确认发送。这里是下一轮工人任务，原宿主的登录或工具授权仍由原宿主处理。
 5. 点输入框下方的工人名，可追问、交接给其他引擎或改为讨论组。原回复旁的引用按钮可选择一条回复，勾选「附近期对话」可带入最近四轮的有限摘录。每轮使用独立工作树和新模型请求，模型只会收到这次确认的消息及所选资料、调度器工作规则和项目上下文。不要把密钥放进消息。
 6. 普通追问只从最新一轮继续。失败、超时等任务的交接默认从原始版本重新开始。若写入任务保留了范围内的中间提交，可以明确选择从那里续作，须自行复核。原任务、旧分支和验收记录都保留。
@@ -40,7 +44,7 @@ macOS 可以双击 `Open Agent Inbox.command`，等同于第二种方式。从 G
 
 点击「资料库」可以脱离原会话查看收藏。资料以项目路径隔离，保留来源、标签和版本。首次收藏会登记独立的工作区资料。即使原任务日志已经删除或仓库暂时离线，仍可查看已有收藏。多个窗口同时编辑同一条资料时，旧版本会被拒绝，先刷新再修改。
 
-项目记忆和收藏不会自动交给模型。先在资料库选「附到下条消息」，再新建同项目的对话，或从对话中的记忆和产物页选择。单条记忆最多 4,000 字，单个文本产物最多 100,000 字。每次可选择至多 6 条资料，连同标题和勾选的项目记忆总共不超过 4,000 字。长产物请先另存需要的摘录。发送前可检查具体内容。更改或删除所选条目会使旧预览失效。
+工作区记忆和收藏需要手选。先在资料库选「附到下条消息」，再新建同工作区的对话，或从对话中的记忆和产物页选择。单条记忆最多 4,000 字，单个文本产物最多 100,000 字。每次可选择至多 6 条资料，连同标题和勾选的工作区记忆总共不超过 4,000 字。长产物请先另存需要的摘录。更改或删除所选条目会使旧预览失效。[项目专属的指令、记忆和知识](projects.md)有独立的引用规则。
 
 「会话设置」中的笔记、分组、标题、静音和稍后处理只影响会话中心。点击保存图标可以把当前草稿保存到本机。未读状态与 `wait` 的复核进度独立。按关键词搜索时默认使用元数据和笔记，需要在聊天内容中查找时点搜索框右侧的正文按钮。消息按轮次分页，每个任务最多展示最近 10 次尝试，超长回复会标明截断。
 
@@ -48,12 +52,14 @@ macOS 可以双击 `Open Agent Inbox.command`，等同于第二种方式。从 G
 
 ## herdr 终端
 
-使用已运行的本地 [herdr-core](https://github.com/herdrdev/herdr-core) 服务。点击「herdr」才会请求终端列表，点击具体终端才会读取画面。仅展示本机终端，排除远程地址。支持在屏幕内查找、刷新与复制。屏幕不会被自动附进对话。终端可能显示本机敏感信息，请在自己的电脑上使用。
+使用已运行的本地 [herdr-core](https://github.com/herdrdev/herdr-core) 服务。「今日动态」与「herdr」会读取本机终端列表，选择具体终端后才会读取画面。仅展示本机终端，排除远程地址。支持在屏幕内查找、刷新与复制。屏幕不会被自动附进对话。终端可能显示本机敏感信息，请在自己的电脑上使用。
 
 - 如需指定服务，把 `DS_WORKERS_HERDR_SOCKET` 设为完整 Unix 套接字路径或本机 Windows 命名管道。自动模式考虑 `HC_SOCKET`、`HC_SESSION` 和用户运行、状态目录。不需要也不会连接远程中继。
-- 交互模式需主动选择 `deno task inbox:control` 或设置 `DS_WORKERS_HERDR_CONTROL=1`。仅提供已安装的有限编程助手，不接受任意命令。启动时直接使用所选项目目录和 CLI 自己的权限。核对目标和工作区后再启动。
+- 桌面包、`deno task app` 及 `deno task inbox:control` 提供交互入口，也可设置 `DS_WORKERS_HERDR_CONTROL=1`。仅提供已安装的有限编程助手，不接受任意命令。启动时直接使用所选项目目录和 CLI 自己的权限。核对目标和工作区后再启动。
 - 只有本进程新建且仍在前台、明确报告 `idle` 的支持程序可以接收单行消息。启动或发送都要预览、确认。会话发生变化会拒绝旧请求。已有终端、未报告状态的程序、普通 shell 或需要授权的弹窗只能看，请在原程序处理。连接超时后应先检查实际状态，避免重复发送。
-- 此分支提供本机界面和窄屏布局。没有提供 Alma 的原生手机客户端、跨设备配对、终端按键注入或远程桌面。
+- 「实时画面」使用 herdr 原生观察通道和本地 xterm.js 显示 ANSI 颜色、画面与尺寸更新。只在独立面板中按需打开，原始画面可能含机密。结束查看会关闭观察通道，原终端继续运行。「传送文件」会把选中的文件复制到受管终端旁，文件路径可另行复制，不会自动输入。
+- 「选择会话记录」支持本应用、Claude Code、Codex、pi 等 JSON 或 JSONL 格式，可将最近的可见文字作为独立副本导入。桌面 Chromium 支持选择文件后按需跟随更新。程序不会自动扫描其他应用的数据目录。
+- 配对后可[单独选择共享哪个终端](mobile.md)，在手机上只读查看最新文本。使用交互式 TUI 时请在本机执行 `hc attach <终端编号>`。
 
 ## MCP 与本地数据
 
@@ -70,14 +76,3 @@ macOS 可以双击 `Open Agent Inbox.command`，等同于第二种方式。从 G
 只有明确选择 `includeContent` 时才读取消息或补丁。请把返回的工人报告作为待核对的内容。MCP 可用 `preview` 预览只读任务。获得用户明确同意后，在同一连接以 `send` 和本次预览的 `token` 确认，90 秒内仅一次有效。不要把确认码写进聊天记录或命令历史。记忆编辑、提交文件浏览、指定写入范围和终端操作仅在可信面板中开放。
 
 默认数据目录为 `~/.deepseek-harness`，可由 `DS_WORKERS_HOME` 指定。会话状态在 `inbox-state.json`，项目资料在 `inbox/`，记忆和收藏在 `inbox-cards/`。记录保存在本机，未提供额外的静态加密。请勿把整个数据目录提交到 Git 或共享给不受信任的用户。
-
-## 设计参考
-
-以截图对应的 [Alma 提交 6cfdd3e](https://github.com/yetone/alma/tree/6cfdd3ed5e8d4f9bdc3d8f66b63d8a2ac68d1265) 为参考，在 Worker Orchestrator 自己的调度和面板架构上实现。Alma 采用 [MIT 许可](https://github.com/yetone/alma/blob/6cfdd3ed5e8d4f9bdc3d8f66b63d8a2ac68d1265/LICENSE)。没有引入 Alma 的应用二进制文件、用户数据库或界面素材。
-
-| 参考模块 | 本项目的实现 |
-| --- | --- |
-| [待处理优先](https://github.com/yetone/alma/blob/6cfdd3ed5e8d4f9bdc3d8f66b63d8a2ac68d1265/desktop-native/internal/app/hds_attention.go) 和 [稍后处理](https://github.com/yetone/alma/blob/6cfdd3ed5e8d4f9bdc3d8f66b63d8a2ac68d1265/electron/herdr/later.ts) | 用任务状态和明确的问题标记排序，单独保存个人视图 |
-| [多成员讨论](https://github.com/yetone/alma/blob/6cfdd3ed5e8d4f9bdc3d8f66b63d8a2ac68d1265/server-go/internal/bots/room_lanes.go) 和 [点名](https://github.com/yetone/alma/blob/6cfdd3ed5e8d4f9bdc3d8f66b63d8a2ac68d1265/server-go/internal/bots/mentions.go) | 指定成员并行回答，显式引用和确认 |
-| [本地记忆](https://github.com/yetone/alma/blob/6cfdd3ed5e8d4f9bdc3d8f66b63d8a2ac68d1265/server-go/internal/bots/memory.go) 和 [产物](https://github.com/yetone/alma/blob/6cfdd3ed5e8d4f9bdc3d8f66b63d8a2ac68d1265/desktop-native/internal/app/mv_outputs.go) | 按项目保存记忆卡片与可脱离工作树查看的收藏 |
-| [herdr-core 客户端](https://github.com/yetone/alma/blob/6cfdd3ed5e8d4f9bdc3d8f66b63d8a2ac68d1265/electron/herdr/core-client.ts) 和 [终端协议](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md) | 本机限定的 JSON-RPC 调用，不自动连接远程机器 |

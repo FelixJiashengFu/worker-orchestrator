@@ -173,7 +173,7 @@ function hasControl(value: string): boolean {
   return false;
 }
 
-function checkPath(path: unknown, root: boolean): string {
+export function checkPath(path: unknown, root: boolean): string {
   if (typeof path !== "string") fail("路径无效");
   if (path === "") {
     if (root) return "";

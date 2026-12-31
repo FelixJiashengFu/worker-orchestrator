@@ -21,6 +21,7 @@ const check = (ok, label) => {
 for (const [path, label] of [
   [jsPath, 'server/panel-assets/liquid-glass.js exists'],
   [bridgePath, 'server/panel-assets/mcp-app-bridge.js exists'],
+  ...['xterm-LICENSE.txt','xterm.css','xterm.js','rich-text.js','katex-LICENSE.txt','highlight-LICENSE.txt','mhchem-NOTICE.txt'].map(name => [join(assetsDir,name), name+' exists']),
   [cssPath, 'server/panel-assets/liquid-glass.css exists'],
   [licensePath, 'server/panel-assets/liquid-glass-LICENSE.txt exists'],
 ]) {

@@ -1,28 +1,27 @@
 /* The inbox lives in its own top layer, leaving the original task board intact. */
 #desk-open:not([hidden]) {
   display:inline-flex; align-items:center;min-height:40px; padding:0 16px;
-  background:var(--blue);color:var(--surface-solid);border:none;border-radius:10px;font-weight:650;cursor:pointer
+  background:var(--blue);color:#fff;border:none;border-radius:10px;font-weight:650;cursor:pointer
 }
 html:has(#desk[open]){overflow:hidden}
+body:has(>#desk[open])>:is(header,#board-controls,#workflow,#runs,#glass-runs,footer){display:none!important}
 #desk {
-  --paper:#fff;--rail:#f6f7fa;--field:#fff;--glow:#ecefff;--tint:#eff1f5;--hover:#e9ecf4;
-  --text:#202438;--soft:#596278;--line:#e3e6ef;--strong:#c8cdda;--accent:#474ac7;--deep:#3338a0;
-  --solid:#5054cc;--success:#127356;--danger:#af351f;--warn-bg:#feeee5;--ok-bg:#e2f5ed;
+  --paper:#fbfaf7;--rail:#f3f2ed;--field:#fff;--glow:#f8eae1;--tint:#efeee8;--hover:#eae8e2;
+  --text:#2e2c27;--soft:#625f58;--line:#e3e0d8;--strong:#d6d1c6;--accent:#983f23;--deep:#873a22;
+  --solid:#b45130;--success:#326550;--danger:#9d351a;--warn-bg:#fae9df;--ok-bg:#e3eee6;
+  --serif:"Iowan Old Style",Georgia,"Songti SC","Noto Serif CJK SC",serif;
   --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
   position:fixed;inset:0;margin:auto;padding:0;max-width:none;max-height:none;
   width:100%;height:100%;height:100dvh;overflow:hidden;background:var(--paper);border:none;border-radius:0;
   color:var(--text);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft Yahei",sans-serif;
 }
-:root[data-theme="dark"] #desk {
-  --paper:#171a21;--rail:#101319;--field:#20242e;--glow:#292f51;--tint:#222632;--hover:#242935;
-  --text:#eef0f8;--soft:#adb5cb;--line:#2c3141;--strong:#404859;--accent:#adb5ff;--deep:#cad0ff;
-  --solid:#575acb;--success:#75d8b6;--danger:#ffb897;--warn-bg:#442c27;--ok-bg:#163a31;
+:root[data-theme=dark] #desk:not([data-theme=light]),#desk[data-theme=dark] {
+  --paper:#262624;--rail:#20201e;--field:#30302d;--glow:#463127;--tint:#333330;--hover:#393935;
+  --text:#f1eee7;--soft:#b9b5ad;--line:#41413b;--strong:#57554d;--accent:#f2a37e;--deep:#ffc0a4;
+  --solid:#b55332;--success:#9bdbb2;--danger:#ffb69e;--warn-bg:#493026;--ok-bg:#253e32;
+  color-scheme:dark;
 }
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]) #desk {
-  --paper:#171a21;--rail:#101319;--field:#20242e;--glow:#292f51;--tint:#222632;--hover:#242935;
-  --text:#eef0f8;--soft:#adb5cb;--line:#2c3141;--strong:#404859;--accent:#adb5ff;--deep:#cad0ff;
-  --solid:#575acb;--success:#75d8b6;--danger:#ffb897;--warn-bg:#442c27;--ok-bg:#163a31;
-}}
+#desk[data-theme=light]{color-scheme:light}
 #desk [hidden]{display:none!important}
 #desk * {box-sizing:border-box;min-width:0}
 #desk h2,#desk h3,#desk h4,#desk p{margin:0;line-height:1.55;font-size:inherit;color:inherit;overflow-wrap:anywhere}
@@ -34,14 +33,14 @@ html:has(#desk[open]){overflow:hidden}
 #desk button{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;cursor:pointer;white-space:nowrap;
   font:inherit;font-size:13px;font-weight:520;letter-spacing:0;border:1px solid transparent;
-  border-radius:8px;background:transparent;color:var(--soft);padding:5px 9px;transition:background-color .14s;
+  border-radius:8px;background:transparent;color:var(--soft);padding:5px 9px;transition:none;
 }
 #desk button:disabled{opacity:.48;cursor:default}
 #desk button:not(:disabled):hover{background:var(--hover);color:var(--text)}
 #desk button[aria-pressed=true]{background:var(--glow);color:var(--accent)}
 #desk button:has(>svg:only-child){min-width:32px;padding:5px}
 #desk button.solid,#desk .desk-primary{background:var(--solid);color:#fff;min-height:36px;padding:6px 15px;font-weight:600}
-#desk button.solid:not(:disabled):hover,#desk .desk-primary:not(:disabled):hover{background:#4144ac;color:#fff}
+#desk button.solid:not(:disabled):hover,#desk .desk-primary:not(:disabled):hover{background:#983f23;color:#fff}
 #desk button.desk-danger{color:var(--danger);border:1px solid var(--strong)}
 #desk input:not([type=checkbox]),#desk select,#desk textarea{
   padding:8px 10px;border:1px solid var(--strong);border-radius:8px;width:100%;background:var(--field);color:var(--text);
@@ -54,7 +53,7 @@ html:has(#desk[open]){overflow:hidden}
 #desk a{color:var(--accent);text-underline-offset:3px}
 #desk code,#desk pre{font:12px/1.6 var(--mono)}
 #desk details summary{cursor:pointer}
-#desk .desk-shell{height:100%;display:grid;grid-template-columns:292px minmax(0,1fr);overflow:hidden}
+#desk .desk-shell{height:100%;display:grid;grid-template-columns:264px minmax(0,1fr);overflow:hidden}
 #desk .desk-aside,#desk .desk-main{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 #desk .desk-aside{background:var(--rail);border-right:1px solid var(--line);padding:0 12px}
 #desk .desk-scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--strong) transparent;overscroll-behavior:contain;min-height:0}
@@ -71,7 +70,7 @@ html:has(#desk[open]){overflow:hidden}
 #desk .desk-mark svg{width:23px;height:23px}
 #desk-exit{margin-left:auto}
 #desk .desk-new.solid{justify-content:flex-start;padding:7px 12px;min-height:38px;gap:10px}
-#desk .desk-short{font:12px var(--mono);opacity:.82;margin-left:auto}
+#desk .desk-short{font:12px var(--mono);margin-left:auto}
 #desk .desk-search{
   display:flex;align-items:center;padding:0 4px 0 10px;gap:4px;margin:13px 0 7px;
   height:38px;flex:none;background:var(--field);color:var(--soft);border:1px solid var(--line);border-radius:9px
@@ -175,7 +174,7 @@ html:has(#desk[open]){overflow:hidden}
 
 #desk-inspect{display:none;background:var(--rail);border-left:1px solid var(--line)}
 @media(min-width:1120px){
-  #desk[data-info=yes] .desk-shell{grid-template-columns:286px minmax(0,1fr) 265px}
+  #desk[data-info=yes] .desk-shell{grid-template-columns:264px minmax(0,1fr) 262px}
   #desk[data-info=yes] #desk-inspect{display:block;padding:0 18px 18px}
   #desk[data-info=yes] [data-tab=info]{display:none}
 }
@@ -242,7 +241,7 @@ html:has(#desk[open]){overflow:hidden}
 #desk-status{background:var(--text);color:var(--paper);z-index:3;position:absolute;bottom:18px;inset-inline-start:50%;transform:translateX(-50%);width:max-content;max-width:92%;font-size:13px;padding:10px 17px;border-radius:10px;box-shadow:0 4px 14px #14194718}
 #desk-sheet {padding:0;border:1px solid var(--line);background:var(--paper);color:var(--text);border-radius:17px;width:min(590px,94%);max-width:94%;max-height:92dvh;box-shadow:0 24px 80px #0b132c44;margin:auto}
 #desk-sheet[open]{display:flex;flex-direction:column;overflow:hidden}
-#desk-sheet::backdrop{background:#10162d63;backdrop-filter:blur(3px)}
+#desk-sheet::backdrop{background:#201b1763;backdrop-filter:blur(3px)}
 #desk .desk-sheet-head,#desk-sheet-actions{padding:16px 20px;flex:none;justify-content:space-between}
 #desk .desk-sheet-head{border-bottom:1px solid var(--line)}
 #desk-sheet-body{display:flex;flex-direction:column;padding:20px;gap:15px}
@@ -259,9 +258,9 @@ html:has(#desk[open]){overflow:hidden}
 #desk .desk-fold summary{font-size:13px;font-weight:610;padding:6px}
 #desk .desk-fold pre{max-height:240px;font-family:inherit;font-size:13px}
 #desk #desk-alert{color:var(--danger);background:var(--warn-bg);font-size:13px;padding:8px 20px}
-#desk button.desk-mobile{display:none}
+
 @media(max-width:1119px) {
-  #desk .desk-shell{grid-template-columns:274px minmax(0,1fr)}
+  #desk .desk-shell{grid-template-columns:245px minmax(0,1fr)}
   #desk .desk-top{padding:0 16px}
   #desk-body{padding:14px 18px}
 }
@@ -269,28 +268,28 @@ html:has(#desk[open]){overflow:hidden}
   #desk .desk-shell{display:flex}
   #desk .desk-main,#desk .desk-aside{width:100%}
   #desk[data-nav=main] .desk-aside,#desk[data-nav=list] .desk-main{display:none}
-  #desk button.desk-mobile{display:inline-flex}
+
   #desk .desk-top{padding:0 9px;gap:4px;height:60px}
   #desk .desk-top h2{font-size:15px}
   #desk-sub{font-size:11px}
-  #desk-actions>button:nth-child(2),#desk-actions>button:nth-child(3),#desk .desk-short{display:none}
+  #desk[data-view=thread] #desk-actions>button:nth-child(3),#desk[data-view=thread] #desk-actions>button:nth-child(4),#desk .desk-short{display:none}
   #desk-tabs{gap:17px;padding:0 15px}
   #desk-tabs button{height:40px}
   #desk-body{padding:10px 14px 15px}
   #desk .desk-face{height:28px;width:28px}
   #desk .desk-rich{font-size:14px}
-  #desk .desk-item{padding:11px 12px}
-  #desk .desk-item-title strong{font-size:15px}
+
+
   #desk .desk-aside{padding-bottom:env(safe-area-inset-bottom)}
   #desk .desk-stats{gap:5px}
   #desk .desk-stats strong{font-size:20px}
   #desk .desk-stats>div{padding:10px 7px}
   #desk .desk-days button small{font-size:10px}
-  #desk-compose{padding:7px 9px;margin:4px 10px max(10px,env(safe-area-inset-bottom))}
+
   #desk .desk-compose-actions{gap:4px}
   #desk .desk-compose-actions label{font-size:11px}
   #desk .desk-compose-actions .solid{padding:5px 9px;font-size:12px;gap:4px}
-  #desk .desk-compose-actions .solid svg{display:none}
+
   #desk .desk-sheet-head,#desk-sheet-actions{padding:10px 14px}
   #desk-sheet-body{padding:13px}
   #desk-sheet{width:96%;max-width:96%}

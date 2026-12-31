@@ -1,0 +1,47 @@
+name: Desktop packages
+
+on:
+  push:
+    paths: ['desktop/**', 'test/browser/package-lock.json', 'package.json', '.github/workflows/desktop.yml']
+  pull_request:
+    paths: ['desktop/**', 'test/browser/package-lock.json', 'package.json', '.github/workflows/desktop.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64-glibc
+          - os: windows-11-arm
+            platform: win32-arm64
+          - os: macos-26
+            platform: darwin-arm64
+          - os: macos-15-intel
+            platform: darwin-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify upstream packages and build for this machine
+        run: python -B desktop/package.py --cache "$RUNNER_TEMP/runtimes" --output dist "${{ matrix.platform }}"
+      - name: Boot the archive with a new state directory and an empty module cache
+        run: python -B desktop/verify.py --launch dist/*.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5

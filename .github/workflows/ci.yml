@@ -39,6 +39,19 @@ jobs:
         run: deno task check
       - name: Lint the server
         run: deno task lint
+      - name: Boot the portable desktop distribution offline
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then platform=win32-x64; else platform=linux-x64-glibc; fi
+          python -B desktop/package.py --cache "$RUNNER_TEMP/runtimes" --output dist "$platform"
+          python -B desktop/verify.py --launch dist/*.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: desktop-${{ matrix.os }}
+          path: dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
       - name: Verify bundled panel and rebuild from locked frontend sources
         working-directory: panel-ui
         run: |
@@ -48,6 +61,13 @@ jobs:
           npm run build
           npm run verify
           git diff --exit-code --stat -- ../server/panel-assets
+      - name: Verify chat, projects, embedded UI, paired mobile views and accessibility
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --prefix test/browser --no-audit --no-fund --ignore-scripts
+          export NODE_PATH="$PWD/test/browser/node_modules" WO_A11Y=1
+          deno task test:assistant-ui
+          deno task test:inbox-ui
       - name: Offline integration tests on the shipped Wasm
         run: |
           deno task test

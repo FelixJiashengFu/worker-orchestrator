@@ -6,7 +6,7 @@ const icon = `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"
 export const botButton = `<button id="bot-open" type="button" aria-haspopup="dialog" aria-controls="bot-dialog">${icon}会话 Bot</button>`;
 
 export const botDialog = `
-<dialog id="bot-dialog" aria-labelledby="bot-title" aria-describedby="bot-note">
+<dialog id="bot-dialog" aria-labelledby="bot-title" aria-describedby="bot-note" data-glass-skip>
   <div class="bot-head">
     <span class="bot-icon">${icon}</span>
     <div><h2 id="bot-title">会话 Bot</h2><p id="bot-note">在本机查询会话，不调用模型</p></div>
