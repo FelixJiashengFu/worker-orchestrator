@@ -2,13 +2,14 @@
 
 [Home](../README.en.md) · [中文完整说明](bridge.md)
 
-Use Deno 2.7 or newer for Hub and cloud file locks, Git 2.38 or later and an initialized Git repository. All 15 local host integrations expose the same 24 core tools. Clients with embedded panels also get `panel` and `panel_request`. Start a new host session after upgrading. The following checks do not make model calls.
+Use Deno 2.7 or newer for Hub and cloud file locks, Git 2.38 or later and an initialized Git repository. All 15 local host integrations expose the same 25 core tools. Clients with embedded panels also get `panel` and `panel_request`. Start a new host session after upgrading. The following checks do not make model calls.
 
 | Tool | Example arguments | Expected result |
 |---|---|---|
 | `plan` | [ACP sample](../examples/acp-plan.json) | Two independent investigations and a comparison |
 | `engines` | `{}` | 12 local CLI entries, 13 ACP presets, 2 cloud connectors and any custom engines |
 | `quota` | `{"engines":["codex","muse"]}` | Provider observations, reset times and availability |
+| `inbox` | `{"action":"list","filter":"attention"}` | Grouped conversations, status and explicit handoff previews |
 | `bot` | `{"command":"/active dsh"}` | Local status search, archived attempts, stop and retry previews |
 | `sessions` | `{"limit":5}` | Run and task IDs, session IDs, engines and states |
 

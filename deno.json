@@ -1,5 +1,8 @@
 {
   "tasks": {
+    "inbox:control": "deno run --no-config -A scripts/panel.ts --window --inbox --herdr-control",
+    "inbox:herdr": "deno run --no-config -A scripts/panel.ts --window --inbox --herdr",
+    "inbox": "deno run --no-config -A scripts/panel.ts --window --inbox",
     "bot": "deno run --no-config -A scripts/panel.ts --window --bot",
     "panel": "deno run --no-config -A scripts/panel.ts",
     "host": "deno run --no-config -A scripts/host.ts",
@@ -11,7 +14,7 @@
     "hub:stop": "deno run -A --no-config server/main.ts --hub-stop",
     "call": "deno run -A --no-config server/main.ts --call",
     "check": "deno check --no-config server/main.ts test/*.ts scripts/*.ts skills/harness-review/scripts/*.ts",
-    "lint": "deno lint --no-config server/*.ts server/studio/*.js test/study-worker.ts test/collaboration.ts test/live-calibration.ts test/bridge*.ts test/*_test.ts scripts/*.ts skills/harness-review/scripts/*.ts",
+    "lint": "deno lint --no-config server/*.ts server/inbox/*.js server/studio/*.js test/study-worker.ts test/collaboration.ts test/live-calibration.ts test/bridge*.ts test/*_test.ts scripts/*.ts skills/harness-review/scripts/*.ts",
     "test": "deno test -A --no-config test/unit.ts test/host-parity.ts test/collaboration.ts test/*_test.ts skills/harness-review/scripts/attach-review_test.ts",
     "wasm": "deno run -A --no-config scripts/build-core.ts",
     "scale": "deno run --no-config --allow-env --allow-read --allow-write scripts/scale.ts",

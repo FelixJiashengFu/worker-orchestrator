@@ -212,6 +212,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | [`retrospective`](workflow.md) | 读自动复盘，找出瓶颈、返工原因、已验证修复和未完成事项 |
 | [`lessons`](workflow.md) | 列出本项目经验，确认后记录带证据的笔记或按 ID 删除 |
 | [`acceptance`](workflow.md) | 在集成提交上执行独立审核、CI 与运行验证，用 `status` 查看缺项 |
+| [`inbox`](agent-inbox.md) | 收件箱和多轮会话，按需查看消息及补丁，确认后发起新的报告任务 |
 | [`bot`](session-bot.md) | 会话总览、筛选、归档和尝试记录。预览并确认单个工人的停止或重试 |
 
 | [`sessions`](bridge.md#本机-hub) | 按运行、偏移量和条数列出任务、引擎、会话 ID 与尝试次数，不返回提示词或代码 |

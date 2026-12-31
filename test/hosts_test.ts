@@ -75,7 +75,7 @@ Deno.test("host exports launch their own packaged stdio server outside the sourc
       assert.deepEqual(server, launch);
       assert(isAbsolute(server.command) && isAbsolute(server.args.at(-1)!));
       const result = await checkLaunch(server);
-      assert.equal(result.tools, id === "antigravity" ? 26 : 24);
+      assert.equal(result.tools, id === "antigravity" ? 27 : 25);
       assert.equal(result.routes, 25);
       assert.deepEqual(result.waves, [["edit"], ["audit"]]);
     });
