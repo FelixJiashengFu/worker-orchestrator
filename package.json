@@ -1,6 +1,6 @@
 {
   "name": "dsh-parallel-workers",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Coordinate coding and research in Git worktrees. Compare paired experiments, draft reviewed papers and verify integration commits with CI and runtime checks.",
   "type": "module",
   "main": "lib/index.js",
@@ -16,6 +16,8 @@
     "server/",
     "scripts/study-demo.ts",
     "scripts/scale.ts",
+    "scripts/panel.ts",
+    "Open Session Bot.command",
     "scripts/host.ts",
     "step.plugin.json",
     "deno.json",

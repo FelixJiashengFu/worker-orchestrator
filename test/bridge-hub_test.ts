@@ -121,6 +121,9 @@ Deno.test("Hub owns workers across MCP disconnects, isolates cursors, deduplicat
       const sessions = (await http("sessions", { headers: auth })).body;
       return sessions.items[0].sessionId === "session-fixture";
     });
+    const active = await proxy("bot", { command: "/active " + runId });
+    assert.equal(JSON.parse(active).items[0].taskId, "test");
+    assert.doesNotMatch(active, /secret assignment|session-fixture/);
     await proxy("cancel", { runId });
     const data = (await reader.read()).value!;
     assert(data.includes("cancelled") && data.includes(runId));

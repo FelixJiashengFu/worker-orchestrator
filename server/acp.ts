@@ -1,5 +1,6 @@
 // ACP v1 client. The worker owns its filesystem and terminal; this client
 // advertises neither capability. Only explicit, local presets may approve tools.
+import { isAbsolute } from "node:path";
 import { type EngineSpec, qoderWorkerArgs, qoderWorkerEnv, requireEngineBinary, workerDepth } from "./engines.ts";
 import { list, object, type Peer, type Row, RpcError, withPeer } from "./rpc.ts";
 import { cleanEnv, sandboxOn } from "./util.ts";
@@ -17,6 +18,7 @@ interface Input {
   permissionMode: string;
   signal: AbortSignal;
   sessionStarted: (id: string) => void;
+  configured: (model: string | undefined, effort: string | undefined) => void;
   progress: (kind: "text" | "tool" | "permission", text: string) => void;
 }
 
@@ -66,6 +68,21 @@ async function configure(peer: Peer, sessionId: string, info: Row, input: Input)
   };
 }
 
+// Only the operator can select an overlay. A task cannot supply a path or a plugin bundle.
+export function acpArgs(spec: EngineSpec, flags: string[]) {
+  const args = [...(spec.prefixArgs ?? [])];
+  if (spec.id === "dsh-acp") {
+    const patch = Deno.env.get("DS_WORKERS_DSH_ACP_PATCH")?.trim();
+    if (patch) {
+      let valid = false;
+      try { valid = isAbsolute(patch) && Deno.statSync(patch).isFile; } catch { /* unavailable */ }
+      if (!valid) throw new Error("DS_WORKERS_DSH_ACP_PATCH must name a readable local file by absolute path.");
+      args.push("--patch", patch);
+    }
+  }
+  return [...args, ...flags];
+}
+
 export async function runAcp(input: Input) {
   const { spec, signal, cwd } = input;
   const flags = sandboxOn(input.permissionMode, input.sandbox) || input.reportOnly
@@ -94,7 +111,7 @@ export async function runAcp(input: Input) {
   }
   return await withPeer({
     cmd: requireEngineBinary(spec),
-    args: [...(spec.prefixArgs ?? []), ...workerFlags],
+    args: acpArgs(spec, workerFlags),
     cwd,
     env,
     signal,
@@ -164,6 +181,7 @@ export async function runAcp(input: Input) {
     }
     input.sessionStarted(sessionId);
     const settings = await configure(peer, sessionId, info, input);
+    input.configured(settings.model, settings.observedEffort);
     live = true;
     const result = await peer.request("session/prompt", {
       sessionId,

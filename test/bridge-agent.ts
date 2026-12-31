@@ -54,7 +54,7 @@ for await (const line of createInterface({ input: stdin, crlfDelay: Infinity }))
     case "session/prompt":
       promptId = id;
       input = params.prompt[0].text;
-      if (input.includes("hold turn")) {
+      if (input.includes("hold turn") && !input.includes("respond now")) {
         event({ sessionUpdate: "tool_call", title: "waiting" });
         break;
       }

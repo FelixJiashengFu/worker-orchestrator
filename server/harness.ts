@@ -37,7 +37,7 @@ import {
   workerDepth,
 } from "./engines.ts";
 import { explainRun, explainTask, type Words } from "./explain.ts";
-import { RunHistory, type HistoryItem } from "./history.ts";
+import { RunHistory, taskRoute, type HistoryItem } from "./history.ts";
 import { tokenCount, type Usage, usageCounts, usageSummary } from "./usage.ts";
 import { GROUP_SIZE, pageTasks, type PanelQuery } from "./panel-query.ts";
 import * as G from "./git.ts";
@@ -106,6 +106,7 @@ interface Attempt {
   resumed?: boolean;
   engine?: string;
   requestedModel?: string;
+  requestedEffort?: string;
   n: number;
   startedAt: number;
   endedAt?: number;
@@ -559,7 +560,7 @@ async function readStopNotes() {
 }
 
 /** Stop one task, or every unfinished task of a run, whichever server is running it. */
-export async function stopFromPanel(runId: string, taskId?: string): Promise<{ stopped: string[] }> {
+export async function stopFromPanel(runId: string, taskId?: string, guard?: () => void): Promise<{ stopped: string[] }> {
   if (!/^[a-z0-9_-]{1,80}$/i.test(runId)) throw new Error("Invalid run id");
   let run = runs.get(runId);
   const mine = run?.owner === Deno.pid && unfinished(run);
@@ -573,18 +574,28 @@ export async function stopFromPanel(runId: string, taskId?: string): Promise<{ s
   const tasks = (taskId ? [getTask(run!, taskId)] : run!.tasks).filter((t) => !TERMINAL.has(t.state));
   const ids = tasks.map((t) => t.id);
   if (!ids.length) return { stopped: [] };
-  if (mine) await cancel({ runId, taskIds: ids });
+  if (mine) await mutations.run(() => doCancel({ runId, taskIds: ids }, guard));
   else if (await ownerAlive(run!.owner)) {
+    guard?.();
     for (const t of tasks) Deno.writeTextFileSync(stopNote(runId, t.id), stopKey(t), { mode: 0o600 });
   } else await getRun(runId); // the owner is gone: taking the run over marks its tasks as interrupted
   return { stopped: ids };
 }
 
-export async function retryFromPanel(runId: string, taskId: string, feedback: string, evidence?: string) {
+// Bot confirmations never approve a pending settings change or a sandbox opt-out.
+export function botRetryable(run: Run, task: Task) {
+  return panelRetryable(run, task) && !task.merged && exists(run.repo) &&
+    (run.workflow === "advisory" || streak(task) < 2) &&
+    sandboxOn(run.permissionMode, task.sandbox) && !pendingPanelSettings(run, task) &&
+    !run.tasks.some((t) => t.dependsOn?.includes(task.id) && ACTIVE.has(t.state)) &&
+    !(unfinished(run) && run.owner !== Deno.pid);
+}
+
+export async function retryFromPanel(runId: string, taskId: string, feedback: string, evidence?: string, guard?: () => void) {
   const run = await getRun(runId);
   if (!panelRetryable(run, getTask(run, taskId))) throw new Error("Retry this task through the assistant.");
   const recovery = evidence?.trim() ? { evidence, change: feedback } : undefined;
-  await retry({ runId, taskId, feedback, recovery });
+  await mutations.run(() => doRetry({ runId, taskId, feedback, recovery }, guard));
 }
 
 export function setPanelWorkerSettings(
@@ -1754,6 +1765,11 @@ async function acpWorker(run: Run, t: Task, a: Attempt, spec: EngineSpec, prompt
       model: t.model, effort: t.effort, prompt, signal: controller.signal,
       reportOnly: reportOnly(t), sandbox: t.sandbox, permissionMode: run.permissionMode,
       sessionStarted(id) { t.sessionId = a.sessionId = id; save(run, true); },
+      configured(model, effort) {
+        a.model = model;
+        a.observedEffort = effort;
+        save(run, true);
+      },
       progress(kind, value) {
         if (kind === "text") t.progress.lastText = value;
         else {
@@ -1766,8 +1782,6 @@ async function acpWorker(run: Run, t: Task, a: Attempt, spec: EngineSpec, prompt
       },
     });
     a.resultText = result.text;
-    a.model = result.model;
-    a.observedEffort = result.observedEffort;
     a.usage = result.usage;
     a.resumed = result.resumed;
     a.permissionsDenied = result.denied;
@@ -1807,7 +1821,7 @@ async function runWorker(run: Run, t: Task) {
   }
   if (t.role || t.dependsOn?.length) input += "\n\n## Collaboration contract\n" + handoff(run, t);
   if (run.study) input += "\n" + studyContext(run,t);
-  const a: Attempt = { engine: t.engine, requestedModel: t.model, n: t.attempts.length + 1, startedAt: Date.now() };
+  const a: Attempt = { engine: t.engine, requestedModel: t.model, requestedEffort: t.effort, n: t.attempts.length + 1, startedAt: Date.now() };
   if (run.quotaPolicy && run.quotaPolicy !== "off") {
     const q = await quotaFor(t.engine, t.model);
     const shared = q.windows.filter((w) => !w.bucket || w.bucket === "codex");
@@ -2151,7 +2165,12 @@ export function statusText(run: Run, note = ""): string {
   return lines.join("\n");
 }
 
-function knownRuns() {
+export function inspectRun(id: string) {
+  const r = runs.get(id);
+  return r && (saveTimers.has(id) || unfinished(r)) ? r : history.lookup(id);
+}
+
+export function knownRuns() {
   return history.scan([...runs.values()].filter((r) => saveTimers.has(r.id) || unfinished(r)));
 }
 
@@ -2865,7 +2884,7 @@ export async function sessions(a: { runId?: string; limit?: number; offset?: num
   const source = a.runId ? [history.local(await getRun(a.runId))] : knownRuns();
   const session = (r: Run, t: Task) => ({
     runId: r.id, taskId: t.id, engine: t.engine, sessionId: t.sessionId, state: t.state, attempts: t.attempts.length,
-    createdAt: r.createdAt, cleaned: r.cleaned ?? false, model: t.attempts.at(-1)?.model ?? t.model,
+    createdAt: r.createdAt, cleaned: r.cleaned ?? false, ...taskRoute(t),
   });
   const items: ReturnType<typeof session>[] = [];
   let total = 0;
@@ -2921,6 +2940,8 @@ function renderResults(run: Run, tasks: Task[], includeDiff: boolean, max: numbe
     if (t.role || t.pins) out.push(`Role: ${t.role ?? "implement"} · inputs: ${t.pins?.map((p) => p.id + "@" + p.headSha.slice(0,8) + "#" + p.attempt).join(", ") || "none"}${t.verdict ? " · " + t.verdict : ""}`);
     if (last?.permissionsDenied !== undefined) {
       out.push(`ACP: ${last.resumed ? "resumed" : "new session"} · model ${last.model ?? "unreported"} · effort ${last.observedEffort ?? "unreported"} · permissions declined ${last.permissionsDenied}`);
+    } else if (last?.observedEffort || (last && getEngine(last.engine ?? t.engine)?.kind === "acp" && last.model)) {
+      out.push(`ACP: model ${last.model ?? "unreported"} · effort ${last.observedEffort ?? "unreported"}`);
     }
     if (last?.remote) out.push("Cloud receipt: " + JSON.stringify(last.remote));
     if (last?.quotaAtStart) out.push("Remaining quota at launch: " + last.quotaAtStart);
@@ -2959,7 +2980,7 @@ export async function retry(a: RetryInput): Promise<string> {
   return await mutations.run(() => doRetry(a));
 }
 
-async function doRetry(a: RetryInput): Promise<string> {
+async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   const run = await getRun(a.runId);
   const t = getTask(run, a.taskId);
   if (run.cleaned) throw new Error("This run was cleaned up.");
@@ -3021,6 +3042,7 @@ async function doRetry(a: RetryInput): Promise<string> {
     t.headSha = t.patchFile = t.diffStat = undefined;
     t.changed = t.outOfScope = undefined;
   }
+  guard?.();
   const panelChanged = applyPanelSettings(run, t);
   const sandboxChanged = a.sandbox !== undefined && (a.sandbox as SandboxSetting) !== t.sandbox;
   t.refreshInputs = !!a.refreshInputs;
@@ -3065,8 +3087,9 @@ export async function cancel(a: { runId: string; taskIds?: string[] }): Promise<
   return await mutations.run(() => doCancel(a));
 }
 
-async function doCancel(a: { runId: string; taskIds?: string[] }) {
+async function doCancel(a: { runId: string; taskIds?: string[] }, guard?: () => void) {
   const run = await getRun(a.runId);
+  guard?.();
   const tasks = a.taskIds?.length ? [...new Set(a.taskIds)].map((id) => getTask(run, id)) : run.tasks;
   const hit: string[] = [];
   const stops: Promise<void>[] = [];

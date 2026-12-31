@@ -7,6 +7,8 @@
 // DS_WORKERS_PANEL_PORT picks the port (default 37421; 0 = ephemeral, for tests).
 
 import { allEngines, BUILTIN_ENGINES, type EngineSpec } from "./engines.ts";
+import { BotError, sessionBot } from "./bot.ts";
+import { botButton, botDialog, botScript } from "./bot-ui.ts";
 import { plainError } from "./explain.ts";
 import { readJson } from "./http.ts";
 import { validQuery, type PanelQuery } from "./panel-query.ts";
@@ -213,8 +215,22 @@ async function statusResponse(req: Request, url: URL) {
   });
 }
 
+async function botResponse(req: Request, url: URL, client: string) {
+  const rejected = rejectForeign(req, url, "POST");
+  if (rejected) return rejected;
+  try {
+    const args = await readJson(req.body, 16384);
+    const trusted = req.headers.get("X-Panel-Session") === CONTROL_KEY;
+    const result = await sessionBot(args, client, trusted);
+    return Response.json(result, { headers: { "cache-control": "no-store" } });
+  } catch (error) {
+    return error instanceof BotError ? settingsError(error.status, error.message) : settingsError(400, "无法读取指令，请检查输入。");
+  }
+}
+
 /** Everything the panel page asks for. The web page gets here over HTTP, the embedded one over MCP. */
-function api(req: Request, url: URL): Response | Promise<Response> | null {
+function api(req: Request, url: URL, client = "panel"): Response | Promise<Response> | null {
+  if (url.pathname === "/api/bot") return botResponse(req, url, client);
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
   if (url.pathname === "/api/window") return windowSettings(req, url);
@@ -278,7 +294,7 @@ export async function panelRequest(path: unknown, method: unknown, body: unknown
     headers: { origin, "content-type": "application/json", "x-panel-session": key },
     ...(verb === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
   });
-  const answer = await api(request, new URL(request.url));
+  const answer = await api(request, new URL(request.url), "embedded");
   return answer ? { status: answer.status, body: await answer.json() } : unknown;
 }
 
@@ -422,6 +438,7 @@ ${app ? app.head : `<link rel="icon" href="/studio/icon.svg">
 <span id="group-counter"></span>
 <button type="button" id="group-next" aria-label="下一组运行">›</button>
 </nav>
+${botButton}
 <nav aria-label="切换任务页" class="pager" id="task-steps">
 <button type="button" id="task-prev" aria-label="上一页任务" hidden>‹</button>
 <span id="task-counter" role="status">正在读取任务…</span>
@@ -447,6 +464,7 @@ ${app ? app.head : `<link rel="icon" href="/studio/icon.svg">
 <div id="glass-runs" role="main" aria-label="任务列表"></div>
 <div id="glass-dialog"></div>
 <footer>面板只在你的电脑上运行，会自动更新。关掉它不影响工人干活，随时可以再打开。</footer>
+${botDialog}
 <dialog id="settings" aria-labelledby="settings-title" aria-describedby="settings-note">
 <form id="settings-form">
 <h2 id="settings-title">更换模型和档位</h2>
@@ -987,6 +1005,7 @@ document.addEventListener('visibilitychange',function(){
 });
 // In the background, look less often but keep looking: reminders and the tab title depend on it.
 // Embedded, every look passes through the host, so look only while visible and rest when nobody works.
+${botScript}
 tick();
 </script>
 ${app ? app.tail : ""}

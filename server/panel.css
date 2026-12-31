@@ -1076,3 +1076,150 @@ html[data-theme="dark"] #flow-level[data-risk="high"] {
 html[data-theme="dark"] #action-go {
   background: #2563eb;
 }
+
+/* Session bot shares the panel's light, dark and contrast tokens. */
+#bot-open, #bot-dialog .bot-head, #bot-dialog .bot-tabs, #bot-dialog .bot-compose,
+#bot-dialog .bot-actions, #bot-dialog .bot-identity, #bot-dialog .bot-meta, #bot-dialog .bot-context,
+#bot-dialog .bot-follow, #bot-pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#bot-open {
+  color: var(--blue-strong);
+  border-color: var(--border);
+  background: var(--blue-bg);
+  min-height: 40px;
+}
+#bot-open:hover { border-color: var(--focus); }
+#bot-dialog {
+  width: min(730px, calc(100% - 24px));
+  height: min(690px, calc(100dvh - 36px));
+  max-height: calc(100dvh - 24px);
+  max-width: calc(100% - 16px);
+  padding: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  --bot-space: clamp(12px, 3vw, 22px);
+}
+#bot-dialog[open] { display: flex; flex-direction: column; }
+#bot-dialog [hidden] { display: none; }
+#bot-dialog button { padding: 5px 11px; font-size: 13px; }
+#bot-dialog .bot-head { padding: 18px var(--bot-space) 12px; gap: 12px; }
+#bot-dialog .bot-icon {
+  color: var(--blue-strong);
+  background: var(--blue-bg);
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+}
+#bot-dialog .bot-icon svg { width: 26px; height: 26px; }
+#bot-dialog h2, #bot-dialog p { margin: 0; }
+#bot-dialog #bot-close { font-size: 23px; line-height: 1; min-width: 36px; padding: 0; }
+#bot-refresh { margin-left: auto; flex: none; }
+#bot-dialog .bot-tabs {
+  gap: 4px;
+  padding: 4px var(--bot-space) 12px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+#bot-dialog .bot-tabs button, #bot-dialog #bot-close {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+#bot-dialog .bot-tabs button:hover, #bot-dialog #bot-close:hover { background: var(--surface-hover); }
+#bot-dialog .bot-tabs [aria-pressed="true"] { color: var(--blue-strong); background: var(--blue-bg); }
+#bot-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 115px;
+  padding: 14px var(--bot-space);
+}
+#bot-dialog .bot-context { color: var(--muted); font-size: 13px; flex-wrap: wrap; }
+#bot-dialog .bot-follow { margin-left: auto; cursor: pointer; gap: 4px; }
+#bot-dialog .bot-follow input { accent-color: var(--blue); width: 16px; height: 16px; }
+#bot-dialog #bot-status { white-space: pre-wrap; font-size: 14px; margin: 8px 0 12px; color: var(--ink-soft); }
+#bot-dialog #bot-status.bot-error { color: var(--red); }
+#bot-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; }
+#bot-results .bot-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--row-border);
+  background: var(--surface);
+}
+#bot-dialog .bot-actions, #bot-dialog .bot-identity, #bot-dialog .bot-meta { flex-wrap: wrap; }
+#bot-dialog .bot-engine { color: var(--ink-soft); margin-block: 3px; font-size: 13px; }
+#bot-dialog .bot-meta { color: var(--muted); font-size: 12px; gap: 3px 14px; }
+#bot-dialog .bot-badge {
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  line-height: 1.65;
+  padding: 1px 7px;
+  color: var(--slate);
+  background: var(--slate-bg);
+}
+#bot-dialog [data-bucket=active] { background: var(--blue-bg); color: var(--blue-strong); }
+#bot-dialog [data-bucket=attention], #bot-dialog .bot-danger { background: var(--red-bg); color: var(--red); }
+#bot-dialog [data-bucket=done] { background: var(--green-bg); color: var(--green); }
+#bot-dialog .bot-danger:hover { border-color: var(--red); }
+#bot-dialog h3 { margin: 12px 0 0; font-size: 14px; }
+#bot-dialog .bot-attempt {
+  display: grid;
+  gap: 2px 12px;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding-top: 9px;
+  border-top: 1px solid var(--row-border);
+}
+#bot-dialog .bot-attempt small { grid-column: 2; color: var(--muted); }
+#bot-dialog .bot-counts { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+#bot-dialog .bot-counts div, #bot-dialog .bot-proposal {
+  background: var(--surface);
+  border-radius: 10px;
+  border: 1px solid var(--row-border);
+  padding: 12px;
+  width: 100%;
+  min-width: 0;
+}
+#bot-dialog .bot-counts div { color: var(--muted); font-size: 13px; }
+#bot-dialog .bot-counts strong { display: block; font-size: 25px; color: var(--ink); }
+#bot-dialog .bot-proposal { white-space: pre-wrap; max-height: 30dvh; overflow: auto; }
+#bot-pager { justify-content: space-between; padding: 8px var(--bot-space); color: var(--muted); font-size: 13px; }
+#bot-pager button:disabled { cursor: default; }
+#bot-dialog .bot-compose { padding: 14px var(--bot-space); border-top: 1px solid var(--border); }
+#bot-command {
+  height: 44px;
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px;
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-solid);
+}
+#bot-command::placeholder { color: var(--muted); }
+#bot-dialog #bot-send { height: 44px; padding-inline: 18px; color: #fff; background: #1d4ed8; border-color: #2563eb; }
+#bot-dialog #bot-send:hover { background: #1e40af; }
+@media (max-width: 520px) {
+  #bot-dialog .bot-head { gap: 6px; padding-block: 12px 6px; }
+  #bot-dialog .bot-icon { display: none; }
+  #bot-dialog .bot-tabs { gap: 2px; padding-bottom: 6px; }
+  #bot-dialog .bot-tabs button { padding: 4px 7px; }
+  #bot-dialog .bot-counts { grid-template-columns: repeat(2, 1fr); }
+  #bot-dialog .bot-compose { padding-block: 10px; }
+  #bot-results .bot-row { padding: 10px; gap: 6px; }
+  #bot-command { font-size: 16px; }
+}

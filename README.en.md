@@ -1,10 +1,12 @@
 # Worker Orchestrator
 
-[中文](README.md) · [Download v0.17.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.17.0) · [Quick start](#quick-start) · [Hosts and workers](docs/hosts.md) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Research workbench](#research-workbench) · [Tools](docs/reference.md#工具)
+[中文](README.md) · [Download v0.18.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.18.0) · [Quick start](#quick-start) · [Hosts and workers](docs/hosts.md) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Research workbench](#research-workbench) · [Tools](docs/reference.md#工具)
 
 **Coordinate several coding assistants from one conversation.** Ask Qoder to have DeepSeek Harness (DSH) investigate a bug, or use Codex to assign a patch to Step Code and a review to Antigravity. Each local worker gets a separate Git worktree. Inspect the diff and test results before applying changes to your checkout.
 
-In v0.17.0, **15 local assistants can both assign and receive work**. The assistant you start from is the host. The assistants it calls are workers.
+In v0.18.0, **15 local assistants can both assign and receive work**. The assistant you start from is the host. The assistants it calls are workers.
+
+**New session manager**　Run `deno task bot` or open the [Session Bot](#session-bot) on the worker panel to find archived sessions, follow progress and confirm targeted stops or retries.
 
 ## Quick start
 
@@ -13,9 +15,9 @@ Install Git 2.38+ and [Deno 2](https://deno.com/). The release includes the Wasm
 | Host | How to connect | Worker `engine` IDs |
 |---|---|---|
 | [Codex](docs/installation.md#codex) | Use the marketplace commands below. | `codex` |
-| [Qoder](docs/installation.md#qoder) | Extract the [Qoder plugin](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-qoder-0.17.0.zip) and run `qoder plugins install .` inside the extracted folder. | `qoder`, `qoder-acp` |
-| [StepFun Step Code](docs/installation.md#step-code) | Import the [Step Code plugin ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-stepcode-0.17.0.zip) or generate the TOML configuration. | `stepfun`, `stepfun-acp` |
-| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | Add this repository in the desktop plugin manager or download the [DSH package](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/dsh-parallel-workers-0.17.0.tgz). | `dsh`, `dsh-acp` |
+| [Qoder](docs/installation.md#qoder) | Extract the [Qoder plugin](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-qoder-0.18.0.zip) and run `qoder plugins install .` inside the extracted folder. | `qoder`, `qoder-acp` |
+| [StepFun Step Code](docs/installation.md#step-code) | Import the [Step Code plugin ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-stepcode-0.18.0.zip) or generate the TOML configuration. | `stepfun`, `stepfun-acp` |
+| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | Add this repository in the desktop plugin manager or download the [DSH package](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/dsh-parallel-workers-0.18.0.tgz). | `dsh`, `dsh-acp` |
 | [Antigravity](docs/installation.md#antigravity) | In the plugin manager, install from the extracted full repository directory. | `antigravity`, `antigravity-acp` |
 
 [See all 15 integrations](docs/hosts.md), including Claude Code, OpenCode, Muse, Gemini, Kimi, ZCode, Cursor, Devin CLI, MiniMax Code and Grok. Choose one installation method per host to avoid registering `harness` twice.
@@ -34,7 +36,7 @@ To upgrade, run `codex plugin marketplace upgrade deepseek-harness`, then check 
 
 ### Check the connection and preview a task
 
-**Run an offline check.** Extract the [full repository ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-0.17.0.zip) and run these commands from the directory containing `deno.json`.
+**Run an offline check.** Extract the [full repository ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-0.18.0.zip) and run these commands from the directory containing `deno.json`.
 
 ```sh
 deno task host --list
@@ -92,6 +94,12 @@ Before calling `dispatch`, use `engines` to check the local tools and confirm pr
 - **Apply and learn.** Once the checks pass, preview with `land` and `dryRun: true`. Applying the diff leaves it uncommitted. Use `retrospective` for timings and retries, and `lessons` for local project history. Plans include manual notes only on request.
 
 [Risk and acceptance guide](docs/workflow.en.md) · [Review and retry rules](docs/collaboration.md#怎样避免用旧结果放行) · [Templates](docs/recipes.md)
+
+## Session Bot
+
+Run `deno task bot` to open the local session manager in its own window. Use `/active dsh` to find workers, `/attention` to triage failures or `/archive` to revisit retained records after cleanup. Open a task to follow its status or inspect its ten latest attempts. Queries stay local.
+
+The `bot` MCP tool takes a command, an optional offset and a limit of 1–50. Preview `/stop RUN/TASK` or `/retry RUN/TASK feedback`. Only after the operator approves, send the identical command from the same client with `confirm` set to the single-use preview token within 60 seconds. Retries can consume credits. [Command reference](docs/session-bot.md)
 
 ## Worker panel
 
@@ -152,7 +160,7 @@ Run `deno task study:demo` to reproduce the three-second mean improvement in thi
 
 ## Connections and development
 
-[15 local hosts](docs/hosts.md) share [23 core MCP tools](docs/reference.md#工具). Choose from [twelve local CLIs](docs/engines.md), [thirteen ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
+[15 local hosts](docs/hosts.md) share [24 core MCP tools](docs/reference.md#工具). Choose from [twelve local CLIs](docs/engines.md), [thirteen ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
 
 - Use `sessions` to find local work. The `quota` tool can contact signed-in providers. A result of `unknown` means no reliable measurement was available.
 - To share runs across windows, start `deno task hub` in the plugin directory before opening new sessions. Hub and cloud sessions need Deno 2.7+. Try the [offline ACP plan](examples/acp-plan.json).
