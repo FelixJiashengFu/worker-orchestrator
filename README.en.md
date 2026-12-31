@@ -1,49 +1,120 @@
-# Worker Orchestrator
+<div align="center">
 
-[中文](README.md) · [Download v0.19.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) · [Quick start](#quick-start) · [Hosts and workers](docs/hosts.md) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Research workbench](#research-workbench) · [Tools](docs/reference.md#工具)
+<img src="server/mobile/icon-192.png" width="58" height="58" alt="">
 
-**Chat with models, keep project knowledge together, and coordinate coding agents.** Ask a model to read a document, save a checked answer to a project and hand off implementation and review to different workers. Each local worker gets a separate Git worktree. You choose what to merge after inspecting the diff and test evidence.
+<h1>Worker Orchestrator</h1>
 
-[**Mac · Apple silicon**](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-arm64-0.19.0.zip) · [Intel Mac](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-x64-0.19.0.zip) · [Windows x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-x64-0.19.0.zip) · [Windows ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-arm64-0.19.0.zip) · [Linux x64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-x64-0.19.0.zip) · [Linux ARM64](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-arm64-0.19.0.zip)
+<p><strong>A local AI workspace for project chats, model comparisons and 15 coding assistants.</strong></p>
 
-![A project chat alongside an editable artifact. The UI is in Chinese and the conversation uses a local fixture.](docs/images/assistant-canvas.png)
+<p><a href="README.md">简体中文</a> · <a href="#downloads"><strong>Download v0.19.0</strong></a> · <a href="#quick-start">Quick start</a> · <a href="#phone-pairing">Mobile</a> · <a href="#coding-agents">Agents</a></p>
 
-## First launch
+<p><a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main" alt="Core tests"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml/badge.svg?branch=main" alt="Desktop builds"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml/badge.svg?branch=main" alt="Mobile builds"></a></p>
 
-1. Extract your desktop build. Launch `Worker Orchestrator.app`, `Open Worker Orchestrator.cmd` or `./open-orchestrator`. Desktop bundles include Deno and a local inference engine. Mac builds are ad hoc signed and have no Apple notarization. Alma is not required.
-2. Open **模型与连接** to download and start a local text model (about 640 MB or 2.5 GB), or connect an existing provider. Model downloads and paid requests require a user action.
-3. Create a project in **项目**. Add instructions, memory and source material and start a thread. Personal projects work without Git. Review exactly which documents and history will accompany each message.
+</div>
 
-Run `deno task app` from source for the assistant, `deno task projects` for the worker project directory or `deno task inbox` for worker conversations. The desktop bundles include additional binaries for offline inference. The source entry point can connect to a running local or cloud API.
+![A project chat beside an editable summary. The interface is in Chinese and the conversation uses sample spectroscopy notes.](docs/images/assistant-canvas.png)
 
-[Desktop builds](docs/desktop.md) · [Assistant and tools](docs/assistant.md) · [Projects](docs/projects.md) · [Agent Inbox and herdr](docs/agent-inbox.md) · [Phone pairing](docs/mobile.md) · [Coverage](docs/coverage.md)
+**The desktop app runs independently of Alma.** Share documents and instructions across chats in a personal project without Git. Link a repository to delegate implementation and review. Each local worker gets a separate Git worktree, so you can inspect the patch and test results before applying it.
 
-<details>
-<summary>See the project page, model comparison and dark mode</summary>
+## Downloads
 
-![Project workspace](docs/images/assistant-project.png)
-![Side-by-side model responses](docs/images/assistant-compare.png)
-![Assistant in dark mode](docs/images/assistant-dark.png)
+| Desktop build | After extracting, run |
+| --- | --- |
+| **macOS** · [Apple silicon][dl-mac] · [Intel][dl-intel] | `Worker Orchestrator.app` |
+| **Windows** · [x64][dl-win] · [ARM64][dl-winarm] | `Open Worker Orchestrator.cmd` |
+| **Linux** (glibc) · [x64][dl-linux] · [ARM64][dl-linuxarm] | `./open-orchestrator` |
 
-</details>
+Desktop bundles include Deno and a local inference engine. First launch does not download a model or call a paid service. The Apple silicon build needs macOS 13.3+ and the Intel build needs macOS 13+. Both use ad hoc signatures and lack Apple notarization.
+
+[All release files](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) · [Setup and migration](docs/desktop.md) · [SHA-256 checksums][dl-hashes] · [Verify a download](docs/desktop.md#核对下载文件) · [Source ZIP][dl-source] · [Feature coverage](docs/coverage.md)
+
+[Projects](docs/projects.md) · [Models and tools](docs/assistant.md) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Research workbench](#research-workbench) · [Release verification](#release-verification)
 
 ## Quick start
 
-**15 local assistants can both assign and receive work.** The assistant you start from is the host. The assistants it calls are workers. For CLI dispatch, install Git 2.38+, [Deno 2.7+](https://deno.com/) and sign in to the CLIs you plan to use. The package contains prebuilt Wasm. Run `deno task bot` to use the [Session Bot](#session-bot).
+### First launch
 
-| Host | How to connect | Worker `engine` IDs |
-|---|---|---|
-| [Codex](docs/installation.md#codex) | Use the marketplace commands below. | `codex` |
-| [Qoder](docs/installation.md#qoder) | Extract the [Qoder plugin](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-qoder-0.19.0.zip) and run `qoder plugins install .` inside the extracted folder. | `qoder`, `qoder-acp` |
-| [StepFun Step Code](docs/installation.md#step-code) | Import the [Step Code plugin ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-stepcode-0.19.0.zip) or generate the TOML configuration. | `stepfun`, `stepfun-acp` |
-| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | Add this repository in the desktop plugin manager or download the [DSH package](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/dsh-parallel-workers-0.19.0.tgz). | `dsh`, `dsh-acp` |
-| [Antigravity](docs/installation.md#antigravity) | In the plugin manager, install from the extracted full repository directory. | `antigravity`, `antigravity-acp` |
+The interface is in Chinese. The labels below match the buttons in the app.
 
-[See all 15 integrations](docs/hosts.md), including Claude Code, OpenCode, Muse, Gemini, Kimi, ZCode, Cursor, Devin CLI, MiniMax Code and Grok. Choose one installation method per host to avoid registering `harness` twice.
+1. **Choose a model.** In **模型与连接** (Models), select Qwen3 0.6B (about 640 MB) or Qwen3 4B Instruct (about 2.5 GB). Confirm the download, start the model and click **开始对话** once it is ready. You can also [connect Ollama, LM Studio or a cloud API](docs/assistant.md#选一个模型).
+2. **Create a project.** Select **项目 → 新建项目** and name it “Spectroscopy review.” Keep the local-only option. Under **项目知识 → 粘贴文本**, save the sample record below as “Sample A” and leave the option to reference it enabled.
+3. **Check the source.** Ask the sample question in the project. Click the send arrow to review the model, document excerpts and conversation history before confirming the request.
+
+> **Sample record** — Sample A was measured at 400 MHz using CDCl3 as the solvent and TMS as the reference. Peak positions and integrals have not been recorded.
+>
+> **Try asking** — Turn the experimental conditions for sample A into a review checklist. What is still missing for a structural assignment? Cite only the project record.
+
+**Reuse the answer in another thread.** In a wide window, click **在侧边编辑回复** to edit the summary, then **保存版本** to save a version. In the artifact's top-right menu, choose **更多产物操作 → 加入项目知识**. Check the text and save it. Start another chat in the project to see the summary in the next message preview.
+
+| Goal | Where to start |
+| --- | --- |
+| Compare answers | Select **并排对比** in the model picker. Choose 2–4 models. Each gets a separate request and may incur a charge. |
+| Organize work | Set [project instructions and memory](docs/projects.md), save prompts, track tasks on a board and record decisions. |
+| Add tools | Open **自定义** to manage roles, groups, skills and [MCP servers](docs/assistant.md#连接-mcp). Review the arguments before approving each tool call. |
+| Find a past answer | Search **所有对话** with `model:name`, `is:saved` or `before:2026-12-31`. You can [branch, import and back up conversations](docs/assistant.md#搜索备份和迁移). |
+| Edit an artifact | Open a code block as an artifact, preview a table or chart, and save or restore versions. Chat supports equations and chemical formulas. |
+| Read source material | Browse public pages in an isolated browser or [import documents](docs/projects.md#文件与预览). Mac builds use PDFKit and support Chinese and English OCR. |
+
+<details>
+<summary>Project page, model comparison and dark mode</summary>
+
+These are screenshots of the running app using a local test service and sample data.
+
+![Project chat with instructions, memory and files in the right panel](docs/images/assistant-project.png)
+![Two model responses to the same question and evidence](docs/images/assistant-compare.png)
+![Recent conversations and model selection in dark mode](docs/images/assistant-dark.png)
+
+</details>
+
+**Data and costs.** Chats and project data live in `~/.deepseek-harness/` by default. Set `DS_WORKERS_HOME` to use another directory. External providers receive the content you approve and may charge for requests. Passphrase protection covers manually saved model keys. Keep chat files, attachments and exported backups private.
+
+### Run from source
+
+Extract the [full source ZIP][dl-source] and install [Deno 2.7+](https://deno.com/). In the directory containing `deno.json`, run the following command. The source package includes prebuilt Wasm.
+
+```sh
+deno task app
+```
+
+The source package omits the inference binary. Connect a running provider or set `WO_LLAMA_SERVER` to the absolute path of a local `llama-server` executable. Use `deno task app --browser` to open the assistant in your default browser. See [other commands](#connections-and-development).
+
+## Phone pairing
+
+[Android preview APK][dl-android] · [Mobile web app][dl-mobile] · [iOS source project][dl-ios] · [iOS Simulator build][dl-simulator]
+
+1. On your computer, open **连接其他设备 → 离线配对**. Paste the invitation into the phone client, tap **请求配对** and paste the response back on your computer.
+2. Match the six digits on both screens. The default shares titles and progress only. Grant access to messages, replies or new conversations in a specific project on your computer.
+3. Keep both clients open on networks that can reach each other. You can follow several computers, share a selected terminal, browser page or screen, and disconnect at any time.
+
+**iPhone and iPad** users can open the web app or sign the source project in Xcode. The simulator build runs only on an Apple silicon Mac. Android uses a preview signing key. There is no hosted relay, system-wide keyboard or mouse control, or always-on push service. [Pairing, QR codes and network settings](docs/mobile.md)
+
+<details>
+<summary>Mobile project chat and the desktop activity feed</summary>
+
+<img src="docs/images/assistant-phone.png" width="318" alt="Reviewing the sample checklist and preparing a reply on a phone">
+
+![Today's feed of worker requests, pending tools and unread answers](docs/images/assistant-today.png)
+
+</details>
+
+## Coding agents
+
+The assistant that assigns a task is the **host**. The assistants it calls are **workers**. The same tool can play either role. For example, Codex can ask Qoder to implement a change and another agent to review it. Dispatch needs Git 2.38+, a repository with an initial commit, and access to the selected CLIs and providers.
+
+| Host and worker IDs | How to connect |
+| --- | --- |
+| [Codex](docs/installation.md#codex)<br>`codex` | Use the [marketplace commands](#install-or-upgrade-in-codex) below. |
+| [Claude Code](docs/installation.md#claude-code)<br>`claude`, `claude-acp` | Install the plugin or [configure MCP in your project](docs/hosts.md#宿主与工人对照). |
+| [Qoder](docs/installation.md#qoder)<br>`qoder`, `qoder-acp` | Extract the [Qoder plugin][dl-qoder] and run `qoder plugins install .` in that directory. |
+| [Step Code](docs/installation.md#step-code)<br>`stepfun`, `stepfun-acp` | Import the [Step Code ZIP][dl-step] or generate TOML. |
+| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh)<br>`dsh`, `dsh-acp` | Add this repository in the desktop plugin manager or download the [DSH package][dl-dsh]. |
+| [Antigravity](docs/installation.md#antigravity)<br>`antigravity`, `antigravity-acp` | Install from the extracted [source directory][dl-source]. |
+
+The [full host list](docs/hosts.md) also covers OpenCode, Muse, Gemini, Kimi, ZCode, Cursor, Devin CLI, MiniMax Code and Grok. Choose one method per host to avoid registering `harness` twice.
 
 ### Install or upgrade in Codex
 
-For a new installation, run these commands in PowerShell or Bash.
+For a first install, run these commands in PowerShell or Bash.
 
 ```sh
 codex plugin marketplace add FelixJiashengFu/worker-orchestrator
@@ -51,146 +122,144 @@ codex plugin add deepseek-harness@deepseek-harness
 codex mcp get harness
 ```
 
-To upgrade, run `codex plugin marketplace upgrade deepseek-harness`, then check the server path with `codex mcp get harness`. If it still points to the previous version, follow the [upgrade guide](docs/installation.md#更新与验收). Start a new session to load the update.
+For an existing installation, run `codex plugin marketplace upgrade deepseek-harness`, check the path with `codex mcp get harness` and start a new session. [Upgrade guide](docs/installation.md#更新与验收)
 
 ### Check the connection and preview a task
 
-**Run an offline check.** Extract the [full repository ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-0.19.0.zip) and run these commands from the directory containing `deno.json`.
+Run the following commands from the source root. The check prints the Step Code configuration, starts a temporary MCP server and runs the planner. It leaves client settings unchanged, makes no model calls and does not check account quotas.
 
 ```sh
 deno task host --list
 deno task host stepfun --check
 ```
 
-The first command lists hosts and worker IDs. The second prints a Step Code TOML configuration, starts a temporary MCP server and checks that the planner accepts all 25 local worker entries. Look for `routes: 25` and `edit` → `audit`. This check leaves client settings unchanged and makes no model calls. It does not verify account quotas.
+Look for `routes: 25` and two waves, `edit` followed by `audit`. The 15 assistants expose 25 local worker entries because some support both CLI and ACP.
 
-**Preview a task in your host.** Try this in a new session. The host may use model credits. The `plan` tool itself starts no workers.
+Try this prompt in your host. The host itself may use credits.
 
-> Use only the harness engines and plan tools. Check whether stepfun and antigravity-acp are available. Plan a task named edit for stepfun to append one sentence describing the project to README.md. Add an audit task for antigravity-acp that depends on edit. Show the order without dispatching workers or changing files.
+> Use only the harness engines and plan tools. Check whether stepfun and antigravity-acp are available. Plan an edit task for stepfun to add a one-sentence description to README.md and an audit task for antigravity-acp that depends on edit. Show the execution order without dispatching workers or changing files.
 
-Expect `edit` first, then `audit`. Compare the output with the [Step Code and Antigravity plan](examples/stepfun-plan.json) or try the [Qoder edit and review](examples/qoder-plan.json). To dispatch workers, use a Git repository with an initial commit and confirm access to the selected models.
-
-<details>
-<summary>What was tested in v0.17.0</summary>
-
-- Codex → Antigravity and Qoder → DSH ran live tasks in disposable repositories. Each worker read a random value and the host returned the matching result.
-- Qoder CLI edited a file, Qoder ACP reviewed the change in a separate worktree, and the test verified integration and application to the original checkout.
-- Step Code 0.3.1 ran against a local mock model for host tool calls, file edits and ACP responses. The live request returned `no active step plan subscription`. Check your account and model access if you see this message.
-- Configuration and planning checks covered all local entries. Live model tests covered selected pairings. See the [Windows and Ubuntu release checks](https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml?query=branch%3Amain).
-
-</details>
+[Expected plan](examples/stepfun-plan.json) · [Qoder example](examples/qoder-plan.json) · [Six skills and prompts](docs/skills.md)
 
 <a id="workflow-tree"></a>
 
 ## Workflow
 
-The parser should treat `"a,b"` as a single field. In this example, `edge` and `contract` start together, `patch` waits for both, and `audit` reviews the actual diff. The dashed arrow shows an explicit retry.
+In this [CSV parser example](examples/csv-plan.json), `"a,b"` should count as one field. Muse finds the smallest failing input while Codex checks the callers. The implementation waits for both reports. Muse then reviews the actual diff.
 
 <a href="docs/images/workflow-tree.en.svg">
   <picture>
     <source media="(max-width: 600px)" srcset="docs/images/workflow-compact.svg">
-    <img src="docs/images/workflow-tree.en.svg" alt="Two investigations feed a patch and a review. The integrated commit must pass an independent audit, CI and runtime checks before preview and application.">
+    <img src="docs/images/workflow-tree.en.svg" alt="Two investigations feed a patch and a review. The dashed arrow shows a deliberate retry. The integrated commit goes through acceptance before preview and application.">
   </picture>
 </a>
 
-[Full-size diagram](docs/images/workflow-tree.en.svg) · [Complete plan](examples/csv-plan.json) · [Dispatch guide](docs/collaboration.md#用同一份计划派工)
+Pass the [CSV plan](examples/csv-plan.json) to the MCP `plan` tool. Expect three waves, `[["edge","contract"],["patch"],["audit"]]`. The coordinator requests integration, acceptance and landing separately once the tasks finish.
 
-This example enables two checks. The three waves returned by `plan` cover research, implementation and patch review. The coordinator then requests integration, final acceptance and landing separately.
+| Check | What must happen |
+| --- | --- |
+| `requireReview` | Every direct reviewer approves the author's current patch. Retrying the author invalidates the old approval. |
+| `requireAcceptance` | The independent audit, CI results and runtime checks all refer to the same integrated commit. |
+| `land` | Preview with `dryRun: true`. Applying the changes leaves them uncommitted in your checkout. |
 
-| Setting | Scope | What must pass |
-|---|---|---|
-| `requireReview` | The author's current patch | Every direct reviewer must approve it. Retrying the author invalidates the approval. |
-| `requireAcceptance` | The integrated commit | The independent audit, CI and runtime checks must all have current evidence for the same commit. |
+**Check permissions and budget before dispatch.** The default snapshot includes uncommitted edits. Providers may receive code, prompts and upstream reports. Worktrees do not isolate operating system permissions. Only run commands you trust.
 
-Before calling `dispatch`, use `engines` to check the local tools and confirm provider access, budget and data permissions. The default snapshot includes uncommitted edits. Providers may receive code, prompts and upstream reports. Worktrees do not isolate operating system permissions. Run only trusted checks.
+[Dispatch guide](docs/collaboration.md#用同一份计划派工) · [Risk and acceptance](docs/workflow.en.md) · [Review and retry rules](docs/collaboration.md#怎样避免用旧结果放行)
 
 ## Scheduling and retries
 
-- **Share worker slots.** Within one service or Hub, ready runs take turns when a slot opens. Each run retains its own priorities, critical path and engine limits. A large group of overlapping writers leaves independent scopes available. See the [offline measurements](docs/performance.md).
-- **Schedule work.** The default `adaptive` mode staggers writers whose file scopes overlap. Set `dependsOn` to pass changes downstream. High-risk changes automatically require final acceptance. Try the [permissions example](examples/adaptive.json).
-- **Review results as they arrive.** Pass the `runId` with `mode: "any"`, `format: "review"` and `batchSize: 3` to `wait` to collect up to three new results at a time. For large patches, set `maxDiffChars: 0` to read checks first. Use `result` to locate the full diff.
-- **Recover from repeated failures.** After two matching failures on one task, supply new evidence in `recovery.evidence` and a testable adjustment in `recovery.change`. You can also explicitly select another authorized engine or model.
-- **Apply and learn.** Once the checks pass, preview with `land` and `dryRun: true`. Applying the diff leaves it uncommitted. Use `retrospective` for timings and retries, and `lessons` for local project history. Plans include manual notes only on request.
-
-[Risk and acceptance guide](docs/workflow.en.md) · [Review and retry rules](docs/collaboration.md#怎样避免用旧结果放行) · [Templates](docs/recipes.md)
-
-## Session Bot
-
-Run `deno task bot` to open the local session manager in its own window. Use `/active dsh` to find workers, `/attention` to triage failures or `/archive` to revisit retained records after cleanup. Open a task to follow its status or inspect its ten latest attempts. Queries stay local.
-
-The `bot` MCP tool takes a command, an optional offset and a limit of 1–50. Preview `/stop RUN/TASK` or `/retry RUN/TASK feedback`. Only after the operator approves, send the identical command from the same client with `confirm` set to the single-use preview token within 60 seconds. Retries can consume credits. [Command reference](docs/session-bot.md)
+- The default `adaptive` mode staggers writes to overlapping files. Set `dependsOn` to pass changes downstream. High-risk changes require final acceptance.
+- Within a service or Hub, ready runs take turns using free slots. Each run respects priorities, dependency chains and engine limits. [Example](examples/adaptive.json) · [Offline measurements](docs/performance.md)
+- To review up to three new results at a time, call `wait` with `runId`, `mode: "any"`, `format: "review"` and `batchSize: 3`. For large patches, use `maxDiffChars: 0` to see checks first and `result` to locate the full diff.
+- After two matching failures, supply `recovery.evidence` and `recovery.change` or explicitly select another authorized engine or model. Use `retrospective` for timing and retries and `lessons` for local project history.
 
 ## Worker panel
 
-The panel opens on its own after `dispatch`. Each run says how far it has come and what to do next. A task that stopped says why, for example a missing sign-in, a spent quota or a failed check, and how to continue. The panel is in Chinese, and `status` gives the assistant the same information in English.
+The panel opens automatically after dispatch by default. You can also open it with `deno task panel --window`. Select **需要处理** to see failed, timed-out or blocked tasks. Press `/` to search and `Esc` to clear filters. Usage coverage counts the attempts that reported tokens.
 
-Select a status count to filter the board. Press `/` to search the current group by project, task, engine or model. Press `Esc` in the search box to clear filters. Active runs come first, with eight runs per group and up to 24 tasks per page. Usage coverage shows how many attempts reported tokens.
+![Worker panel showing two active tasks, two waiting tasks and one failed check using sample data](docs/images/worker-panel-016.png)
 
-![Offline panel fixture with two working tasks, two waiting and one failed check. Three of four attempts reported usage.](docs/images/worker-panel-016.png)
-
-The screenshot uses synthetic data. Stop-all and cleanup affect the entire run, including tasks hidden by the filter.
-
-Use the pop-out button (弹出独立窗口) to move the panel into a window of its own, without tabs or an address bar. The checkbox next to it (以后都用独立窗口打开) makes that the default. This needs Chrome, Edge, Brave, Chromium or Vivaldi. Otherwise the panel stays in a normal tab. The reminder button (完成时提醒我) sends a system notification when work finishes or needs you.
-
-In Antigravity the same panel also opens in the sidebar (调度与工人).
-
-Stop one task or the whole run from the panel (停止, 全部停止). Edits are kept. Retry a failed task (重试) with a sentence on what to change. Clear a finished run (清理) once you no longer need it. The panel asks first when some of its work has not landed. A panel opened by typing its address cannot retry or clear and copies the request for your assistant instead.
-
-Select a run in the review and acceptance section (复盘与验收) to see risk factors, the retry rate, verified fixes and checks for the integrated commit. Closing the page leaves workers running.
+**Filters only change the view.** Stop-all and cleanup affect the entire run. Stopping preserves edits. Add feedback or [change the model and effort](docs/reference.md#调整下一次执行) before retrying. Cleanup asks for confirmation when a run contains unapplied work.
 
 <details>
-<summary>View the 0.11.0 panel and interpret its metrics</summary>
+<summary>Separate windows, reminders, history and acceptance metrics</summary>
 
-![An offline replay shows one retried task out of two, one verified recovery and three passing checks.](docs/images/acceptance-panel.png)
+Use **弹出独立窗口** to open an app window in Chrome, Edge, Brave, Chromium or Vivaldi. Other browsers open a tab. Enable **以后都用独立窗口打开** to remember your choice and **完成时提醒我** for completion notifications. The same panel is available in the Antigravity sidebar.
 
-This screenshot replays a local test fixture. The `fix` task passed on its third attempt. The auditor finished on the first attempt. One of the two tasks needed a retry, giving a 50% retry rate. These timings do not measure model speed.
+Closing the tab leaves workers running. Exiting the service can interrupt tasks it started. Open the panel from the launcher or a connected host to retry or clean up work. Active runs appear first, with eight runs per group and up to 24 tasks per page.
+
+![A replay showing one retried task out of two, a 50% retry rate and three passing acceptance checks](docs/images/acceptance-panel.png)
+
+Select a run in **复盘与验收** to see risk, retries and checks for the integrated commit. The screenshot uses a historical test fixture. These timings do not measure model speed.
 
 </details>
 
-[Change settings for the next attempt](docs/reference.md#调整下一次执行) · [Panel development](panel-ui/README.md)
+## Session Bot
+
+Open **会话 Bot** on the panel or run `deno task bot`. Use `/active dsh` to find workers, `/attention` to triage failures or `/archive` to find retained history. Queries stay local.
+
+With the `bot` MCP tool, preview `/stop RUN/TASK` or `/retry RUN/TASK feedback` first. After the operator approves, repeat the command from the same client with `confirm` set to the single-use preview token within 60 seconds. Retries can use credits.
+
+[Command reference](docs/session-bot.md) · [Inbox and herdr](docs/agent-inbox.md) · [Window settings and reminders](docs/reference.md#独立窗口与提醒)
 
 <a id="a-real-run"></a>
 
 ## Workflows
 
-| Goal | Template | Division of work |
-|---|---|---|
-| Compare fixes | [`jury`](docs/recipes.md) | Compare proposals, select one implementer and get an independent review. |
-| Run a study | [`research`](docs/research.en.md) | Survey evidence, register a protocol, measure paired outcomes, review and write a manuscript. |
-| Verify a calculation | [`replicate`](docs/recipes.md#换成复算任务) | Compute independently and compare methods, units and discrepancies. Return reports only. |
-| Investigate several modules | [`specialists`](docs/recipes.md#按专长拆分) | Split the investigation by specialty. One worker writes the patch. |
+| Task template | Division of work |
+| --- | --- |
+| [`jury`](docs/recipes.md) · Compare fixes | Compare proposals, choose an implementer and request independent review. |
+| [`research`](docs/research.en.md) · Run a study | Survey evidence, register a protocol, measure paired outcomes, review and write. |
+| [`replicate`](docs/recipes.md#换成复算任务) · Verify a result | Compute independently, compare methods and units, and report discrepancies. |
+| [`specialists`](docs/recipes.md#按专长拆分) · Debug across modules | Divide the investigation by specialty and assign one worker to write the patch. |
 
-In a [real calibration run](docs/live-calibration.md), Codex and Muse fit the same synthetic absorbance data independently. The first Codex request failed, so the checker had to wait for a retry. Both estimates were 7.62755102 mg/L. A local Python program verified them against the exact fraction 1495/196 mg/L. The [54.3-second timeline](docs/images/calibration-timeline.svg) includes the retry gap.
+In a [live calibration run](docs/live-calibration.md), Codex and Muse independently fit the same synthetic absorbance data. The first Codex request failed. After a retry both estimates were 7.62755102 mg/L, verified locally against the exact fraction 1495/196 mg/L. The [54.3-second timeline](docs/images/calibration-timeline.svg) includes the retry gap.
 
 ## Research workbench
 
-Ask the plugin to open the research workbench without starting workers, or run `deno task studio --open` from the repository root. Use `deno task studio:window` for a window of its own, without tabs or an address bar. Keep the private loopback link to yourself. The interface is in Chinese. The [English guide](docs/research.en.md) maps the controls and includes tool examples.
+Run `deno task studio --open` or `deno task studio:window` for a separate window. Keep the control URL private. To try a [synthetic experiment](examples/paired.json) without calling a model, run this command from the repository root.
 
-| Area | What you can do |
-|---|---|
-| Study design | Preview a proposal or up to three experimental rounds using papers, code and datasets. |
-| Mathematics | Work with problems, lemmas, independent reviewers and voting. Attach a specific proof to a study. Requires Node 22.19+ on 22.x or Node 24+. |
-| Paired analysis | Paste a table or import CSV/TSV, compare up to three candidates, and inspect individual changes. |
-| Runs and manuscripts | Check for missing or stale evidence and export the reviewed draft, measurements and local reproduction archive. |
+```sh
+deno task study:demo
+```
 
-![The workbench compares six synthetic timing pairs. Five improved and one regressed.](docs/images/paired-workbench.png)
+Of six paired measurements, five improved and one regressed. Mean runtime fell from 15 seconds to 12 seconds.
 
-Run `deno task study:demo` to reproduce the three-second mean improvement in this [synthetic example](examples/paired.json). This comparison makes no model calls. [Mathematics](docs/mathematics.md) starts with zero member turns.
+<details>
+<summary>Paired analysis, mathematical review and manuscript export</summary>
+
+![A paired comparison of six synthetic timing measurements](docs/images/paired-workbench.png)
+
+The [research workbench](docs/research.en.md) supports proposal previews, 1–3 experimental rounds and comparisons of up to three candidates. Check for missing or stale evidence before exporting the reviewed draft, data and local reproduction archive.
+
+![The mathematical workbench in proof and lemma mode, with an example involving the sum of odd numbers](docs/images/math-workbench.png)
+
+[Mathematics](docs/mathematics.md) has six modes and requires Node.js 22.19+ on the 22.x line or Node.js 24+. Running member turns also requires a signed-in Codex CLI. Assess calculations, reviewer agreement and formal proofs separately.
+
+[Offline evidence example](examples/research-evidence.json) · [Paired experiments](docs/experiments.md)
+
+</details>
 
 ## Connections and development
 
-[15 local hosts](docs/hosts.md) share [25 core MCP tools](docs/reference.md#工具). Choose from [twelve local CLIs](docs/engines.md), [thirteen ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
+| From the source root | Purpose |
+| --- | --- |
+| `deno task app` | Open the standalone assistant. |
+| `deno task projects` | Open the project directory in worker mode. |
+| `deno task inbox` | Read worker conversations and pending questions. |
+| `deno task inbox:herdr` | Observe a running local herdr-core instance. |
+| `deno task hub` | Start a shared service before opening additional sessions. |
+| `deno task check`, `deno task lint`, `deno task test` | Check types, lint and run integration tests. |
+| `deno task calibration` | Use Python 3 to run eight offline [checker cases](examples/check-calibration.py). |
 
-- Use `sessions` to find local work. The `quota` tool can contact signed-in providers. A result of `unknown` means no reliable measurement was available.
-- To share runs across windows, start `deno task hub` in the plugin directory before opening new sessions. Hub and cloud sessions need Deno 2.7+. Try the [offline ACP plan](examples/acp-plan.json).
-- Run `deno task calibration` in the repository root with Deno and Python 3 to test the [checker](examples/check-calibration.py) on eight offline cases.
+The orchestrator exposes [25 core MCP tools](docs/reference.md#工具) and supports [12 local CLIs](docs/engines.md) and [13 ACP presets](docs/bridge.en.md). Use `sessions` for local history. The `quota` tool can contact signed-in providers. A result of `unknown` means no reliable reading was available. Cursor Cloud and Devin cloud sessions require explicit authorization and may incur charges.
 
 <details>
-<summary>Architecture and native CLI examples</summary>
+<summary>Architecture and native Rust CLI examples</summary>
 
-![Hosts connect to Deno over MCP. Rust policy runs as Wasm. Deno manages worker adapters, Git worktrees and the local panel.](docs/images/orchestration.svg)
+![Hosts connect to Deno over MCP. Rust and Wasm handle scheduling and acceptance. Deno manages adapters, Git worktrees and the panel.](docs/images/orchestration.svg)
 
-The [native Rust CLI](src/main.rs) needs no model account. Run these commands in Bash at the repository root. The first build may download Cargo dependencies.
+Run these Bash commands from the repository root without a model account. The first build may download Cargo dependencies.
 
 ```sh
 cargo build --locked
@@ -201,10 +270,45 @@ cli=../target/debug/worker-orchestrator
 "$cli" compare < paired.json
 ```
 
-The native `plan` command reports checks inferred from risk alone. The MCP plugin also applies explicit `requireAcceptance` and `strictScope` settings. Use the plugin’s `risk` and `warnings` fields to verify the CSV example’s effective requirements.
+The native `plan` command reports checks inferred from risk. The MCP plugin also applies explicit `requireAcceptance` and `strictScope` settings. Check the plugin's `risk` and `warnings` fields for the effective requirements.
 
-[Engine registry](server/engines.ts) · [Build and test](docs/reference.md#开发与测试) · [Windows and Ubuntu CI](.github/workflows/ci.yml)
+[Engine registry](server/engines.ts) · [Rust source](src/) · [Panel builds and browser tests](panel-ui/README.md)
 
 </details>
 
-[Connections](docs/bridge.en.md) · [Six skills](docs/skills.md) · [Troubleshooting](docs/reference.md#排查问题) · [Paired experiments](docs/experiments.md) · [Design references](docs/references.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+## Release verification
+
+[v0.19.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0) shipped on December 31, 2026. [Pull request #13](https://github.com/FelixJiashengFu/worker-orchestrator/pull/13) · [Changelog](CHANGELOG.md)
+
+| Scope | Result |
+| --- | --- |
+| [Windows and Ubuntu](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/53014369657) | 286 Deno and 55 Rust tests passed. Browser tests cover projects, chat, the embedded panel and accessibility. |
+| [Desktop builds](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/53014369667) | Together with the x64 checks above, startup tests covered both architectures on macOS, Windows and Linux. |
+| [Mobile clients](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/53014369690) | Android and iPhone simulator startup passed. Separate browser pages exercised pairing, photos and video. |
+
+Both Qwen3 models answered project questions on an Apple silicon Mac. Coverage excludes physical phones, cross-carrier connections and an exhaustive test of paid providers. UI screenshots use sample data. [Detailed verification scope](docs/coverage.md#如何复验)
+
+<details>
+<summary>Earlier live dispatch tests and provider access</summary>
+
+In [v0.17.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.17.0), Codex → Antigravity and Qoder → DSH ran live tasks in disposable repositories. Qoder ACP reviewed Qoder CLI's changes in a separate worktree before integration and landing. Step Code 0.3.1 used a local mock model to test host calls, file edits and ACP responses. The live request returned `no active step plan subscription`. Check your subscription and model access if you see this message.
+
+</details>
+
+[Build and test](docs/reference.md#开发与测试) · [Connections](docs/bridge.en.md) · [Troubleshooting](docs/reference.md#排查问题) · [Design references](docs/references.md) · [MIT license](LICENSE)
+
+[dl-mac]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-arm64-0.19.0.zip
+[dl-intel]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-macos-x64-0.19.0.zip
+[dl-win]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-x64-0.19.0.zip
+[dl-winarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-windows-arm64-0.19.0.zip
+[dl-linux]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-x64-0.19.0.zip
+[dl-linuxarm]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-linux-arm64-0.19.0.zip
+[dl-android]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-android-preview-0.19.0.apk
+[dl-ios]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-ios-source-0.19.0.zip
+[dl-simulator]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-ios-simulator-arm64-0.19.0.zip
+[dl-mobile]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-mobile-web-0.19.0.zip
+[dl-source]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-0.19.0.zip
+[dl-step]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-stepcode-0.19.0.zip
+[dl-qoder]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/worker-orchestrator-qoder-0.19.0.zip
+[dl-dsh]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/dsh-parallel-workers-0.19.0.tgz
+[dl-hashes]: https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.19.0/SHA256SUMS
