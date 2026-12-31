@@ -15,6 +15,7 @@ pub fn execute(op: &str, input: Value) -> Result<Value, String> {
         "sources" => research::sources(input),
         "research" => research::assess(input),
         "plan" => plan::plan(input),
+        "classify" => workflow::classify(input),
         "gate" => evidence::gate(input),
         "handoff" => evidence::handoff(input),
         "verdict" => evidence::verdict(input),

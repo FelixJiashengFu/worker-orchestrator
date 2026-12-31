@@ -168,6 +168,7 @@ deno task host stepfun --check
 
 - 默认的 `adaptive` 模式错开写入范围重叠的任务。要把上游改动传给下一位工人，显式声明 `dependsOn`。高风险变更会要求最终验收。
 - 同一服务或 Hub 中，就绪的运行轮流获得名额。每次运行内部考虑优先级、依赖链和引擎上限。[调度示例](examples/adaptive.json) · [规模测试](docs/performance.md)
+- 在[工作量示例](examples/weighted-plan.json)中，给 `spec` 加上 `"priority": 1`，再用 `plan` 预演一次。两个引擎可以更早并行，预计总工作时长从 11 降到 9 个相对单位。[查看排队过程和假设](docs/collaboration.md#按工作量预演排队)
 - 给 `wait` 传入 `runId`、`mode: "any"`、`format: "review"`、`batchSize: 3`，分批读取新结果。大补丁可用 `maxDiffChars: 0` 先看检查结论，再用 `result` 定位完整差异。
 - 同一任务连续两次出现相同失败时，用 `recovery.evidence` 提供新证据，用 `recovery.change` 说明要验证的调整，或明确切换到已获准的引擎或模型。用 `retrospective` 查看耗时和返工，用 `lessons` 查找本机项目经验。
 

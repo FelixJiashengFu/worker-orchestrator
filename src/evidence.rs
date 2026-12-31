@@ -44,77 +44,87 @@ pub fn gate(input: Value) -> Result<Value, String> {
         return Err("Invalid or duplicate tasks".into());
     }
     let mut seen = HashSet::new();
-    let mut active = HashSet::new();
     let mut order = Vec::new();
-    // Postorder walk over explicit dependencies. A reviewer can depend on the subject:
-    // include reviewers for validation *after* the dependency order has been computed.
-    let mut stack: Vec<_> = req
-        .targets
-        .iter()
-        .rev()
-        .map(|id| (id.as_str(), false))
-        .collect();
-    while let Some((id, expanded)) = stack.pop() {
-        if seen.contains(id) {
-            continue;
-        }
-        let t = *index.get(id).ok_or_else(|| format!("Unknown task {id}"))?;
-        if !expanded {
-            if !active.insert(id) {
-                return Err(format!("Cycle at {id}"));
+    for target in &req.targets {
+        for task in walk(target, &index, req.strict_scope, &mut seen)? {
+            if !matches!(task.role.as_str(), "review" | "research") {
+                order.push(task.id.as_str());
             }
-            stack.push((id, true));
-            stack.extend(t.depends_on.iter().rev().map(|p| (p.as_str(), false)));
-            continue;
-        }
-        active.remove(id);
-        seen.insert(id);
-        t.validate(&index, req.strict_scope)?;
-        if t.role != "review" && t.role != "research" {
-            order.push(id);
         }
     }
     if req.require_review {
-        // A joint review of A + B cannot approve just A. Validate the other
-        // inputs transitively, but never silently add them to a partial landing.
-        let mut checked = seen.clone();
+        let mut reviewers = HashMap::<&str, Vec<&str>>::new();
+        for review in req.tasks.iter().filter(|t| t.role == "review") {
+            for dep in &review.depends_on {
+                reviewers.entry(dep).or_default().push(&review.id);
+            }
+        }
+        // Only the explicit targets and their dependencies contribute to order.
+        // Any newly visited change here would widen the requested integration.
         for id in &order {
             if index[id].changed == 0 {
                 continue;
             }
-            let mut found = false;
-            for r in req
-                .tasks
-                .iter()
-                .filter(|t| t.role == "review" && t.depends_on.iter().any(|p| p == id))
-            {
-                found = true;
-                let mut pending = vec![r.id.as_str()];
-                while let Some(dep) = pending.pop() {
-                    if !checked.insert(dep) {
-                        continue;
-                    }
-                    let parent = *index
-                        .get(dep)
-                        .ok_or_else(|| format!("Unknown task {dep}"))?;
-                    parent.validate(&index, req.strict_scope)?;
-                    if parent.changed > 0 {
-                        return Err(format!(
-                            "Joint review {} also covers {dep}. Integrate the reviewed changes together.",
-                            r.id
-                        ));
-                    }
-                    pending.extend(parent.depends_on.iter().map(String::as_str));
-                }
-            }
-            if !found {
+            let Some(reviews) = reviewers.get(id) else {
                 return Err(format!(
                     "Missing direct review for {id}. Add a review task with dependsOn: [\"{id}\"]"
                 ));
+            };
+            for review in reviews {
+                for parent in walk(review, &index, req.strict_scope, &mut seen)? {
+                    if parent.changed > 0 {
+                        return Err(format!(
+                            "Joint review {review} also covers {}. Integrate the reviewed changes together.",
+                            parent.id
+                        ));
+                    }
+                }
             }
         }
     }
     Ok(json!({"order": order}))
+}
+
+// Return only newly validated tasks in postorder. A cursor per active task
+// bounds the stack by depth even when every task depends on every earlier one.
+fn walk<'a>(
+    root: &str,
+    index: &HashMap<&str, &'a Task>,
+    strict: bool,
+    seen: &mut HashSet<&'a str>,
+) -> Result<Vec<&'a Task>, String> {
+    if seen.contains(root) {
+        return Ok(Vec::new());
+    }
+    let lookup = |id: &str| {
+        index
+            .get(id)
+            .copied()
+            .ok_or_else(|| format!("Unknown task {id}"))
+    };
+    let first = lookup(root)?;
+    let mut active = HashSet::from([first.id.as_str()]);
+    let mut stack = vec![(first, first.depends_on.iter())];
+    let mut order = Vec::new();
+    while let Some((task, deps)) = stack.last_mut() {
+        if let Some(dep) = deps.next() {
+            if seen.contains(dep.as_str()) {
+                continue;
+            }
+            if !active.insert(dep.as_str()) {
+                return Err(format!("Cycle at {dep}"));
+            }
+            let parent = lookup(dep)?;
+            stack.push((parent, parent.depends_on.iter()));
+            continue;
+        }
+        task.validate(index, strict)?;
+        active.remove(task.id.as_str());
+        seen.insert(task.id.as_str());
+        order.push(*task);
+        stack.pop();
+    }
+    Ok(order)
 }
 
 impl Task {
@@ -135,20 +145,31 @@ impl Task {
         if strict && self.out_of_scope > 0 {
             return Err(format!("{id} changed files outside scope"));
         }
+        // Consume each pin exactly once, regardless of the order in the snapshot.
+        let mut pins = HashMap::new();
+        for pin in &self.pins {
+            if pins.insert(pin.id.as_str(), pin).is_some() {
+                return Err(format!("Task {id} has duplicate pins for {}", pin.id));
+            }
+        }
         for dep in &self.depends_on {
             let p = index
                 .get(dep.as_str())
                 .ok_or_else(|| format!("Unknown dependency {dep}"))?;
             if p.state != "done"
-                || !self
-                    .pins
-                    .iter()
-                    .any(|s| s.id == *dep && s.head_sha == p.head_sha && s.attempt == p.attempt)
+                || pins
+                    .remove(dep.as_str())
+                    .is_none_or(|s| s.head_sha != p.head_sha || s.attempt != p.attempt)
             {
                 return Err(format!(
                     "Task {id} has stale input from {dep}; refresh it before integration"
                 ));
             }
+        }
+        if !pins.is_empty() {
+            return Err(format!(
+                "Task {id} has pins outside its declared dependencies"
+            ));
         }
         Ok(())
     }

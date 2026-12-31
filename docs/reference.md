@@ -222,15 +222,15 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | [`research`](research.md) | 打开工作台、新建项目、复算数据、查状态、恢复未启动阶段和读取复核后的稿件 |
 | [`math`](mathematics.md) | 管理六种数学课题、工具目录、成员回合、事件、证明和研究记录 |
 | `compose` | 离线生成 `jury`、`replicate`、`specialists` 和 `research` 四类派工参数 |
-| `plan` | 检查完整任务图、输入依赖与文件重叠。给出最先可启动的任务与关键路径 |
-| `insights` | 查看一个 run 的通过与未测结果、框架记录的重试、报告用量及审核缺口 |
+| `plan` | 检查依赖与文件重叠，给出首批任务、原图关键路径和剩余加权路径。可选 `timeline: true` [预演各任务占用区间](collaboration.md#按工作量预演排队) |
+| `insights` | 查看一次运行的检查结果、重试、报告用量及审核缺口。传入 `timeline: true` 时，`schedule.timeline` 会列出当前和后续任务的预计占用区间 |
 | `compare` | 对照两组外部验收结果，报告配对通过率差、区间、精确检验与成本覆盖 |
-| `dispatch` | 支持 [`workflow` 与 `requireAcceptance`](workflow.md)、`quotaPolicy`、`dependsOn`、`role`、`priority`、`engineLimits`、`maxTokens`、`requireReview` 与 `strictScope`。[参数和示例](collaboration.md)。启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（run 级默认引擎，内置或自定义 id，如 `codex`；**只是默认**，可用任务内的 `engine` 逐任务覆盖、混合派发，第二波也可加入别的引擎）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](engines.md)，指向别家引擎的限定拒绝）、每个任务可单独带 `engine` / `model` / `effort`、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
+| `dispatch` | 支持 [`workflow` 与 `requireAcceptance`](workflow.md)、`quotaPolicy`、`dependsOn`、`role`、`priority`、`weight`、`engineLimits`、`maxTokens`、`requireReview` 与 `strictScope`。[参数和示例](collaboration.md)。启动一批任务，可用 `runId` 追加第二波。参数有 `engine`（run 级默认引擎，内置或自定义 id，如 `codex`；**只是默认**，可用任务内的 `engine` 逐任务覆盖、混合派发，第二波也可加入别的引擎）、`context`、`verify`、`setup`、`link`、`model`（档位别名/完整 id/前缀限定，见[模型与档位选择](engines.md)，指向别家引擎的限定拒绝）、每个任务可单独带 `engine` / `model` / `effort`、`effort`（`none`…`ultra`）、`maxParallel`、`timeoutMin`（须为正数）、`permissionMode`、`sandbox`（`on`/`off`，见下） |
 | `engines` | 列出内置与自定义引擎、程序路径和云端配置情况。仅在 `includeQuota: true` 时查询服务商额度 |
 | `wait` | [分批复核](#分批复核)可在一次调用中取回新结果。默认阻塞等待，`all` 等全部完成，`any` 等到有新任务完成就返回，方便边跑边审。返回状态表、墙钟时间、工人总耗时和 token 用量 |
 | `status` | 查看某个 run 的状态；省略参数列出最近的运行 |
 | `result` | 工人报告、改动文件、越界文件、检查结果，以及 diff（截断显示，另给完整 patch 路径） |
-| `retry` | 带反馈让工人返工。换引擎会开启新会话。用 `refreshInputs: true` 让未合并的任务从变更后的依赖重做。在支持的引擎上默认尝试续接原对话，报告型任务使用新会话（dsh 用 `--session-id`，claude 用 `--resume`），失败的检查输出会自动附上 |
+| `retry` | 带反馈让工人返工。直接或间接下游仍在执行时需先等待。换引擎会开启新会话。用 `refreshInputs: true` 让未合并的任务从变更后的依赖重做。在支持的引擎上默认尝试续接原对话，报告型任务使用新会话（dsh 用 `--session-id`，claude 用 `--resume`），失败的检查输出会自动附上 |
 | `cancel` | 停止任务，已做的部分保留在分支上 |
 | `integrate` | 在集成 worktree 里合并各分支并跑整体检查。遇到冲突就停下，列出冲突文件，解决后用 `continue: true` 继续 |
 | `land` | 把集成结果（或无依赖的单个写入任务）写进你的工作区，作为未提交的改动。你在 dispatch 之后改过的文件会做三方合并 |

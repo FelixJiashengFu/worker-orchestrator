@@ -41,7 +41,23 @@
 | `patch` | Codex | 收到两份报告后，修复解析器并加入回归测试。只允许改动上述两个文件 |
 | `audit` | Muse | 检查补丁，验证空字段、转义引号和引号内的逗号，附可复现的证据 |
 
-示例限定同时最多两个工人，每种引擎最多一个。`waves` 表示依赖层级。运行时每完成一个任务，调度器便重新判断谁能启动。任务之间没有依赖时，较慢的任务不会让其他任务等完整批次。并发已满时，先按 `priority` 从高到低排，再看剩余链长和输入顺序。关键路径按任务数计，实际用时需要测量。
+示例限定同时最多两个工人，每种引擎最多一个。`waves` 表示依赖层级。运行时每完成一个任务，调度器便重新判断谁能启动。任务之间没有依赖时，较慢的任务不会让其他任务等完整批次。
+
+## 按工作量预演排队
+
+把[工作量示例](../examples/weighted-plan.json)交给 `plan`。示例有两个名额，每个引擎最多一个工人。`spec` 和 `bench` 都要用 Codex，只有 `spec` 完成后 Muse 才能开始修改。先按原样运行，再给 `spec` 加上 `"priority": 1`。预演不调用模型。
+
+| 安排 | Codex 占用区间 | Muse 占用区间 | 预计结束位置 |
+|---|---|---|---:|
+| 优先级相同 | bench 0–6，spec 6–8，review 10–11 | docs 0–1，edit 8–10 | 11 |
+| 先做 spec | spec 0–2，bench 2–8，review 8–9 | docs 0–1，edit 2–4 | 9 |
+
+第二种安排让 `bench` 和 `edit` 同时推进。这也说明局部优先推进最长链未必产生最短总工期。可以先预演几种优先级，再决定是否派工。
+
+- 每项任务的 `weight` 为 1 到 1,000,000 的整数，默认 1。就绪任务先按 `priority` 从高到低排，再按从该任务起仍能执行的最长链的权重之和从高到低排，最后按输入顺序排。失败、取消、预算耗尽等原因导致的不可执行分支不参与计分。追加任务和重试保留已有权重。
+- `criticalPath` 始终按原图任务个数计算。新字段 `remainingPath` 与 `remainingWeight` 给出剩余工作量最大的依赖链及权重之和。示例中前者为 `spec → edit → review`，后者对应独立的 `bench`，权重为 6。全部完成后，剩余路径为空、权重为 0。
+- 传入 `timeline: true` 可查看 `plan` 的 `timeline` 或 `insights` 的 `schedule.timeline`。`tasks` 以相对工作量为单位列出每个区间的 `start` 和 `end`，`peakParallel` 是同时工作的最大数量，`makespan` 是最后的结束位置。准备中、运行中和收尾中的任务标为 `active: true`，从 0 起按完整权重占用资源。已完成和受阻任务不计入区间。
+- 预演使用本次运行的并发上限、引擎上限、文件范围规则和已报告用量。它假定后续任务成功，未预测其他运行争用名额、未来 token 消耗、模型实际耗时或后续重试。`timeline` 仅用于查询，调用 `dispatch` 时去掉这个开关。
 
 这次风险为常规。计划显式开启 `requireReview` 和 `requireAcceptance`，因此既要复核作者的补丁，也要验收集成提交。最终审核工人需要另行发起，不在原计划的四个任务中。
 
@@ -61,6 +77,7 @@
 | 情况 | 正确处理 |
 |---|---|
 | 父任务失败、超时或被取消 | 后继标为 `blocked`，不会自动重试。先修父任务，再按依赖顺序显式 `retry` 被阻塞的任务。 |
+| 重试时仍有下游在工作 | 在 A → B → C 中，即使 B 已经完成，C 仍在准备、执行或收尾时也要等它结束才能重试 A。不依赖 A 的任务可以继续。 |
 | 原引擎不能访问模型 | 核对实际错误。在授权范围内用 `retry` 指定 `engine` 与 `model`。切换引擎会新开会话，原工作树仍在。目标服务商会接收任务与必要的上下文。 |
 | 一个评审要求返工 | 先核对证据。修好后重跑相关评审。评审结尾必须是单独一行 `VERDICT: PASS` 或 `VERDICT: REVISE`，前面必须有说明。程序检查格式、版本和检查结果，无法判定证据是否真实。 |
 | 评审通过后作者又重试 | 提交哈希或尝试次数变化都会令旧批准失效。复核任务重试会使用新会话和当前输入。联合评审覆盖的改动必须一起集成。 |
@@ -80,11 +97,14 @@
 
 原生 CLI 的 `plan` 报告内核根据风险推断的要求。MCP 在此基础上还会合并显式设置、检查直接复核者，并在提供项目路径时查询本机经验。因此本例在原生 CLI 中可以看到相同的 `waves`，而 `risk.requireAcceptance` 的最终取值以插件预演为准。
 
+对于较大的已变更文件清单，宿主按批调用 Rust 的 `classify`，例如输入 `{"files":["guide.md","src/parser.ts"]}` 得到 `{"reasons":[],"nonDocs":true}`。宿主合并所有批次的风险类别，只要有一批包含非文档，合并结果就保留该标记。调度快照只需携带摘要，原始清单仍在本机运行记录里。单次输入上限仍为 16 MiB。
+
 以下命令在 Bash 中从仓库根目录执行。
 
 ```sh
 cargo build --locked --release
 target/release/worker-orchestrator plan < examples/csv-plan.json
+target/release/worker-orchestrator plan < examples/weighted-plan.json
 target/release/worker-orchestrator compose < examples/compose.json | target/release/worker-orchestrator plan
 target/release/worker-orchestrator compare < examples/paired.json
 # 修改 Rust 源码后需要同步构建随包的 Wasm

@@ -19,6 +19,43 @@ fn plan(tasks: Value) -> Value {
 }
 
 #[test]
+fn compact_observations_preserve_every_risk_and_the_document_boundary() {
+    for paths in [
+        json!([]),
+        json!(["readme.md", "guide.txt", "FAQ.rst"]),
+        json!(["readme.md", "src/widget.rs"]),
+        json!([
+            "src/auth.ts",
+            "package.json",
+            "deploy/server",
+            "data.sql",
+            "openapi.yml",
+            "src/billing.ts",
+            "src/auth.ts",
+            "?broad"
+        ]),
+    ] {
+        let summary = execute("classify", json!({"files":paths})).unwrap();
+        let direct = plan(json!([{"id":"a","files":["guide.md"],"observedFiles":paths}]));
+        let compact = plan(json!([{"id":"a","files":["guide.md"],"observed":summary}]));
+        assert_eq!(direct, compact, "{paths}");
+    }
+    let code = execute("classify", json!({"files":["src/widget.rs"]})).unwrap();
+    assert_eq!(code, json!({"reasons":[], "nonDocs":true}));
+    let mixed = plan(json!([{"id":"edit","files":["guide.md"], "observed":code,
+                            "observedFiles":["deploy/job.yml"]}]));
+    assert_eq!(mixed["risk"]["reasons"], json!(["release"]));
+    assert!(
+        execute(
+            "plan",
+            json!({"maxParallel":1,"tasks":[{"id":"edit",
+        "observed":{"reasons":["invalid"],"nonDocs":false}}]})
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn classify_only_writers_from_declared_and_observed_paths() {
     let doc = plan(
         json!([{"id":"help","files":["docs/guide.md"]},{"id":"inspect","role":"research","files":["auth.ts"]}]),

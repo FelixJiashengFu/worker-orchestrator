@@ -170,6 +170,7 @@ Pass the [CSV plan](examples/csv-plan.json) to the MCP `plan` tool. Expect three
 
 - The default `adaptive` mode staggers writes to overlapping files. Set `dependsOn` to pass changes downstream. High-risk changes require final acceptance.
 - Within a service or Hub, ready runs take turns using free slots. Each run respects priorities, dependency chains and engine limits. [Example](examples/adaptive.json) · [Offline measurements](docs/performance.md)
+- Try `plan` with the [weighted example](examples/weighted-plan.json), then give `spec` a `priority` of 1. The projected finish moves from 11 to 9 relative work units because the edit can run alongside the benchmark. Task `weight` defaults to 1. Use `timeline: true` on `plan` or `insights` to see start and end points for one run. Active tasks count at full weight. The projection assumes success and excludes contention from other runs and future token usage.
 - To review up to three new results at a time, call `wait` with `runId`, `mode: "any"`, `format: "review"` and `batchSize: 3`. For large patches, use `maxDiffChars: 0` to see checks first and `result` to locate the full diff.
 - After two matching failures, supply `recovery.evidence` and `recovery.change` or explicitly select another authorized engine or model. Use `retrospective` for timing and retries and `lessons` for local project history.
 

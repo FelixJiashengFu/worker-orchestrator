@@ -14,7 +14,7 @@ fn run() -> Result<(), String> {
         }
         "-h" | "--help" | "" => {
             println!(
-                "worker-orchestrator <compose|plan|sources|research|metrics|compare|gate|verdict|handoff|retrospect|release> < input.json\nOffline JSON in/out. See docs/collaboration.md and docs/research.md for examples."
+                "worker-orchestrator <compose|plan|classify|sources|research|metrics|compare|gate|verdict|handoff|retrospect|release> < input.json\nOffline JSON in/out. See docs/collaboration.md and docs/research.md for examples."
             );
             return Ok(());
         }

@@ -15,7 +15,7 @@ import { mathActive, shutdownMath } from "./mathematics.ts";
 import { cancelCloud, type CloudTask, cloudProvider, followCloud, pollCloud, startCloud, validateCloud, type Ticket } from "./cloud.ts";
 import { applyCloudPatch, checkPatchBase, cloudPrompt, destination } from "./cloud-task.ts";
 import { invalidateQuota, preflight, quotaFor, type QuotaPolicy } from "./quota.ts";
-import { type Assignment, core, type Pin, type Plan, type Policy, type Risk } from "./core.ts";
+import { type Assignment, core, MAX_TASK_WEIGHT, type Pin, type Plan, type Policy, type Risk } from "./core.ts";
 import { capture, complete, lessonStore, type LessonQuery, type Outcome, type Prior,
   recall, type Recovery, recoveryPlan, type Retrospective, type Strategy, streak, summarize } from "./experience.ts";
 import { basename, dirname } from "node:path";
@@ -603,7 +603,7 @@ export function botRetryable(run: Run, task: Task) {
   return panelRetryable(run, task) && !task.merged && exists(run.repo) &&
     (run.workflow === "advisory" || streak(task) < 2) &&
     sandboxOn(run.permissionMode, task.sandbox) && !pendingPanelSettings(run, task) &&
-    !run.tasks.some((t) => t.dependsOn?.includes(task.id) && ACTIVE.has(t.state)) &&
+    !hasActiveDownstream(run, task.id) &&
     !(unfinished(run) && run.owner !== Deno.pid);
 }
 
@@ -1138,6 +1138,9 @@ function validateTasks({ tasks, maxParallel }: Pick<DispatchInput, "tasks" | "ma
     if (s.dependsOn !== undefined && (!Array.isArray(s.dependsOn) || s.dependsOn.some((id) => typeof id !== "string"))) {
       throw new Error(`Task ${s.id} dependsOn must be a list of task ids`);
     }
+    if (s.weight !== undefined && (!Number.isSafeInteger(s.weight) || s.weight < 1 || s.weight > MAX_TASK_WEIGHT)) {
+      throw new Error(`Task ${s.id} weight must be an integer in 1..${MAX_TASK_WEIGHT}`);
+    }
     validateFileScopes(s.files);
   }
 }
@@ -1162,36 +1165,58 @@ function limits(policy: Policy) {
   return { engineLimits: policy.engineLimits, maxTokens: policy.maxTokens, workflow: policy.workflow ?? "adaptive" };
 }
 
-// The core takes 16 MiB at most. A worker that leaves an unignored node_modules behind changes tens
-// of thousands of files, so classify long lists in parts and pass on only what they mean.
-const FILES_PER_CALL = 2000;
-const longLists = new WeakMap<string[], string[]>();
-function observed(files: string[] = []): { risks: string[]; observedFiles: string[] } {
-  if (files.length <= FILES_PER_CALL) return { risks: [], observedFiles: files };
-  let risks = longLists.get(files);
-  if (!risks) {
-    const found = new Set<string>();
-    for (let i = 0; i < files.length; i += FILES_PER_CALL) {
-      const part = core<Plan>("plan", { maxParallel: 1, tasks: [{ id: "files", observedFiles: files.slice(i, i + FILES_PER_CALL) }] });
-      for (const r of part.risk.reasons) found.add(r);
-    }
-    longLists.set(files, risks = [...found]);
+// Bound the contribution of each change list to the 16 MiB snapshot, even
+// when hundreds of tasks each have a moderately sized diff. Checkpointing
+// replaces t.changed, so a new attempt cannot reuse the previous summary.
+interface FileSummary { reasons: string[]; nonDocs: boolean }
+const summaries = new WeakMap<readonly string[], FileSummary>();
+function observed(files?: readonly string[]) {
+  if (!files?.length) return {};
+  if (files.length <= 64 && files.reduce((total, p) => total + p.length + 3, 0) <= 1024) {
+    return { observedFiles: files };
   }
-  return { risks, observedFiles: files.slice(0, FILES_PER_CALL) };
+  const cached = summaries.get(files);
+  if (cached) return { observed: cached };
+  const reasons = new Set<string>();
+  let nonDocs = false;
+  for (let start = 0; start < files.length;) {
+    // UTF-16 code units may expand to six bytes when JSON-escaped.
+    let end = start, units = 0;
+    while (end < files.length && end - start < 2000) {
+      units += files[end].length + 3;
+      if (end > start && units > 1_000_000) break;
+      end++;
+    }
+    const part = core<FileSummary>("classify", { files: files.slice(start, end) });
+    for (const reason of part.reasons) reasons.add(reason);
+    nonDocs ||= part.nonDocs;
+    start = end;
+  }
+  const summary = { reasons: [...reasons], nonDocs };
+  summaries.set(files, summary);
+  return { observed: summary };
 }
 
-function schedule(run: Run, extra: TaskSpecInput[] = [], previous: (Prior|undefined)[] = []): Plan {
+// Use the same projection for offline previews, newly appended tasks and live runs.
+function graphTask({ id, engine, dependsOn, priority, weight, role, files, risks }: TaskSpecInput, prior?: Prior) {
+  return { id, engine, dependsOn, priority, weight, role, files, risks, priorFailures: prior?.failures };
+}
+
+function checkTimeline(timeline?: boolean) {
+  if (timeline !== undefined && typeof timeline !== "boolean") throw new Error("timeline must be a boolean");
+}
+
+function schedule(run: Run, options: {
+  extra?: TaskSpecInput[]; previous?: (Prior | undefined)[]; timeline?: boolean;
+} = {}): Plan {
   const tasks = run.tasks.map((t) => {
     const usage = usageOf(t);
-    const seen = observed(t.changed);
-    return { id: t.id, engine: t.engine, state: t.state, dependsOn: t.dependsOn, priority: t.priority,
-      role: t.role, files: t.files, tokens: usage.input + usage.output,
-      risks: seen.risks.length ? [...(t.risks ?? []), ...seen.risks] : t.risks, observedFiles: seen.observedFiles, repeatFailures: streak(t), priorFailures: t.prior?.failures };
+    return { ...graphTask(t, t.prior), state: t.state, tokens: usage.input + usage.output,
+      ...observed(t.changed), repeatFailures: streak(t) };
   });
+  const extra = options.extra?.map((task, i) => graphTask(task, options.previous?.[i]));
   return core<Plan>("plan", { maxParallel: run.maxParallel, engineLimits: run.engineLimits, maxTokens: run.maxTokens,
-    workflow: run.workflow ?? "advisory",
-    tasks: [...tasks, ...extra.map(({id,engine,dependsOn,priority,role,files,risks},i) =>
-      ({id,engine,dependsOn,priority,role,files,risks,priorFailures: previous[i]?.failures}))] });
+    workflow: run.workflow ?? "advisory", timeline: options.timeline, tasks: extra ? [...tasks, ...extra] : tasks });
 }
 
 function escalate(run: Run, risk: Risk) {
@@ -1203,16 +1228,18 @@ function escalate(run: Run, risk: Risk) {
   if (required) { run.requireAcceptance = true; run.strictScope = true; }
 }
 
-export function plan(a: Omit<DispatchInput,"repo"> & {repo?:string;includePractices?:boolean}) {
+export function plan(a: Omit<DispatchInput,"repo"> & {repo?:string;includePractices?:boolean;timeline?:boolean}) {
   validateTasks(a);
+  checkTimeline(a.timeline);
   const fallback = a.engine ?? (a.tasks.every((t) => t.engine) ? a.tasks[0].engine! : pickDefaultEngine());
   if(a.includePractices===true && (!a.repo||workerDepth())) throw new Error("Reading confirmed practice notes requires a project root and coordinator");
   const previous = recall(a.repo, a.tasks, undefined, a.includePractices===true);
-  const tasks = a.tasks.map(({id,engine = fallback,dependsOn,priority,role,files,model,risks}, i) => {
-    resolveEngineModel(engine, model ?? a.model ?? ambientModel(engine));
-    return {id,engine,dependsOn,priority,role,files,risks,priorFailures:previous[i]?.failures};
+  const tasks = a.tasks.map((task, i) => {
+    const { engine = fallback } = task;
+    resolveEngineModel(engine, task.model ?? a.model ?? ambientModel(engine));
+    return { ...graphTask(task, previous[i]), engine };
   });
-  const result = core<Plan>("plan", { ...limits(a), tasks, study:a.study, strictScope:a.strictScope, requireReview:a.requireReview,
+  const result = core<Plan>("plan", { ...limits(a), tasks, timeline: a.timeline, study:a.study, strictScope:a.strictScope, requireReview:a.requireReview,
     maxParallel: Math.min(GLOBAL_MAX, a.maxParallel ?? 6) });
   result.lessons = previous.flatMap((v,i)=>v ? [{taskId:tasks[i].id,advice:v.advice,count:v.count,references:v.references,practices:v.practices}]:[]);
   if (a.requireAcceptance) result.risk.requireAcceptance = true;
@@ -1230,7 +1257,8 @@ export function plan(a: Omit<DispatchInput,"repo"> & {repo?:string;includePracti
   return result;
 }
 
-export async function insights(a: { runId: string }) {
+export async function insights(a: { runId: string; timeline?: boolean }) {
+  checkTimeline(a.timeline);
   const run = await getRun(a.runId);
   // Project metadata only. Omit prompts, shell output, raw logs, provider settings and paths.
   const tasks = run.tasks.map((t) => ({
@@ -1246,7 +1274,7 @@ export async function insights(a: { runId: string }) {
   let gateError: string | undefined;
   try { gate(run, run.tasks.filter((t) => !reportOnly(t) && t.changed?.length).map((t) => t.id)); }
   catch (e) { gateError = (e as Error).message; }
-  return JSON.stringify({ ...metrics, schedule: schedule(run), gateError, risk: run.risk, retrospective:run.retrospective }, null, 2);
+  return JSON.stringify({ ...metrics, schedule: schedule(run, { timeline: a.timeline }), gateError, risk: run.risk, retrospective:run.retrospective }, null, 2);
 }
 
 export async function retrospective(a: { runId:string }) {
@@ -1275,7 +1303,7 @@ function pump() {
   for (let i = 0; i < all.length; i++) {
     const run = all[(start + i) % all.length];
     for (const t of run.tasks) if (ACTIVE.has(t.state)) slots--;
-    if (run.cleaned || !run.tasks.some((t) => t.state === "queued")) continue;
+    if (run.cleaned || switchingBranches.has(run) || !run.tasks.some((t) => t.state === "queued")) continue;
     let plan: Plan;
     try {
       plan = schedule(run);
@@ -2738,7 +2766,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"], turn?: C
   // not fail (or fetch a DeepSeek key) because dsh is missing, and vice versa.
   const waveEngines = [...new Set(taskEngines)];
   const previous = turn ? a.tasks.map(() => undefined) : recall(repo, a.tasks, run);
-  const preview = schedule(run, a.tasks.map((s,i) => ({ ...s, engine: taskEngines[i] })),previous);
+  const preview = schedule(run, { extra: a.tasks.map((s,i) => ({ ...s, engine: taskEngines[i] })), previous });
   escalate(run,preview.risk);
   if (run.requireAcceptance) {
     if (a.tasks.some(t => t.role !== "research" && t.role !== "review" && !t.files?.length)) {
@@ -2834,7 +2862,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"], turn?: C
       risks: s.risks, prior:previous[i], queuedAt: Date.now(), auditFor,
       title: s.title?.trim() || s.id,
       prompt: s.prompt,
-      role: s.role, dependsOn: s.dependsOn, priority: s.priority,
+      role: s.role, dependsOn: s.dependsOn, priority: s.priority, weight: s.weight,
       files: s.files ?? [],
       verify: s.verify ?? run.verify,
       context: run.context,
@@ -3049,6 +3077,23 @@ export async function retry(a: RetryInput): Promise<string> {
   return await mutations.run(() => doRetry(a));
 }
 
+const switchingBranches = new WeakSet<Run>();
+
+function hasActiveDownstream(run: Run, id: string): boolean {
+  const ancestors = new Set(run.tasks.filter((t) => ACTIVE.has(t.state)));
+  if (!ancestors.size) return false;
+  const byId = new Map(run.tasks.map((t) => [t.id, t]));
+  // Set iteration visits newly added parents once, including completed intermediates.
+  for (const task of ancestors) {
+    for (const dep of task.dependsOn ?? []) {
+      if (dep === id) return true;
+      const parent = byId.get(dep);
+      if (parent) ancestors.add(parent);
+    }
+  }
+  return false;
+}
+
 async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   const run = await getRun(a.runId);
   const t = getTask(run, a.taskId);
@@ -3097,24 +3142,32 @@ async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   if (run.requireAcceptance && !reportOnly(t) && !t.files.length && !a.files) throw new Error("Declare files for this writer on retry");
   if (switched) await probeEngine(nextEngine);
   const quotaNote = await preflight(run.quotaPolicy, nextEngine, model ?? pendingPanelSettings(run, t)?.model ?? t.model);
-  if (run.tasks.some((x) => x.dependsOn?.includes(t.id) && ACTIVE.has(x.state))) {
+  const resetPatch = provider && t.cloud?.delivery === "patch" && t.changed?.length && !a.refreshInputs;
+  if (resetPatch && (await G.isDirty(t.worktree) || await G.headSha(t.worktree) !== t.headSha)) {
+    throw new Error("Cloud task has local edits. Preserve them and use a new task.");
+  }
+  if (hasActiveDownstream(run, t.id)) {
     throw new Error("Wait for active downstream tasks before retrying " + t.id);
   }
   if (run.maxTokens && schedule(run).usedTokens >= run.maxTokens) {
     throw new Error("maxTokens reached. Increase the run budget in a new dispatch wave before retry.");
   }
-  // Explicit retry parameters override an earlier panel selection for the same fields.
-  if (provider && t.cloud?.delivery === "patch" && t.changed?.length && !a.refreshInputs) {
-    if (await G.isDirty(t.worktree) || await G.headSha(t.worktree) !== t.headSha) {
-      throw new Error("Cloud task has local edits. Preserve them and use a new task.");
-    }
+  guard?.();
+  if (resetPatch) {
     const branch = "dsh/" + run.id + "/_refresh-" + t.id + "-" + crypto.randomUUID().slice(0, 8);
-    await G.git(t.worktree, ["switch", "-c", branch, t.baseSha]);
-    t.branch = branch;
+    // A sibling finishing during the switch could launch a descendant on the old inputs.
+    switchingBranches.add(run);
+    try {
+      await G.git(t.worktree, ["switch", "-c", branch, t.baseSha]);
+      t.branch = branch;
+    } finally {
+      switchingBranches.delete(run);
+      if (t.branch !== branch) pump(); // On success the retry below pumps after requeueing.
+    }
     t.headSha = t.patchFile = t.diffStat = undefined;
     t.changed = t.outOfScope = undefined;
   }
-  guard?.();
+  // Explicit retry parameters override an earlier panel selection for the same fields.
   const panelChanged = t.conversation ? false : applyPanelSettings(run, t);
   const sandboxChanged = a.sandbox !== undefined && (a.sandbox as SandboxSetting) !== t.sandbox;
   t.refreshInputs = !!a.refreshInputs;

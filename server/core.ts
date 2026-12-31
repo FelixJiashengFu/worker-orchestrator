@@ -33,11 +33,13 @@ export interface Policy {
   requireReview?: boolean;
   strictScope?: boolean;
 }
+export const MAX_TASK_WEIGHT = 1_000_000;
 export interface Assignment {
   risks?: string[];
   role?: "implement" | "research" | "review" | "synthesize";
   dependsOn?: string[];
   priority?: number;
+  weight?: number;
 }
 export interface Pin {
   id: string;
@@ -57,6 +59,13 @@ export interface Plan {
   start: string[];
   waves: string[][];
   criticalPath: string[];
+  remainingPath: string[];
+  remainingWeight: number;
+  timeline?: {
+    makespan: number;
+    peakParallel: number;
+    tasks: { id: string; start: number; end: number; active?: boolean }[];
+  };
   usedTokens: number;
   warnings: string[];
   waiting: { id: string; reason: string }[];

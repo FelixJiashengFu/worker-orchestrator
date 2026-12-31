@@ -1,0 +1,30 @@
+{
+  "timeline": true,
+  "maxParallel": 2,
+  "engineLimits": { "codex": 1, "muse": 1 },
+  "requireReview": true,
+  "tasks": [
+    {
+      "id": "spec", "engine": "codex", "model": "", "role": "research", "weight": 2,
+      "prompt": "Check the CSV reader's field ordering and list the compatibility rules."
+    },
+    {
+      "id": "bench", "engine": "codex", "model": "", "role": "research", "weight": 6,
+      "prompt": "Measure the current CSV reader on existing fixtures. Return the command and timings."
+    },
+    {
+      "id": "edit", "engine": "muse", "model": "muse-ember-1.1", "weight": 2,
+      "dependsOn": ["spec"], "files": ["src/csv.rs", "tests/csv.rs"],
+      "prompt": "Preserve field ordering in the CSV reader and add a regression test."
+    },
+    {
+      "id": "review", "engine": "codex", "model": "", "role": "review",
+      "dependsOn": ["edit"],
+      "prompt": "Check the actual diff and verify that other inputs keep their existing ordering."
+    },
+    {
+      "id": "docs", "engine": "muse", "model": "muse-ember-1.1", "role": "research",
+      "prompt": "Find examples of field ordering in the current documentation."
+    }
+  ]
+}
