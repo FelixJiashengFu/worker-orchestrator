@@ -43,6 +43,8 @@ def validate(path, launch):
             deno,
             engine,
             base / "server/worker_orchestrator.wasm",
+            base / "Schedule-Lab.html",
+            base / "examples/weighted-plan.json",
             base / "server/assistant/core.ts",
             base / "server/mobile/rtc.js",
             base / "server/ocr-data/eng.traineddata",

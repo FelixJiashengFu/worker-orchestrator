@@ -217,7 +217,7 @@ export async function findSources(
             credentials: "omit",
             headers: {
               Accept: "application/json",
-              "User-Agent": "Worker-Orchestrator/0.16 (public metadata)",
+              "User-Agent": "Worker-Orchestrator/0.20 (public metadata)",
             },
           });
           received = true;

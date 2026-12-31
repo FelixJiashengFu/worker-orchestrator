@@ -2657,6 +2657,19 @@ export async function studyArchive(runId: string, head: string) {
   });
 }
 
+// Keep the live task identities used by waiters, but publish no changes or
+// cursor resets until the entire replacement queue has reached run.json.
+function commitRequeue(run: Run, changes: Map<Task, Task>) {
+  const staged = { ...run, owner: Deno.pid, tasks: run.tasks.map((t) => changes.get(t) ?? t) };
+  save(staged, "dispatch");
+  run.owner = staged.owner;
+  run.retrospective = staged.retrospective;
+  for (const [task, next] of changes) {
+    Object.assign(task, next);
+    readers.delete(task);
+  }
+}
+
 // Retry is intentionally separate. Only previously unstarted tasks may be
 // requeued together, after the coordinator explicitly addresses the failure.
 export async function resumeStudy(runId: string, confirm: boolean) {
@@ -2674,19 +2687,11 @@ export async function resumeStudy(runId: string, confirm: boolean) {
       throw new Error("Repair failed or stale stages with retry and wait for them before resuming untouched stages.");
     }
     if (run.maxTokens && schedulingSummary(run).usedTokens >= run.maxTokens) throw new Error("Study token budget exhausted.");
-    for (const t of pending) {
-      t.state = "queued";
-      t.queuedAt = Date.now();
-      t.finishedAt =
-        t.error =
-        t.cancelRequested =
-        t.waitingFor =
-          undefined;
-      t.seen = false;
-      readers.delete(t);
-    }
-    run.owner = Deno.pid;
-    save(run, true);
+    const queuedAt = Date.now();
+    commitRequeue(run, new Map(pending.map((t) => [t, {
+      ...t, state: "queued", queuedAt, seen: false,
+      finishedAt: undefined, error: undefined, cancelRequested: undefined, waitingFor: undefined,
+    }])));
     pump();
     return { runId, queued: pending.map((t) => t.id) };
   });
@@ -3185,9 +3190,28 @@ function hasActiveDownstream(run: Run, id: string): boolean {
   return false;
 }
 
+// A failed write must not leave the checkout on a different branch. If someone
+// edited it during the switch, preserve their work and report both failures.
+async function restoreCloudCheckout(previous: Task, staged: Task, error: unknown): Promise<never> {
+  const wt = staged.worktree;
+  try {
+    if ((await G.git(wt, ["branch", "--show-current"])).stdout.trim() !== staged.branch ||
+      await G.headSha(wt) !== staged.baseSha || await G.isDirty(wt) ||
+      await G.resolveCommit(wt, "refs/heads/" + previous.branch) !== previous.headSha) {
+      throw new Error("Checkout changed");
+    }
+    await G.git(wt, ["switch", "--no-guess", "--no-overwrite-ignore", previous.branch]);
+  } catch (restoreError) {
+    throw new Error(`${(error as Error).message} Could not safely restore ${previous.branch}. Inspect ${wt} before retrying.`,
+      { cause: restoreError });
+  }
+  throw error;
+}
+
 async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   const run = await getRun(a.runId);
-  const t = getTask(run, a.taskId);
+  const current = getTask(run, a.taskId);
+  const t = { ...current };
   if (run.cleaned) throw new Error("This run was cleaned up.");
   if (t.conversation && (a.sandbox === "off" || a.engine || a.model || a.effort || a.files)) {
     throw new Error("Use a new conversation to change worker settings.");
@@ -3234,8 +3258,9 @@ async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   if (switched) await probeEngine(nextEngine);
   const quotaNote = await preflight(run.quotaPolicy, nextEngine, model ?? pendingPanelSettings(run, t)?.model ?? t.model);
   const resetPatch = provider && t.cloud?.delivery === "patch" && t.changed?.length && !a.refreshInputs;
-  if (resetPatch && (await G.isDirty(t.worktree) || await G.headSha(t.worktree) !== t.headSha)) {
-    throw new Error("Cloud task has local edits. Preserve them and use a new task.");
+  if (resetPatch && (await G.isDirty(t.worktree) || await G.headSha(t.worktree) !== t.headSha ||
+    (await G.git(t.worktree, ["branch", "--show-current"])).stdout.trim() !== t.branch)) {
+    throw new Error("Cloud task has local edits or a different branch. Preserve them and use a new task.");
   }
   if (hasActiveDownstream(run, t.id)) {
     throw new Error("Wait for active downstream tasks before retrying " + t.id);
@@ -3245,16 +3270,7 @@ async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   }
   guard?.();
   if (resetPatch) {
-    const branch = "dsh/" + run.id + "/_refresh-" + t.id + "-" + crypto.randomUUID().slice(0, 8);
-    // A sibling finishing during the switch could launch a descendant on the old inputs.
-    switchingBranches.add(run);
-    try {
-      await G.git(t.worktree, ["switch", "-c", branch, t.baseSha]);
-      t.branch = branch;
-    } finally {
-      switchingBranches.delete(run);
-      if (t.branch !== branch) pump(); // On success the retry below pumps after requeueing.
-    }
+    t.branch = "dsh/" + run.id + "/_refresh-" + t.id + "-" + crypto.randomUUID().slice(0, 8);
     t.headSha = t.patchFile = t.diffStat = undefined;
     t.changed = t.outOfScope = undefined;
   }
@@ -3288,14 +3304,29 @@ async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   if (a.sandbox !== undefined) t.sandbox = a.sandbox as SandboxSetting;
   if (a.timeoutMin) t.timeoutMin = a.timeoutMin;
   t.state = "queued";
-  readers.delete(t);
   t.error = undefined;
   t.verifyResult = undefined;
   t.seen = false;
   t.cancelRequested = false;
-  run.owner = Deno.pid;
-  save(run, true);
-  pump();
+  const changes = new Map([[current, t]]);
+  if (resetPatch) {
+    // Do not launch descendants against a checkout being switched or restored.
+    switchingBranches.add(run);
+    try {
+      await G.git(t.worktree, ["switch", "--no-overwrite-ignore", "-c", t.branch, t.baseSha]);
+      try {
+        commitRequeue(run, changes);
+      } catch (error) {
+        await restoreCloudCheckout(current, t, error);
+      }
+    } finally {
+      switchingBranches.delete(run);
+      pump();
+    }
+  } else {
+    commitRequeue(run, changes);
+    pump();
+  }
   return (quotaNote ? "Warning: " + quotaNote + "\n" : "") +
     `Task ${t.id} queued again (${fresh ? "fresh session" : `resuming session ${t.sessionId}`}).\n\n${statusText(run)}`;
 }

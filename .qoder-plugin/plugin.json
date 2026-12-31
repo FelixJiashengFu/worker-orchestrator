@@ -1,7 +1,7 @@
 {
   "name": "deepseek-harness",
   "displayName": "Worker Orchestrator",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Plan, dispatch and review parallel coding tasks in isolated Git worktrees from Qoder.",
   "author": { "name": "Jiasheng Fu" },
   "repository": "https://github.com/FelixJiashengFu/worker-orchestrator",

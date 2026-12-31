@@ -1,4 +1,4 @@
-# v0.19.0 功能和验证范围
+# v0.20.0 功能和验证范围
 
 Worker Orchestrator 自己实现会话、模型协议、知识检索、工具授权、桌面和手机界面。应用不调用 Alma 的程序、服务或数据库。普通项目不需要 herdr 或 Git。要查看已有的 herdr 终端，需要本机运行 herdr-core。要调用外部模型或工人，需要自己的端点、账号或可执行程序。
 
@@ -21,7 +21,8 @@ Worker Orchestrator 自己实现会话、模型协议、知识检索、工具授
 ## 如何复验
 
 - `deno task check`、`deno task lint` 与 `deno task test` 覆盖后端、权限、模型协议、项目、工作树、归档与移动端配对。协议测试使用本地模型服务夹具。
+- `deno task schedule:lab` 生成离线调度实验台。可使用[加权任务示例](../examples/weighted-plan.json)比较两种排队策略，预演耗时按相对工作量计算。浏览器回归命令为 `deno task test:schedule-ui`。
 - `deno task test:assistant-ui` 与 `deno task test:inbox-ui` 覆盖两种工作模式、对话和项目、窄屏、键盘、交互产物、嵌入面板及两台电脑的配对流程。可运行 [Playwright 与无障碍检查](../panel-ui/README.md#assistant-projects-and-mobile)。截图使用合成内容。屏幕传输测试使用测试画布。
-- [桌面打包验证](desktop.md#构建与验证)区分压缩包完整性、进程启动和真实推理。Mac ARM64 上验证了 Qwen3 0.6B 与 4B 的项目知识问答、停止进程、网页阅读和系统文字提取。其他平台的进程检查不代表逐一测试了相同硬件上的模型速度、GPU 与 OCR。
+- [桌面打包验证](desktop.md#构建与验证)区分压缩包完整性、进程启动和真实推理。v0.19.0 发布时在 Mac ARM64 上验证了 Qwen3 0.6B 与 4B 的项目知识问答、停止进程、网页阅读和系统文字提取。其他平台的进程检查不代表逐一测试了相同硬件上的模型速度、GPU 与 OCR。
 - [移动构建](../.github/workflows/mobile.yml)在 Android 和 iOS 模拟器启动客户端并检查 WebRTC。桌面与手机页面间的配对、消息、画面和撤销使用独立浏览器页面测试。真实手机、蜂窝跨网及不同运营商的 TURN 环境尚未实测。
-- [持续集成](https://github.com/FelixJiashengFu/worker-orchestrator/actions)记录每个提交的具体环境。安装前核对[正式发布页](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.19.0)的构建文件和 SHA-256 清单。
+- [持续集成](https://github.com/FelixJiashengFu/worker-orchestrator/actions)记录每个提交的具体环境。安装前核对[正式发布页](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.20.0)的构建文件和 SHA-256 清单。

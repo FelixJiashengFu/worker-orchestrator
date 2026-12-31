@@ -135,6 +135,14 @@ export function explainTask(t: Task, engine: string, now = Date.now()): Advice |
           ["the run's token budget is spent", "raise maxTokens in a new dispatch wave, then retry"],
         );
       }
+      const stale = /^Dependency ([A-Za-z0-9_-]+) is stale\./.exec(error)?.[1];
+      if (stale) {
+        return say(
+          "stale",
+          [`${stale} 使用的上游结果已过期，本任务尚未启动`, `先查看过期清单，按依赖顺序刷新到 ${stale}，再重试本任务。`],
+          [`never started because ${stale} used outdated inputs`, `inspect insights.schedule.stale, refresh through ${stale} in dependency order, then retry this task`],
+        );
+      }
       const parent = /^Dependency (\S+) /.exec(error)?.[1];
       return say(
         "blocked",
