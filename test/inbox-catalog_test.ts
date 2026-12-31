@@ -116,9 +116,17 @@ Deno.test(
     const good = putCard(root, repo, { ...base, title: "安全", text: "多行\n内容", tags: ["记忆"] });
     const dir = join(root, "inbox-cards"), stem = createHash("sha256").update(repo).digest("hex");
     const file = join(dir, stem + ".json");
-    assert.equal(Deno.statSync(dir).mode! & 0o777, 0o700);
-    assert.equal(Deno.statSync(file).mode! & 0o777, 0o600);
-    assert.equal(Deno.statSync(join(dir, stem + ".lock")).mode! & 0o777, 0o600);
+    const directory = Deno.lstatSync(dir);
+    const data = Deno.lstatSync(file);
+    const lock = Deno.lstatSync(join(dir, stem + ".lock"));
+    assert.ok(directory.isDirectory);
+    assert.ok(data.isFile);
+    assert.ok(lock.isFile);
+    if (Deno.build.os !== "windows") {
+      assert.equal(directory.mode! & 0o777, 0o700);
+      assert.equal(data.mode! & 0o777, 0o600);
+      assert.equal(lock.mode! & 0o777, 0o600);
+    }
     assert.ok(!Deno.readTextFileSync(file).includes(root));
     Deno.writeTextFileSync(file, "{broken");
     const before = Deno.readTextFileSync(file);
