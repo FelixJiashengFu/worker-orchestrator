@@ -319,6 +319,9 @@ try {
   await acceptConnection(p.locator('.desk-pair-card').first(), '工作电脑', true);
   await phone.locator('#list button').filter({ hasText: '样品 A 的复核清单' }).first().click();
   await phone.locator('#messages article.assistant').first().waitFor();
+  await phone.locator('#messages article.assistant math').first().waitFor();
+  assert.match(await phone.locator('#messages article.assistant h4').first().innerText(), /复核清单/);
+  assert.equal(await phone.locator('#messages strong').filter({ hasText: '400 MHz' }).count(), 1);
   await check(phone, 'phone');
   await snap(phone, 'assistant-phone');
   await phone.locator('#text').fill('收到。');
@@ -346,6 +349,9 @@ try {
   await phone.setViewportSize({ width: 390, height: 844 });
   await phone.goto(pathToFileURL(path).href);
   await manual(p, '主电脑', true);
+  await phone.locator('#list button').filter({ hasText: '样品 A 的复核清单' }).first().click();
+  await phone.locator('#messages article.assistant math').first().waitFor();
+  await by(phone, '‹ 返回动态').click();
   await by(phone, '新建对话').click();
   await phone.locator('#photo').setInputFiles(resolve('server/mobile/icon-192.png'));
   await phone.locator('#thumbnail').waitFor();

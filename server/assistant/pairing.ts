@@ -8,6 +8,8 @@ const pending = new Map<string, Invitation>();
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/mobile.js", ["mobile.js", "text/javascript; charset=utf-8"]],
+  ["/rich-text.js", ["../panel-assets/rich-text.js", "text/javascript; charset=utf-8"]],
+  ["/format.js", ["../inbox/format.js", "text/javascript; charset=utf-8"]],
   ["/rtc.js", ["rtc.js", "text/javascript; charset=utf-8"]],
   ["/mobile.css", ["mobile.css", "text/css; charset=utf-8"]],
   ["/manifest.webmanifest", ["manifest.webmanifest", "application/manifest+json"]],

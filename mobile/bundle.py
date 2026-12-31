@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import zipfile
+from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,7 +22,21 @@ def csp_hash(content):
 
 def html():
     page = (SOURCE / "index.html").read_text()
-    script = "\n".join((SOURCE / name).read_text() for name in ["rtc.js", "mobile.js"])
+    parts = ["../panel-assets/rich-text.js", "../inbox/format.js", "rtc.js", "mobile.js"]
+    script = "\n;\n".join((SOURCE / name).read_text() for name in parts)
+    script = script.replace("</script", "<\\/script").replace("<!--", "<\\!--")
+    notices = [ROOT / "LICENSE", ROOT / "server/ocr-data/LICENSE"]
+    notices.extend(
+        ROOT / "server/panel-assets" / n
+        for n in ("katex-LICENSE.txt", "mhchem-NOTICE.txt", "highlight-LICENSE.txt")
+    )
+    licenses = escape("\n\n".join(p.read_text() for p in notices))
+    page = page.replace(
+        "</main>",
+        '<details class="notices"><summary>开放源代码许可</summary><pre>'
+        + licenses
+        + "</pre></details></main>",
+    )
     if "</script" in script.lower():
         raise ValueError("Invalid mobile script")
     css = (SOURCE / "mobile.css").read_text()
@@ -36,7 +51,8 @@ def html():
     page = re.sub('<link rel="(?:manifest|icon|apple-touch-icon)"[^>]*>', "", page)
     page = page.replace('<link rel="stylesheet" href="/mobile.css">', "<style>" + css + "</style>")
     page = page.replace(
-        '<script src="/rtc.js"></script><script src="/mobile.js"></script>', "<script>" + script + "</script>"
+        '<script src="/rich-text.js"></script><script src="/format.js"></script><script src="/rtc.js"></script><script src="/mobile.js"></script>',
+        "<script>" + script + "</script>",
     )
     page = page.replace("或本服务的邀请链接", "并把应答送回电脑")
     page = page.replace(

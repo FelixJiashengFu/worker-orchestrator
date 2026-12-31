@@ -70,3 +70,22 @@ details{padding:14px 0}
 #web-copy{white-space:pre-wrap;max-height:54vh;overflow:auto}
 #web-links{max-height:40vh;overflow:auto}
 #web-links button{display:flex;flex-direction:column;width:100%;margin-bottom:6px;align-items:start;overflow-wrap:anywhere;text-align:left}
+article>.desk-rich{white-space:normal;line-height:1.82;letter-spacing:.005em}
+.desk-rich p,.desk-rich ul,.desk-rich ol{color:var(--ink);font-size:inherit;margin:12px 0}
+.desk-rich h4{font:600 18px/1.45 system-ui,sans-serif;margin:8px 0 12px}
+.desk-rich ol,.desk-rich ul{padding-inline-start:23px}
+.desk-rich li{margin-bottom:8px}
+.desk-rich blockquote{padding:4px 12px;margin:8px 0;border-left:3px solid var(--accent)}
+.desk-rich code{background:var(--tint);font:14px/1.65 ui-monospace,monospace}
+.desk-rich pre{margin:0;white-space:pre}
+.desk-code{background:var(--tint);border-radius:10px;overflow:hidden}
+.desk-code>div{display:flex;align-items:center;justify-content:space-between;padding:6px 12px;font:13px/1.5 system-ui;border-bottom:1px solid var(--line)}
+.desk-code button{min-height:34px}
+.desk-rich .hljs-string,.desk-rich .hljs-keyword{color:var(--accent)}
+.desk-static,.desk-math-block{overflow:auto;max-width:100%;margin:12px 0}
+.desk-math-block{padding:8px 0;text-align:center}
+.desk-static table{border-collapse:collapse;font:14px/1.6 system-ui}
+.desk-static td,.desk-static th{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;min-width:90px}
+.source-link{font:inherit;padding:0;border:0;min-height:0;color:var(--accent);background:none;text-decoration:underline}
+.notices{margin-top:24px;border-top:1px solid var(--line)}
+.notices summary,.notices pre{font-size:12px}

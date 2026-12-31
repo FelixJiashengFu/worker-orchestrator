@@ -2,9 +2,9 @@ name: Mobile clients
 
 on:
   push:
-    paths: ['mobile/**', 'server/mobile/**', 'package.json', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'server/mobile/**', 'server/inbox/format.js', 'server/panel-assets/rich-text.js', 'package.json', '.github/workflows/mobile.yml']
   pull_request:
-    paths: ['mobile/**', 'server/mobile/**', 'package.json', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'server/mobile/**', 'server/inbox/format.js', 'server/panel-assets/rich-text.js', 'package.json', '.github/workflows/mobile.yml']
 
 permissions:
   contents: read

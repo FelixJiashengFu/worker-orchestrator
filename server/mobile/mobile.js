@@ -58,6 +58,8 @@ function clearDetails() {
   for (const id of ['title', 'target', 'body']) $(id).textContent = '';
   $('text').value = '';
   $('confirm').close();
+  $('copy-fallback').close();
+  $('copy-text').value = '';
   show('detail', false);
   show('compose', false);
   show('route', false);
@@ -189,6 +191,21 @@ function openThread(d, id, title, kind) {
   render();
   globalThis.scrollTo(0, 0);
 }
+async function copyCode(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    note('已复制。');
+  } catch {
+    const field = $('copy-text');
+    field.value = value;
+    $('copy-fallback').showModal();
+    field.select();
+  }
+}
+$('copy-end').onclick = () => $('copy-fallback').close();
+$('copy-fallback').onclose = () => {
+  $('copy-text').value = '';
+};
 function details(d, m) {
   if (d !== selected || m.id !== current) return;
   note(d.label + ' · ' + (m.busy ? '正在生成…' : d.reply ? '可核对后回复' : '可查看正文'));
@@ -199,8 +216,18 @@ function details(d, m) {
     const bubble = node('article');
     bubble.className = msg.role;
     if (msg.role !== 'user') bubble.append(node('small', [msg.author, msg.status].filter(Boolean).join(' · ')));
-    const parts = msg.text.split(/\x60\x60\x60[^\n]*\n([\s\S]*?)\x60\x60\x60/g);
-    for (const [i, t] of parts.entries()) if (t) bubble.append(node(i % 2 ? 'pre' : 'div', t));
+    if (msg.role === 'user') bubble.append(node('div', msg.text));
+    else {
+      const body = _deskFormat.markdown(msg.text, copyCode);
+      for (const link of body.querySelectorAll('a')) {
+        const show = node('button', link.textContent);
+        show.className = 'source-link';
+        show.title = link.href;
+        show.onclick = () => copyCode(link.href);
+        link.replaceWith(show);
+      }
+      bubble.append(body);
+    }
     area.append(bubble);
   }
   show('compose', m.canReply && d.reply);
