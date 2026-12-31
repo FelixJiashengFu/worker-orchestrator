@@ -2,7 +2,24 @@
 
 [中文使用指南](../docs/reference.md#工人面板) · [Worker Orchestrator](../README.en.md#worker-panel) · [0.11.0 panel screenshot](../docs/images/acceptance-panel.png)
 
-The panel shows local runs, worker settings and evidence for the selected integration commit. Deno serves the page and the checked-in browser assets. Node is only needed when building or verifying the React components.
+The panel shows local runs, worker settings and evidence for the selected integration commit. Deno serves the page and the checked-in browser assets. Node is needed for frontend builds and the Playwright tests. End users run the checked-in assets offline.
+
+## Assistant, projects and mobile
+
+Edit the plain browser modules under [server/inbox](../server/inbox/) and the phone client under [server/mobile](../server/mobile/). The assistant is mounted inside the same trusted panel as the worker inbox. Direct channel actions use [the assistant router](../server/assistant/core.ts). For project context, start with [project-context.ts](../server/project-context.ts).
+
+The Vite build also bundles the [offline equation and code renderer](src/rich-text.ts). KaTeX produces MathML, with mhchem for chemical formulae. A separate [copy step](scripts/terminal.mjs) ships xterm.js for the optional local terminal observer. The observer loads only in a standalone window. Keep the upstream licenses alongside the resulting files.
+
+To exercise both modes, run the following from the repository root with Chrome installed. These tests create isolated storage, a temporary Git repository and a model fixture on loopback. The video path uses a generated canvas.
+
+```sh
+npm ci --prefix test/browser --ignore-scripts
+export NODE_PATH="$PWD/test/browser/node_modules" WO_A11Y=1
+deno task test:assistant-ui
+deno task test:inbox-ui
+```
+
+Set `WO_OCR=1` when an OCR engine is available. Pass an optional directory argument to either command for screenshots. Never commit test data directories or control URLs.
 
 ## Where to make a change
 
