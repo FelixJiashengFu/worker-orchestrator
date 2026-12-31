@@ -277,15 +277,19 @@ function selected(){
   return all.find(t=>t.ref===state.focus)||all.at(-1);
 }
 async function choose(ref,mark=true){
-  stashDraft();
   const version=++state.version;
   const detail=await request('thread',{ref});
   if(version!==state.version||!desk.open)return;
   const row=detail.row;
+  const profile=await request('profile',{repo:row.repo}).catch(()=>null);
+  if(version!==state.version||!desk.open)return;
+  stashDraft();
+  state.profile=profile?.profile??null;
   state.anchorChanged=false;state.detail=detail;state.ref=row.selected;state.project=row.repo;state.tab='chat';
   state.historyDepth=0;memoryIds.clear();
   state.scope=[];state.focus=detail.turns.at(-1)?.tasks.some(t=>t.ref===ref)?ref:row.selected;
-  state.member=chooseMember(selected());state.mode=selected()?.canHandoff?'handoff':'reply';state.quote=null;state.profile=null;
+  const task=selected();
+  state.member=chooseMember(task);state.mode=task.canHandoff?'handoff':'reply';state.quote=null;
   input.value=drafts.get(row.key)??detail.prefs.draft??'';
   $('checkpoint').querySelector('input').checked=false;
   $('context').querySelector('input').checked=false;
@@ -294,11 +298,6 @@ async function choose(ref,mark=true){
   paintThread();
   if(state.list)renderList(state.list);
   if(mark&&row.unread&&document.hasFocus()) void writePrefs({readRevision:row.revision},false).catch(problem);
-  const profile=await request('profile',{repo:row.repo}).catch(()=>null);
-  if(version!==state.version)return;
-  state.profile=profile?.profile??null;
-  if(state.mode==='reply'&&!state.member.instructions)state.member=chooseMember(selected());
-  preserveControls(()=>{paintComposer();paintHead();inspector();});
 }
 async function writePrefs(patch,redraw=true){
   const detail=state.detail;
@@ -550,8 +549,8 @@ function defaultMember(){
   const preferred=['dsh-acp','dsh','codex'].map(id=>state.engines.find(e=>e.id===id)).find(Boolean)||state.engines[0];
   return {id:'worker',name:'工人',engine:preferred?.id||'',model:'',effort:'high',instructions:''};
 }
-function memberEditor(member,index=0,editable=false){
-  const id=member.id||'member'+(index+1);
+function memberEditor(member,index=0,editable=false,picker=null){
+  let id=member.id||'member'+(index+1);
   const nick=textbox(member.name||'工人'+(index+1),'不含空格的昵称',32);
   const list=state.engines.map(e=>[e.id,e.id]);
   if(member.engine&&!list.some(([key])=>key===member.engine))list.unshift([member.engine,member.engine+'（未安装）']);
@@ -571,14 +570,24 @@ function memberEditor(member,index=0,editable=false){
     el('div','model-row',field('模型',model),field('推理档位',effort)),field('角色指令（可选）',instruction));
   const read=()=>({id,name:nick.value.trim(),engine:engine.value,model:model.value.trim(),effort:effort.value,instructions:instruction.value.trim()});
   if(!editable&&state.profile?.members.length){
-    const presets=select([['','选择已保存的 Bot'],...state.profile.members.map(m=>[m.id,m.name+' · '+m.engine])],'');
-    presets.onchange=()=>{
-      const chosen=state.profile.members.find(m=>m.id===presets.value);
-      if(!chosen)return;
-      engine.value=chosen.engine;update();
+    const {members}=state.profile,repo=state.project;
+    const presets=select([['','选择已保存的 Bot'],...members.map(m=>[m.id,m.name+' · '+m.engine])],'');
+    const apply=chosen=>{
+      id=chosen.id;engine.value=chosen.engine;update();
       nick.value=chosen.name;model.value=chosen.model;effort.value=chosen.effort;instruction.value=chosen.instructions;
     };
-    box.prepend(field('工作区成员',presets));
+    presets.onchange=()=>apply(members.find(m=>m.id===presets.value)||member);
+    const saved=field('工作区成员',presets);
+    box.prepend(saved);
+    if(picker){
+      const sync=()=>{
+        saved.hidden=picker.path.value.trim()!==repo;
+        if(saved.hidden&&presets.value){presets.value='';apply(member);}
+      };
+      picker.wrapper.addEventListener('change',sync);
+      picker.path.addEventListener('input',sync);
+      sync();
+    }
   }
   return {box,read};
 }
@@ -642,6 +651,7 @@ async function openLibrary(repo){
     if(state.project===root){
       state.profile=data.profile;
       if(state.mode==='room'&&!data.profile.members.length)state.mode=state.detail?'reply':'ask';
+      if(state.mode==='reply'&&state.detail)state.member=chooseMember(selected());
       paintComposer();
     }
     await loadList();
@@ -654,11 +664,11 @@ function pickLibrary(){
     await openLibrary(picker.path.value.trim());return false;
   },'管理团队');
 }
-function newThread(){
-  const picker=workspaceInput(state.view==='store'?state.project:prefs.project||state.currentRepo||state.project||state.list?.projects[0]?.path);
+function newThread({repo}={}){
+  const picker=workspaceInput(repo||(state.view==='store'?state.project:prefs.project||state.currentRepo||state.project||state.list?.projects[0]?.path));
   const label=textbox('','根据第一条消息自动命名',100);
   const channel=select([['ask','单独提问'],['room','团队讨论']],'ask');
-  const m=memberEditor(defaultMember());
+  const m=memberEditor(defaultMember(),0,false,picker);
   channel.onchange=()=>{m.box.hidden=channel.value==='room';};
   const fresh=btn('创建空白工作区',()=>createSpace(), 'folder');
   modal('新建对话',[picker.wrapper,fresh,field('标题（可选）',label),field('方式',channel),m.box,note('继续后可编写消息。发送前会预览接收人、模型和提交。')],async()=>{
@@ -1241,8 +1251,8 @@ function createSpace(){
   const name=textbox('','工作区名称',64);
   modal('创建空白工作区',[field('名称',name),note('在本机调度器的 projects 目录中创建新的 Git 仓库，现有项目保持原样。不会启动模型。')],async()=>{
     const {repo}=await request('create',{name:name.value});
-    await loadList();prefs.project=repo;state.project=repo;
-    newThread();return false;
+    await loadList();prefs.project=repo;
+    newThread({repo});return false;
   },'创建并继续');
 }
 function pickStore(){
