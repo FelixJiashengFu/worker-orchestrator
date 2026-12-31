@@ -1,16 +1,28 @@
 # Worker Orchestrator
 
-[中文](README.md) · [Setup](#quick-start) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Tool reference](docs/reference.md#工具) · [v0.17.0](CHANGELOG.md)
+[中文](README.md) · [Download v0.17.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.17.0) · [Quick start](#quick-start) · [Hosts and workers](docs/hosts.md) · [Workflow](#workflow) · [Worker panel](#worker-panel) · [Research workbench](#research-workbench) · [Tools](docs/reference.md#工具)
 
-Worker Orchestrator coordinates coding and research in a local workbench. Start with a question, a paired dataset or an existing Git project. Local workers use separate worktrees and reviews are tied to specific revisions and attempts.
+**Coordinate several coding assistants from one conversation.** Ask Qoder to have DeepSeek Harness (DSH) investigate a bug, or use Codex to assign a patch to Step Code and a review to Antigravity. Each local worker gets a separate Git worktree. Inspect the diff and test results before applying changes to your checkout.
+
+In v0.17.0, **15 local assistants can both assign and receive work**. The assistant you start from is the host. The assistants it calls are workers.
 
 ## Quick start
 
-[Choose a host and a worker](docs/hosts.md) or run `deno task host --list` from this checkout. Step Code, Qoder and Antigravity can each dispatch tasks and run as workers. Use `deno task host stepfun --check` to generate local settings and verify the stdio server without calling a model. Preview the [Step Code edit and Antigravity review](examples/stepfun-plan.json) with `plan`.
+Install Git 2.38+ and [Deno 2](https://deno.com/). The release includes the Wasm module, so you can skip the Rust build. Choose one host, then install and sign in to the CLI for each worker you intend to run.
 
-For Qoder, run `qoder plugins install .` in this checkout and start a fresh session. Sign in with `qoder login` to run `qoder` or `qoder-acp` workers. Preview the [edit and review example](examples/qoder-plan.json) with `plan` before dispatching.
+| Host | How to connect | Worker `engine` IDs |
+|---|---|---|
+| [Codex](docs/installation.md#codex) | Use the marketplace commands below. | `codex` |
+| [Qoder](docs/installation.md#qoder) | Extract the [Qoder plugin](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-qoder-0.17.0.zip) and run `qoder plugins install .` inside the extracted folder. | `qoder`, `qoder-acp` |
+| [StepFun Step Code](docs/installation.md#step-code) | Import the [Step Code plugin ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-stepcode-0.17.0.zip) or generate the TOML configuration. | `stepfun`, `stepfun-acp` |
+| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | Add this repository in the desktop plugin manager or download the [DSH package](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/dsh-parallel-workers-0.17.0.tgz). | `dsh`, `dsh-acp` |
+| [Antigravity](docs/installation.md#antigravity) | In the plugin manager, install from the extracted full repository directory. | `antigravity`, `antigravity-acp` |
 
-For a new Codex installation, you need Git 2.38+, [Deno 2](https://deno.com/) and read access to this repository. The plugin includes the Wasm module. Run each command in PowerShell or Bash.
+[See all 15 integrations](docs/hosts.md), including Claude Code, OpenCode, Muse, Gemini, Kimi, ZCode, Cursor, Devin CLI, MiniMax Code and Grok. Choose one installation method per host to avoid registering `harness` twice.
+
+### Install or upgrade in Codex
+
+For a new installation, run these commands in PowerShell or Bash.
 
 ```sh
 codex plugin marketplace add FelixJiashengFu/worker-orchestrator
@@ -18,26 +30,34 @@ codex plugin add deepseek-harness@deepseek-harness
 codex mcp get harness
 ```
 
-[Upgrade an existing installation](docs/installation.md#更新与验收) · [Qoder](docs/installation.md#qoder) · [Claude Code](docs/installation.md#claude-code) · [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) · [Antigravity](docs/installation.md#antigravity) · [OpenCode](docs/installation.md#opencode)
+To upgrade, run `codex plugin marketplace upgrade deepseek-harness`, then check the server path with `codex mcp get harness`. If it still points to the previous version, follow the [upgrade guide](docs/installation.md#更新与验收). Start a new session to load the update.
 
-Open a new session in the plugin repository. Try the [offline plan](examples/csv-plan.json) before connecting a worker account. This step makes no model calls.
+### Check the connection and preview a task
 
-> Read examples/csv-plan.json and pass the JSON unchanged to the harness plan tool. Which tasks run in parallel? Which task needs both reports? What evidence is required before landing? Do not dispatch any workers.
+**Run an offline check.** Extract the [full repository ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-0.17.0.zip) and run these commands from the directory containing `deno.json`.
 
-## Research workbench
+```sh
+deno task host --list
+deno task host stepfun --check
+```
 
-Ask the plugin to open the research workbench without starting workers, or run `deno task studio --open` from the repository root. Use `deno task studio:window` for a window of its own, without tabs or an address bar. Keep the private loopback link to yourself. The interface is in Chinese. The [English guide](docs/research.en.md) maps the controls and includes tool examples.
+The first command lists hosts and worker IDs. The second prints a Step Code TOML configuration, starts a temporary MCP server and checks that the planner accepts all 25 local worker entries. Look for `routes: 25` and `edit` → `audit`. This check leaves client settings unchanged and makes no model calls. It does not verify account quotas.
 
-| Area | What you can do |
-|---|---|
-| Study design | Preview a proposal or up to three experimental rounds using papers, code and datasets. |
-| Mathematics | Work with problems, lemmas, independent reviewers and voting. Attach a specific proof to a study. Requires Node 22.19+ on 22.x or Node 24+. |
-| Paired analysis | Paste a table or import CSV/TSV, compare up to three candidates, and inspect individual changes. |
-| Runs and manuscripts | Check for missing or stale evidence and export the reviewed draft, measurements and local reproduction archive. |
+**Preview a task in your host.** Try this in a new session. The host may use model credits. The `plan` tool itself starts no workers.
 
-![The workbench compares six synthetic timing pairs. Five improved and one regressed.](docs/images/paired-workbench.png)
+> Use only the harness engines and plan tools. Check whether stepfun and antigravity-acp are available. Plan a task named edit for stepfun to append one sentence describing the project to README.md. Add an audit task for antigravity-acp that depends on edit. Show the order without dispatching workers or changing files.
 
-Run `deno task study:demo` to reproduce the three-second mean improvement in this [synthetic example](examples/paired.json). This comparison makes no model calls. [Mathematics](docs/mathematics.md) starts with zero member turns.
+Expect `edit` first, then `audit`. Compare the output with the [Step Code and Antigravity plan](examples/stepfun-plan.json) or try the [Qoder edit and review](examples/qoder-plan.json). To dispatch workers, use a Git repository with an initial commit and confirm access to the selected models.
+
+<details>
+<summary>What was tested in v0.17.0</summary>
+
+- Codex → Antigravity and Qoder → DSH ran live tasks in disposable repositories. Each worker read a random value and the host returned the matching result.
+- Qoder CLI edited a file, Qoder ACP reviewed the change in a separate worktree, and the test verified integration and application to the original checkout.
+- Step Code 0.3.1 ran against a local mock model for host tool calls, file edits and ACP responses. The live request returned `no active step plan subscription`. Check your account and model access if you see this message.
+- Configuration and planning checks covered all local entries. Live model tests covered selected pairings. See the [Windows and Ubuntu release checks](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/52861110248).
+
+</details>
 
 <a id="workflow-tree"></a>
 
@@ -115,6 +135,21 @@ This screenshot replays a local test fixture. The `fix` task passed on its third
 
 In a [real calibration run](docs/live-calibration.md), Codex and Muse fit the same synthetic absorbance data independently. The first Codex request failed, so the checker had to wait for a retry. Both estimates were 7.62755102 mg/L. A local Python program verified them against the exact fraction 1495/196 mg/L. The [54.3-second timeline](docs/images/calibration-timeline.svg) includes the retry gap.
 
+## Research workbench
+
+Ask the plugin to open the research workbench without starting workers, or run `deno task studio --open` from the repository root. Use `deno task studio:window` for a window of its own, without tabs or an address bar. Keep the private loopback link to yourself. The interface is in Chinese. The [English guide](docs/research.en.md) maps the controls and includes tool examples.
+
+| Area | What you can do |
+|---|---|
+| Study design | Preview a proposal or up to three experimental rounds using papers, code and datasets. |
+| Mathematics | Work with problems, lemmas, independent reviewers and voting. Attach a specific proof to a study. Requires Node 22.19+ on 22.x or Node 24+. |
+| Paired analysis | Paste a table or import CSV/TSV, compare up to three candidates, and inspect individual changes. |
+| Runs and manuscripts | Check for missing or stale evidence and export the reviewed draft, measurements and local reproduction archive. |
+
+![The workbench compares six synthetic timing pairs. Five improved and one regressed.](docs/images/paired-workbench.png)
+
+Run `deno task study:demo` to reproduce the three-second mean improvement in this [synthetic example](examples/paired.json). This comparison makes no model calls. [Mathematics](docs/mathematics.md) starts with zero member turns.
+
 ## Connections and development
 
 [15 local hosts](docs/hosts.md) share [23 core MCP tools](docs/reference.md#工具). Choose from [twelve local CLIs](docs/engines.md), [thirteen ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
@@ -145,4 +180,4 @@ The native `plan` command reports checks inferred from risk alone. The MCP plugi
 
 </details>
 
-[Connections](docs/bridge.en.md) · [Six skills](docs/skills.md) · [Troubleshooting](docs/reference.md#排查问题) · [Paired experiments](docs/experiments.md) · [Design references](docs/references.md) · [MIT license](LICENSE)
+[Connections](docs/bridge.en.md) · [Six skills](docs/skills.md) · [Troubleshooting](docs/reference.md#排查问题) · [Paired experiments](docs/experiments.md) · [Design references](docs/references.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

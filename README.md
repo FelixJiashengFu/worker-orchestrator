@@ -1,18 +1,28 @@
 # Worker Orchestrator
 
-[English](README.en.md) · [安装](#快速开始) · [工作流程](#工作流程) · [工人面板](#工人面板) · [工具手册](docs/reference.md) · [v0.17.0](CHANGELOG.md)
+[English](README.en.md) · [下载 v0.17.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.17.0) · [快速开始](#快速开始) · [主控与工人](docs/hosts.md) · [工作流程](#工作流程) · [工人面板](#工人面板) · [研究工作台](#研究工作台) · [工具手册](docs/reference.md#工具)
 
-**调度与工人**把编程协作、科研任务和数学研究放在同一个本机工作台里。你可以从一个问题、一张数据表或现有 Git 项目开始。工人在独立工作树里执行任务，复核结果与实际提交和尝试次数对应。
+**在一个对话里调度多个编程助手。** 例如，你可以在 Qoder 里让 DeepSeek Harness（DSH）排查问题，也可以在 Codex 里让 Step Code 写补丁、Antigravity 复核。每个本地工人使用独立的 Git 工作树，你可以先看差异和测试结果，再决定是否写回。
 
-[研究工作台](docs/research.md) · [数学研究](docs/mathematics.md) · [离线实验样例](examples/research-evidence.json) · [编程协作](#工作流程)
+v0.17.0 支持 **15 种本地助手双向协作**。发起任务的助手叫主控，接收任务的助手叫工人。同一个助手可以在不同任务中担任两种角色。
 
 ## 快速开始
 
-[主控与工人对照表](docs/hosts.md)列出 15 种本地接入方式。Step Code、Qoder 和 Antigravity 均可发起任务，也能接收其他主控派发的任务。先在仓库根目录运行 `deno task host --list`。运行 `deno task host stepfun --check` 可生成 Step Code 配置，并在本地预演，不调用模型。
+准备 Git 2.38+ 和 [Deno 2](https://deno.com/)。发布包已包含 Wasm，无需安装 Rust。先选一个主控，再为实际接收任务的工人安装并登录相应的 CLI。
 
-[Step Code 安装说明](docs/installation.md#step-code) · [Step Code 写入、Antigravity 复核样例](examples/stepfun-plan.json)
+| 在哪里发起任务 | 如何接入主控 | 作为工人时的 `engine` |
+|---|---|---|
+| [Codex](docs/installation.md#codex) | 使用下方插件市场命令 | `codex` |
+| [Qoder](docs/installation.md#qoder) | 解压 [Qoder 插件](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-qoder-0.17.0.zip)，在解压目录运行 `qoder plugins install .` | `qoder`、`qoder-acp` |
+| [StepFun Step Code](docs/installation.md#step-code) | 导入 [Step Code 插件 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-stepcode-0.17.0.zip)，或生成 TOML 配置 | `stepfun`、`stepfun-acp` |
+| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | 在桌面版插件页添加本仓库，或下载 [DSH 插件包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/dsh-parallel-workers-0.17.0.tgz) | `dsh`、`dsh-acp` |
+| [Antigravity](docs/installation.md#antigravity) | 在插件页选择从本地目录安装，指向解压后的完整仓库 | `antigravity`、`antigravity-acp` |
 
-首次在 Codex 安装，准备好 Git 2.38+、[Deno 2](https://deno.com/) 和本仓库的读取权限。插件已包含 Wasm，无需安装 Rust。在 PowerShell 或 Bash 中逐行执行。
+[查看全部 15 种接入方式](docs/hosts.md)，包括 Claude Code、OpenCode、Muse、Gemini、Kimi、ZCode、Cursor、Devin CLI、MiniMax Code 和 Grok。每个主控只需选一种接入方式，避免重复注册 `harness`。
+
+### 在 Codex 中安装或升级
+
+首次安装时在 PowerShell 或 Bash 中逐行执行。
 
 ```sh
 codex plugin marketplace add FelixJiashengFu/worker-orchestrator
@@ -20,35 +30,32 @@ codex plugin add deepseek-harness@deepseek-harness
 codex mcp get harness
 ```
 
-[升级已有插件](docs/installation.md#更新与验收) · [Qoder](docs/installation.md#qoder) · [Claude Code](docs/installation.md#claude-code) · [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) · [Antigravity](docs/installation.md#antigravity) · [OpenCode](docs/installation.md#opencode)
+已安装的用户运行 `codex plugin marketplace upgrade deepseek-harness`，再用 `codex mcp get harness` 核对服务路径。若仍显示旧版本，参见[升级与验收](docs/installation.md#更新与验收)。新开会话后使用新版。
 
-在 Qoder 中当主控，可从仓库根目录运行 `qoder plugins install .`，然后新开会话。要让 Qoder 当工人，先运行 `qoder login`，再选择 `qoder` 或 `qoder-acp`。[写入与复核示例](examples/qoder-plan.json)可以交给 `plan` 离线预演。
+### 先检查连接，再预演任务
 
-在插件仓库打开一个新会话，先试一次[离线预演](examples/csv-plan.json)。这一步无需登录工人账号，也不会调用模型。
+**在终端离线检查。** 解压[完整仓库 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-0.17.0.zip)，在包含 `deno.json` 的根目录运行以下命令。
 
-> 读取 examples/csv-plan.json，把原始 JSON 交给 harness 的 plan。告诉我哪些任务并行、谁要等两份报告，以及写回前需要哪些证据。不要派工。
+```sh
+deno task host --list
+deno task host stepfun --check
+```
 
-## 研究工作台
+第一条列出主控和工人标识。第二条输出 Step Code 的 TOML 配置，启动临时 MCP 服务并检查全部 25 个本地工人入口能否排入计划。预期看到 `routes: 25` 和 `edit` → `audit`。这一步不修改客户端设置、不调用模型，也不检查账号额度。
 
-向已加载插件的助手说「打开研究工作台，不启动模型」。也可以在仓库根目录运行 `deno task studio --open`。不喜欢浏览器标签页，可以说「用独立窗口打开研究工作台」，或运行 `deno task studio:window`。链接可以控制派工，请勿分享。数学功能另需 Node.js 22.19+（22.x）或 24+。
+**在主控里预演。** 新开会话，试着发出下面的请求。主控可能使用模型额度，`plan` 本身不会启动工人。
 
-| 页面 | 可以直接做的事 |
-|---|---|
-| 研究设计 | 输入问题或已有假设，选择文献、代码和数据，预览开题或 1–3 轮实验 |
-| 数学研究 | 管理题库、引理和证明，查看独立复核和投票记录，把指定成果加入研究资料 |
-| 数据分析 | 从 Excel 粘贴配对观测，比较最多三个方案，查看每个样本的变化 |
-| 运行与稿件 | 检查缺失或过期的证据，导出稿件、数据和本机项目的复现包 |
+> 只调用 harness 的 engines 和 plan。先检查 stepfun 和 antigravity-acp 是否可用，再安排 stepfun 为 README.md 追加一句项目介绍，任务名为 edit。把复核任务 audit 交给 antigravity-acp，设置它依赖 edit。列出执行顺序，不要派工或修改文件。
 
-![研究工作台用六组模拟数据比较耗时。五组变快，一组变慢，平均改善三秒。](docs/images/paired-workbench.png)
-
-图中是[六组模拟记录](examples/paired.json)。运行 `deno task study:demo` 可在本机复算。数学项目从零个成员回合开始。公开检索、授权成员回合和启动编程工人各自独立。
+预期先执行 `edit`，再执行 `audit`。可对照[这份计划](examples/stepfun-plan.json)，或换用 [Qoder 写入和复核](examples/qoder-plan.json)。实际派工还需要一个已有初始提交的 Git 项目，以及对应服务商的模型权限。
 
 <details>
-<summary>查看数学研究的六种模式</summary>
+<summary>v0.17.0 实测范围与账号要求</summary>
 
-![数学研究界面。已填写奇数求和的证明示例，当前选择 V3 证明与引理。](docs/images/math-workbench.png)
-
-在「数据分析」中选择「数学复算」，或从已复核稿件选择「数学复核」。检查问题后再建课题。计算结果、成员共识和形式证明需要分别判断。
+- Codex → Antigravity、Qoder → DSH 均在临时仓库中完成了真实派工。工人读取随机值，主控收到的结果与文件内容一致。
+- Qoder CLI 修改文件后，Qoder ACP 在独立工作树复核，随后验证了集成和写回。
+- Step Code 0.3.1 使用真实客户端和本机模拟模型验证了主控调用、文件写入和 ACP 回传。在线测试遇到 `no active step plan subscription`。如果看到这条消息，请核对所选账号和模型权限。
+- 所有本地入口均通过配置和任务预演检查。未逐一测试每种主控与工人的在线组合。[查看发布版 Windows 和 Ubuntu 测试](https://github.com/FelixJiashengFu/worker-orchestrator/actions/runs/52861110248)。
 
 </details>
 
@@ -80,7 +87,7 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 
 - **多次运行共享名额。** 同一服务或 Hub 内，有任务就绪的运行轮流获得空闲名额。每次运行内部仍按优先级、依赖链和引擎上限排队。大量写入任务集中在同一目录时，其他目录仍能并行。[离线规模测试](docs/performance.md)
 - **安排任务。** 默认的 `adaptive` 模式会错开写入范围重叠的任务。要让后一个任务拿到前一个任务的改动，需声明 `dependsOn`。高风险改动会自动要求最终验收。可用[权限变更示例](examples/adaptive.json)预演。
-- **边执行边复核。** 给 `wait` 传入 运行编号和 `mode: "any"`、`format: "review"`、`batchSize: 3`，每次最多取三份新结果。大补丁可用 `maxDiffChars: 0` 先看检查结果，再用 `result` 查看完整补丁路径。
+- **边执行边复核。** 给 `wait` 传入 `runId` 和 `mode: "any"`、`format: "review"`、`batchSize: 3`，每次最多取三份新结果。大补丁可用 `maxDiffChars: 0` 先看检查结果，再用 `result` 查看完整补丁路径。
 - **处理重复失败。** 同一任务连续两次出现相同失败后，用 `recovery.evidence` 提供新证据，用 `recovery.change` 说明要验证的调整。也可以明确切换到获准的引擎或模型。
 - **写回和复盘。** 验收通过后，先用 `land` 的 `dryRun: true` 预览。写回后改动保留为未提交状态。用 `retrospective` 查耗时和返工，用 `lessons` 查本机项目经验。人工笔记需显式选择才会出现在计划里。
 
@@ -124,6 +131,32 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 
 [一次真实复算](docs/live-calibration.md)中，Codex 和 Muse 分别拟合了相同的模拟吸光度数据。首次 Codex 请求失败，验算任务等待重试。两份报告最终都得到 7.62755102 mg/L，本地 Python 用精确分数 1495/196 mg/L 验证了结果。[执行时间线](docs/images/calibration-timeline.svg)记录了这 54.3 秒里的等待和重试。
 
+## 研究工作台
+
+[工作台指南](docs/research.md) · [数学研究](docs/mathematics.md) · [离线实验样例](examples/research-evidence.json)
+
+向已加载插件的助手说「打开研究工作台，不启动模型」。也可以在仓库根目录运行 `deno task studio --open`。不喜欢浏览器标签页，可以说「用独立窗口打开研究工作台」，或运行 `deno task studio:window`。链接可以控制派工，请勿分享。数学功能另需 Node.js 22.19+（22.x）或 24+。
+
+| 页面 | 可以直接做的事 |
+|---|---|
+| 研究设计 | 输入问题或已有假设，选择文献、代码和数据，预览开题或 1–3 轮实验 |
+| 数学研究 | 管理题库、引理和证明，查看独立复核和投票记录，把指定成果加入研究资料 |
+| 数据分析 | 从 Excel 粘贴配对观测，比较最多三个方案，查看每个样本的变化 |
+| 运行与稿件 | 检查缺失或过期的证据，导出稿件、数据和本机项目的复现包 |
+
+![研究工作台用六组模拟数据比较耗时。五组变快，一组变慢，平均改善三秒。](docs/images/paired-workbench.png)
+
+图中是[六组模拟记录](examples/paired.json)。运行 `deno task study:demo` 可在本机复算。数学项目从零个成员回合开始。公开检索、授权成员回合和启动编程工人各自独立。
+
+<details>
+<summary>查看数学研究的六种模式</summary>
+
+![数学研究界面。已填写奇数求和的证明示例，当前选择 V3 证明与引理。](docs/images/math-workbench.png)
+
+在「数据分析」中选择「数学复算」，或从已复核稿件选择「数学复核」。检查问题后再建课题。计算结果、成员共识和形式证明需要分别判断。
+
+</details>
+
 ## 连接与开发
 
 [15 个本地主控入口](docs/hosts.md)共用 [23 个核心 MCP 工具](docs/reference.md#工具)，可接入 [12 种本地 CLI](docs/engines.md)、[13 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
@@ -143,4 +176,4 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 
 </details>
 
-[连接指南](docs/bridge.md) · [六个技能](docs/skills.md) · [排查问题](docs/reference.md#排查问题) · [配对实验](docs/experiments.md) · [设计参考](docs/references.md) · [MIT 许可](LICENSE)
+[连接指南](docs/bridge.md) · [六个技能](docs/skills.md) · [排查问题](docs/reference.md#排查问题) · [配对实验](docs/experiments.md) · [设计参考](docs/references.md) · [更新日志](CHANGELOG.md) · [MIT 许可](LICENSE)
