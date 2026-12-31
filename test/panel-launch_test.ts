@@ -121,6 +121,9 @@ function launchPanel(args: string[], home: string) {
 }
 
 Deno.test("panel launcher parses flags and explains them", () => {
+  assert.deepEqual(parseArgs(["--inbox", "--window"]),{help:false,open:"window",inbox:true});
+  assert.deepEqual(parseArgs(["--herdr-control"]),{help:false,open:"preference",herdr:true,control:true});
+  assert.throws(()=>parseArgs(["--bot","--inbox"]),/请选择/);
   assert.deepEqual(parseArgs(["--bot", "--window"]), { help: false, open: "window", bot: true });
   assert.deepEqual(parseArgs([]), { help: false, open: "preference" });
   assert.deepEqual(parseArgs(["--window"]), { help: false, open: "window" });

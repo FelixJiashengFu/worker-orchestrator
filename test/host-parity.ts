@@ -105,6 +105,7 @@ Deno.test("all seven bundled host command templates start the shared MCP", async
               arguments: JSON.parse(Deno.readTextFileSync(resolve(root, "examples/acp-plan.json"))),
             },
           },
+          { id: 20, method: "tools/call", params: { name: "inbox", arguments: { action:"list" } } },
           { id: 19, method: "tools/call", params: { name: "bot", arguments: { command: "/summary" } } },
           { id: 8, method: "tools/call", params: { name: "sessions", arguments: {} } },
           { id: 16, method: "tools/call", params: { name: "plan",
@@ -210,6 +211,7 @@ Deno.test("all seven bundled host command templates start the shared MCP", async
         const schemas = (replies.get(2) as {
           tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[];
         }).tools;
+        assert(read(20).total === 0 && read(20).items.length === 0, name + " missing inbox response");
         assert(read(19).kind === "summary" && read(19).counts.total === 0, name + " missing Bot response");
         const wait = schemas.find((t) => t.name === "wait")?.inputSchema.properties;
         assert(
@@ -229,7 +231,7 @@ Deno.test("all seven bundled host command templates start the shared MCP", async
         assert(app.join() === (name === "Antigravity" ? "panel,panel_request" : ""), name + " panel tools mismatch");
         assert(
           tools.filter((tool) => !app.includes(tool)).join() ===
-            "acceptance,bot,cancel,cleanup,cloud,compare,compose,dispatch,engines,insights,integrate,land,lessons,math,plan,quota,research,result,retrospective,retry,sessions,sources,status,wait",
+            "acceptance,bot,cancel,cleanup,cloud,compare,compose,dispatch,engines,inbox,insights,integrate,land,lessons,math,plan,quota,research,result,retrospective,retry,sessions,sources,status,wait",
           name + " exposes different tools",
         );
       } finally {

@@ -2,6 +2,12 @@
 
 本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
 
+## [0.19.0-dev.1] · 开发预览
+
+- 新增[会话中心](docs/agent-inbox.md)，将工人报告、待答复问题、跨引擎交接与多人讨论放在一起。原有会话 Bot 保留。
+- 支持工作区和 Bot 团队、按项目管理的记忆与产物、七日活动、提交文件与变更预览，以及可选本机 herdr-core 终端。
+- 新增 `inbox` MCP 工具。默认只列元数据，控制面板里的文件写入、共享资料与终端控制有独立边界。
+
 ## [0.18.0] - 2026-12-31
 
 - [会话 Bot](docs/session-bot.md) 支持跨宿主会话检索、归档、详情跟进以及停止和重试的二次确认。新增 `bot` MCP 工具、`deno task bot` 和 `deno task panel --window`。

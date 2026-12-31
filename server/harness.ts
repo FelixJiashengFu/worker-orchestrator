@@ -107,6 +107,7 @@ interface Attempt {
   engine?: string;
   requestedModel?: string;
   requestedEffort?: string;
+  feedback?: string;
   n: number;
   startedAt: number;
   endedAt?: number;
@@ -142,7 +143,20 @@ interface PanelSettings extends WorkerSettings {
   revision: string;
 }
 
+export interface Conversation {
+  thread: string;
+  parent?: string;
+  text: string;
+  agent: string;
+  mode: "ask" | "reply" | "handoff" | "room";
+  quoted?: string;
+  sharedMemory?: boolean;
+}
+
 export interface Task extends Assignment {
+  conversation?: Conversation;
+  steps?: {at:number; attempt:number; tool:string; count:number}[];
+  nextFeedback?: string;
   measurement?: Summary;
   queuedAt?: number;
   finishedAt?: number;
@@ -619,6 +633,7 @@ export function setPanelWorkerSettings(
   }
   const task = run.tasks.find((item) => item.id === taskId);
   if (!task || run.cleaned) return { status: 404, error: "找不到这个工人，任务可能已清理。" };
+  if (task.conversation) return { status: 409, error: "请在会话中心选择其他工人继续，原对话的设置会保留。" };
   let model: string;
   try {
     model = resolveEngineModel(task.engine, settings.model);
@@ -695,7 +710,9 @@ function systemPrompt(run: Run, t: Task): string {
     ...(reportOnly(t) ? ["- Report-only assignment. Do not edit files or delegate work."] : []),
     `- Your scope: ${scope}. Change files outside it only when the task cannot be done otherwise, keep such changes minimal, and list them in your report.`,
     `- Do not commit, push, merge, rebase, switch branches, reset or stash. The harness commits your work when you finish.`,
-    `- Nobody can answer questions while you work. When something is unclear, pick the most reasonable option, note the assumption, and keep going.`,
+    t.conversation
+      ? `- If user input is essential, finish your report with a single line QUESTION: followed by the question. You may append up to four lines starting with OPTION: for suggested replies. Never ask for secrets or permission to bypass a restriction.`
+      : `- Nobody can answer questions while you work. When something is unclear, pick the most reasonable option, note the assumption, and keep going.`,
     ...(t.nestedHarness
       ? [
         `- The harness MCP tools are available to you (mcp__harness__*: dispatch, wait, status, result, retry, cancel, integrate, land, cleanup, engines), so you can dispatch sub-workers of your own. You MAY dispatch sub-workers only for a sub-part of this task that itself splits into 3+ independent parts that can run in parallel in separate worktrees (a depth limit applies: DS_WORKERS_DEPTH / DS_WORKERS_MAX_DEPTH). Otherwise work directly. At the depth limit you must work directly. The parent orchestrator reviews and merges your work afterwards.`,
@@ -1432,7 +1449,7 @@ function claudeLaunch(
   // Nested dispatch: when allowed, this worker gets the harness MCP server (see engines.ts) and
   // may dispatch sub-workers. The flag is set before systemPrompt() runs so its prompt says so.
   let mcpFile: string | null = null;
-  if (!run.study && nestedAllowed() && !reportOnly(t)) {
+  if (!run.study && !t.conversation && nestedAllowed() && !reportOnly(t)) {
     mcpFile = join(runDir(run.id), `${t.id}.mcp.json`);
     ensureDir(runDir(run.id));
     const nestedEnv: Record<string, string> = {
@@ -1751,6 +1768,14 @@ async function cloudWorker(run: Run, t: Task, a: Attempt, resume: boolean) {
   await finish(run, t, a);
 }
 
+// Keep bounded activity labels for the timeline, never shell arguments or a raw tool response.
+function reportStep(t: Task, label: string, count = 1) {
+  const kind = /^(read|write|edit|list|grep|search|find|bash|command|shell|patch|fetch|glob|test|permission)\b/i.exec(label);
+  const steps = t.steps ??= [];
+  steps.push({ at: Date.now(), attempt: t.attempts.length, tool: kind?.[0].toLowerCase() ?? "tool", count });
+  if (steps.length > 60) steps.shift();
+}
+
 async function acpWorker(run: Run, t: Task, a: Attempt, spec: EngineSpec, prompt: string, resume: boolean) {
   const controller = new AbortController();
   controllers.set(t, controller);
@@ -1773,7 +1798,7 @@ async function acpWorker(run: Run, t: Task, a: Attempt, spec: EngineSpec, prompt
       progress(kind, value) {
         if (kind === "text") t.progress.lastText = value;
         else {
-          if (kind === "tool") t.progress.tools++;
+          if (kind === "tool") { t.progress.tools++; reportStep(t, value); }
           t.progress.last = value;
         }
         t.progress.at = Date.now();
@@ -1810,7 +1835,7 @@ async function runWorker(run: Run, t: Task) {
   // Only the DeepSeek engines bill to a DeepSeek key; claude-api fetches its own provider key in
   // its launch, and generic/muse workers need none here.
   const key = kind === "dsh" || kind === "claude" ? await deepseekKey() : "";
-  const settingsChanged = applyPanelSettings(run, t);
+  const settingsChanged = t.conversation ? false : applyPanelSettings(run, t);
   await preflight(run.quotaPolicy, t.engine, t.model);
   if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
   const wasResuming = !!(t.resume && t.sessionId);
@@ -1828,6 +1853,8 @@ async function runWorker(run: Run, t: Task) {
     a.quotaAtStart = shared.length ? shared.map((w) => w.label + " " + w.remainingPercent + "%").join(" / ") : q.status;
     if (t.cancelRequested || stopping) { t.state = "cancelled"; return; }
   }
+  if (t.nextFeedback) a.feedback = t.nextFeedback;
+  t.nextFeedback = undefined;
   t.attempts.push(a);
   t.pendingInput = undefined;
   t.resume = false;
@@ -1840,7 +1867,7 @@ async function runWorker(run: Run, t: Task) {
     return await acpWorker(run, t, a, spec, systemPrompt(run, t) + "\n\n" + context, resume);
   }
   // Codex nesting is prepared before the prompt is built so a successful setup is announced in it.
-  if (kind === "generic") t.nestedHarness = !run.study && t.engine === "codex" && nestedAllowed() && !reportOnly(t);
+  if (kind === "generic") t.nestedHarness = !run.study && !t.conversation && t.engine === "codex" && nestedAllowed() && !reportOnly(t);
   // Muse and generic CLIs have no system-prompt channel, so the worker rules ride at the top of
   // the prompt text for every delivery mode (file for muse, spec delivery for generic).
   const museInput = kind === "muse" ? `${systemPrompt(run, t)}\n\n---\n\n${input}` : input;
@@ -1910,7 +1937,9 @@ async function runWorker(run: Run, t: Task) {
     const pipes = new Pipes();
     // One event in an unexpected shape must not stop the reader: a worker whose pipe is full hangs.
     const onLine = (line: string) => {
+      const before = t.progress.tools;
       try { launch.onLine(line); } catch (e) { log("unreadable worker event", run.id, t.id, String(e)); }
+      if (t.progress.tools > before) reportStep(t, t.progress.last ?? "", t.progress.tools - before);
     };
     const readOut = (async () => {
       const dec = new TextDecoder();
@@ -1980,7 +2009,7 @@ async function finish(run: Run, t: Task, a: Attempt) {
     } else {
       const changes = await G.rawDiff(run.repo, t.baseSha, t.headSha);
       t.changed = changes.map((c) => c.path);
-      const allowed = scopeMatcher(t.files);
+      const allowed = t.conversation && t.files.length ? (p:string) => t.files.includes(p) : scopeMatcher(t.files);
       t.outOfScope = t.files.length ? t.changed.filter((p) => !allowed(p)) : [];
       t.diffStat = await G.diffStat(run.repo, t.baseSha, t.headSha);
       t.patchFile = join(runDir(run.id), `${t.id}.patch`);
@@ -2554,7 +2583,36 @@ export async function resumeStudy(runId: string, confirm: boolean) {
   });
 }
 
-async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise<string> {
+// An inbox turn has its own run, with no inherited setup, links or verification commands.
+interface ConversationInput {
+  thread?: string;
+  parent?: string;
+  text: string;
+  mode: Conversation["mode"];
+  quoted?: string;
+  sharedMemory?: boolean;
+  agents: string[];
+  files?: string[];
+  guard: () => void;
+}
+
+export async function dispatchConversation(
+  repo: string, base: string, tasks: Pick<TaskSpecInput, "id" | "engine" | "model" | "effort" | "prompt" | "title">[],
+  info: ConversationInput,
+) {
+  if (workerDepth() || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base) || !tasks.length || tasks.length > 6 ||
+    tasks.length !== info.agents.length || (info.files?.length && tasks.length !== 1)) throw new Error("Invalid conversation dispatch");
+  let id = "";
+  await mutations.run(() => doDispatch({
+    repo, base, sandbox: "on", permissionMode: "acceptEdits", strictScope: true, maxParallel: 4,
+    timeoutMin: 15, quotaPolicy: "block",
+    tasks: tasks.map(({id, engine, model, effort, prompt, title}) =>
+      ({id, engine, model, effort, prompt, title, files:info.files, role: info.files?.length ? "implement" : "research", sandbox: "on"})),
+  }, undefined, { ...info, started: (runId) => { id = runId; } }));
+  return id;
+}
+
+async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"], turn?: ConversationInput & { started(id: string): void }): Promise<string> {
   validateTasks(a);
   if (a.timeoutMin !== undefined && (!Number.isFinite(a.timeoutMin) || a.timeoutMin <= 0)) {
     throw new Error("timeoutMin must be a positive number of minutes");
@@ -2675,7 +2733,7 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
   // Binary and key probes are per distinct engine in this wave: a wave that never uses dsh must
   // not fail (or fetch a DeepSeek key) because dsh is missing, and vice versa.
   const waveEngines = [...new Set(taskEngines)];
-  const previous = recall(repo, a.tasks, run);
+  const previous = turn ? a.tasks.map(() => undefined) : recall(repo, a.tasks, run);
   const preview = schedule(run, a.tasks.map((s,i) => ({ ...s, engine: taskEngines[i] })),previous);
   escalate(run,preview.risk);
   if (run.requireAcceptance) {
@@ -2763,6 +2821,10 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
   for (let i = 0; i < a.tasks.length; i++) {
     const s = a.tasks[i];
     run.tasks.push({
+      ...(turn ? { conversation: {
+        thread: turn.thread ?? run.id + "/" + a.tasks[0].id, parent: turn.parent,
+        text: turn.text, mode: turn.mode, agent: turn.agents[i], quoted: turn.quoted, sharedMemory: turn.sharedMemory,
+      }} : {}),
       id: s.id,
       risks: s.risks, prior:previous[i], queuedAt: Date.now(), auditFor,
       title: s.title?.trim() || s.id,
@@ -2789,6 +2851,8 @@ async function doDispatch(a: DispatchInput, auditFor?:Task["auditFor"]): Promise
   if (a.tasks.some((s) => !sandboxOn(run.permissionMode, s.sandbox ?? run.sandbox))) {
     warnings.push("sandbox off for this dispatch: workers run without their engine's sandbox (each engine maps this to its own flags; the engines tool lists them). They are still expected to stay inside their worktree.");
   }
+  turn?.guard();
+  turn?.started(run.id);
   run.owner = Deno.pid;
   if (original) run = Object.assign(original, run);
   runs.set(run.id, run);
@@ -2984,6 +3048,9 @@ async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   const run = await getRun(a.runId);
   const t = getTask(run, a.taskId);
   if (run.cleaned) throw new Error("This run was cleaned up.");
+  if (t.conversation && (a.sandbox === "off" || a.engine || a.model || a.effort || a.files)) {
+    throw new Error("Use a new conversation to change worker settings.");
+  }
   if (!TERMINAL.has(t.state)) throw new Error(`Task ${t.id} is ${t.state}; cancel it first or wait.`);
   if (!a.feedback?.trim()) throw new Error("feedback is required: say what is wrong and what to change.");
   if (a.effort && !EFFORTS.has(a.effort)) throw new Error(`effort must be one of ${[...EFFORTS].join(", ")}`);
@@ -3043,7 +3110,7 @@ async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
     t.changed = t.outOfScope = undefined;
   }
   guard?.();
-  const panelChanged = applyPanelSettings(run, t);
+  const panelChanged = t.conversation ? false : applyPanelSettings(run, t);
   const sandboxChanged = a.sandbox !== undefined && (a.sandbox as SandboxSetting) !== t.sandbox;
   t.refreshInputs = !!a.refreshInputs;
   const fresh = a.fresh || t.refreshInputs || switched || reportOnly(t) || !t.sessionId || panelChanged || sandboxChanged || !!recovery.text || (run.workflow==="adaptive" && streak(t)>=2) ||
@@ -3059,6 +3126,7 @@ async function doRetry(a: RetryInput, guard?: () => void): Promise<string> {
   t.verdict = undefined;
   t.measurement = undefined;
   t.nestedHarness = false;
+  t.nextFeedback = redact(a.feedback.trim()).slice(0, 4000);
   t.pendingInput = t.refreshInputs
     ? `${taskPrompt(t)}\n\n## Rebuild from current dependencies\nPrevious branch ${t.branch} is retained for review. Reapply only relevant changes.\n${a.feedback.trim()}`
     : fresh

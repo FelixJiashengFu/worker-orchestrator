@@ -8,6 +8,16 @@ v0.18.0 支持 **15 种本地助手双向协作**。发起任务的助手叫主�
 
 **新版会话 Bot**　运行 `deno task bot`，或从工人面板进入[会话管理](docs/session-bot.md)，可以查看历史、跟进进度，确认后停止或重试单个任务。
 
+## 会话中心 · 开发版
+
+在这个分支运行 `deno task inbox`，或双击 `Open Agent Inbox.command`。可以按工作区浏览工人聊天，查看待处理问题、Git 文件和补丁，保存项目记忆，再选择工人继续。通过 `@昵称` 或 `@全体` 邀请 Bot 讨论。每次派工先预览，再确认。
+
+[会话中心、herdr 与资料库使用指南](docs/agent-inbox.md) · [设计参考与实现范围](docs/agent-inbox.md#设计参考)
+
+上方和下方的 v0.18.0 下载链接指向稳定版。会话中心需要本分支代码。
+
+![会话中心，含测试项目的示例对话和待答复选项](docs/images/agent-inbox.png)
+
 ## 快速开始
 
 准备 Git 2.38+ 和 [Deno 2](https://deno.com/)。发布包已包含 Wasm，无需安装 Rust。先选一个主控，再为实际接收任务的工人安装并登录相应的 CLI。
@@ -167,7 +177,7 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 
 ## 连接与开发
 
-[15 个本地主控入口](docs/hosts.md)共用 [24 个核心 MCP 工具](docs/reference.md#工具)，可接入 [12 种本地 CLI](docs/engines.md)、[13 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
+[15 个本地主控入口](docs/hosts.md)共用 [25 个核心 MCP 工具](docs/reference.md#工具)，可接入 [12 种本地 CLI](docs/engines.md)、[13 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
 
 - 用 `sessions` 查本机任务。`quota` 按需访问已登录服务商，`unknown` 表示未取得可靠读数。
 - 多个窗口需要共享运行时，在插件根目录运行 `deno task hub`，再打开新会话。Hub 和云端会话需要 Deno 2.7+。可先预演 [ACP 示例](examples/acp-plan.json)。

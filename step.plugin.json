@@ -1,7 +1,7 @@
 {
   "id": "deepseek-harness",
   "name": "Worker Orchestrator",
-  "version": "0.18.0",
+  "version": "0.19.0-dev.1",
   "description": "Plan, run and review coding tasks in separate Git worktrees with Step Code and other local agents.",
   "skills": ["skills"],
   "mcpServers": {

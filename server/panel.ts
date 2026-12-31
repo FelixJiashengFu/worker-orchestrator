@@ -7,6 +7,8 @@
 // DS_WORKERS_PANEL_PORT picks the port (default 37421; 0 = ephemeral, for tests).
 
 import { allEngines, BUILTIN_ENGINES, type EngineSpec } from "./engines.ts";
+import { inbox } from "./inbox.ts";
+import { InboxError } from "./inbox-index.ts";
 import { BotError, sessionBot } from "./bot.ts";
 import { botButton, botDialog, botScript } from "./bot-ui.ts";
 import { plainError } from "./explain.ts";
@@ -228,8 +230,22 @@ async function botResponse(req: Request, url: URL, client: string) {
   }
 }
 
+async function inboxResponse(req: Request, url: URL, client: string) {
+  const rejected = rejectForeign(req, url, "POST");
+  if (rejected) return rejected;
+  if (req.headers.get("X-Panel-Session") !== CONTROL_KEY) return settingsError(403, "请从调度器打开会话中心。");
+  try {
+    const input = await readJson(req.body, 512 * 1024);
+    const result = await inbox(input, client, "panel");
+    return Response.json(result, { headers: { "cache-control": "no-store" } });
+  } catch (e) {
+    return e instanceof InboxError ? settingsError(e.status,e.message) : settingsError(400,"未能读取数据，请检查本机服务和请求内容。");
+  }
+}
+
 /** Everything the panel page asks for. The web page gets here over HTTP, the embedded one over MCP. */
 function api(req: Request, url: URL, client = "panel"): Response | Promise<Response> | null {
+  if (url.pathname === "/api/inbox") return inboxResponse(req, url, client);
   if (url.pathname === "/api/bot") return botResponse(req, url, client);
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
@@ -389,6 +405,10 @@ function buildModelOptions(): Record<string, string[]> {
 }
 
 const MODEL_OPTIONS = buildModelOptions();
+const inboxAsset = (file: string) => Deno.readTextFileSync(new URL("./inbox/" + file, import.meta.url));
+const inboxStyle = inboxAsset("style.css");
+const inboxMarkup = inboxAsset("index.html");
+const inboxClient = ["format.js", "previews.js", "app.js"].map(inboxAsset).join("\n").replaceAll(/<\/script/gi, "<\\/script");
 
 /** The panel page. `app` holds the inlined assets when it runs inside a host instead of a browser. */
 const page = (app?: { head: string; tail: string }) => `<!doctype html>
@@ -401,6 +421,7 @@ ${app ? app.head : `<link rel="icon" href="/studio/icon.svg">
 <link rel="stylesheet" href="/assets/panel.css">
 <link rel="stylesheet" href="/assets/liquid-glass.css">
 <script defer src="/assets/liquid-glass.js"></script>`}
+<style>${inboxStyle}</style>
 </head>
 <body>
 <header>
@@ -438,6 +459,7 @@ ${app ? app.head : `<link rel="icon" href="/studio/icon.svg">
 <span id="group-counter"></span>
 <button type="button" id="group-next" aria-label="下一组运行">›</button>
 </nav>
+<button type="button" id="desk-open" aria-haspopup="dialog" aria-controls="desk" hidden>会话中心</button>
 ${botButton}
 <nav aria-label="切换任务页" class="pager" id="task-steps">
 <button type="button" id="task-prev" aria-label="上一页任务" hidden>‹</button>
@@ -464,6 +486,7 @@ ${botButton}
 <div id="glass-runs" role="main" aria-label="任务列表"></div>
 <div id="glass-dialog"></div>
 <footer>面板只在你的电脑上运行，会自动更新。关掉它不影响工人干活，随时可以再打开。</footer>
+${inboxMarkup}
 ${botDialog}
 <dialog id="settings" aria-labelledby="settings-title" aria-describedby="settings-note">
 <form id="settings-form">
@@ -1006,6 +1029,11 @@ document.addEventListener('visibilitychange',function(){
 // In the background, look less often but keep looking: reminders and the tab title depend on it.
 // Embedded, every look passes through the host, so look only while visible and rest when nobody works.
 ${botScript}
+if (controlKey) {
+  (function(){
+${inboxClient}
+  })();
+}
 tick();
 </script>
 ${app ? app.tail : ""}

@@ -1,0 +1,71 @@
+<dialog id="desk" aria-labelledby="desk-title">
+  <div class="desk-shell">
+    <aside class="desk-aside" aria-label="收件箱">
+      <div class="desk-brand">
+        <div class="desk-mark" data-glyph="stack"></div>
+        <div><strong id="desk-title">会话中心</strong><span>Worker Orchestrator</span></div>
+        <button id="desk-exit" aria-label="返回工人面板" title="返回工人面板" data-glyph="exit"></button>
+      </div>
+      <button class="desk-new solid" id="desk-new"><span data-glyph="compose"></span>新建对话<span class="desk-short">⌘ N</span></button>
+      <div class="desk-search">
+        <span data-glyph="search"></span>
+        <input type="search" aria-label="搜索会话" placeholder="搜索会话、工人或笔记" id="desk-search" maxlength="160" autocomplete="off">
+        <button id="desk-fulltext" title="包含消息正文（仅本机）" aria-label="包含消息正文" aria-pressed="false" data-glyph="text"></button>
+      </div>
+      <div class="desk-scope">
+        <select id="desk-project" aria-label="工作区"><option value="">全部工作区</option></select>
+        <select id="desk-groups" aria-label="会话分组" hidden></select>
+      </div>
+      <nav id="desk-filters" aria-label="会话视图"></nav>
+      <div class="desk-list-head">
+        <strong id="desk-filter-label">收件箱</strong>
+        <div class="desk-list-tools">
+          <button id="desk-unread" title="仅看未读" aria-label="仅看未读" aria-pressed="false" data-glyph="mail"></button>
+          <button id="desk-filter-extra" title="更多筛选" aria-label="更多筛选" aria-expanded="false" data-glyph="filter"></button>
+        </div>
+      </div>
+      <div id="desk-more-filters" hidden></div>
+      <div class="desk-scroll" id="desk-list" aria-label="会话列表" role="region" tabindex="0"></div>
+      <nav id="desk-page" hidden aria-label="会话翻页"></nav>
+      <div class="desk-rail-end">
+        <button id="desk-store" title="工作区与资料库"><span data-glyph="folder"></span>资料库</button>
+        <button id="desk-hc"><span data-glyph="terminal"></span>herdr</button>
+        <button id="desk-library"><span data-glyph="group"></span>Bot 团队</button>
+        <button id="desk-refresh" aria-label="刷新收件箱" title="刷新" data-glyph="refresh"></button>
+      </div>
+    </aside>
+    <div class="desk-main">
+      <div class="desk-top">
+        <button class="desk-mobile" aria-label="会话列表" id="desk-menu" data-glyph="back"></button>
+        <div class="desk-title-wrap"><h2 id="desk-current">会话中心</h2><div id="desk-sub"></div></div>
+        <div id="desk-actions"></div>
+        <button title="返回工人面板" aria-label="关闭会话中心" id="desk-close" data-glyph="close"></button>
+      </div>
+      <nav id="desk-tabs" aria-label="会话内容"></nav>
+      <div id="desk-body" class="desk-scroll" role="region" aria-label="会话内容" tabindex="0"></div>
+      <div id="desk-compose" hidden>
+        <div id="desk-quote" hidden></div>
+        <div id="desk-audience"></div>
+        <div id="desk-scope-label" hidden></div>
+        <label id="desk-checkpoint" class="desk-inline" hidden><input type="checkbox">从已保存的中间提交续作（尚未验证）</label>
+        <textarea id="desk-message" rows="2" placeholder="输入消息，可用 @ 点名团队成员" maxlength="4000" aria-label="消息内容"></textarea>
+        <div class="desk-compose-actions">
+          <button id="desk-route" title="切换工人和模型"></button>
+          <button id="desk-scope-edit" title="切换为指定文件修改" aria-label="文件写入范围" data-glyph="file"></button>
+          <button id="desk-draft" title="保存草稿到本机" aria-label="保存草稿" data-glyph="save"></button>
+          <label id="desk-context"><input type="checkbox"> 附近期对话</label>
+          <label id="desk-memory"><input type="checkbox"> 附项目记忆</label>
+          <button id="desk-preview" class="solid" title="先核对再发送（⌘/Ctrl + Enter）">预览发送<span data-glyph="send"></span></button>
+        </div>
+      </div>
+    </div>
+    <aside id="desk-inspect" class="desk-scroll" aria-label="会话信息"></aside>
+  </div>
+  <div id="desk-status" role="status" hidden></div>
+  <dialog id="desk-sheet" aria-labelledby="desk-sheet-title">
+    <div class="desk-sheet-head"><h2 id="desk-sheet-title"></h2><button id="desk-sheet-close" data-glyph="close" aria-label="关闭对话框"></button></div>
+    <div class="desk-scroll" id="desk-sheet-body"></div>
+    <p id="desk-alert" role="alert" hidden></p>
+    <div id="desk-sheet-actions"></div>
+  </dialog>
+</dialog>

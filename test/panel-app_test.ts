@@ -69,6 +69,7 @@ Deno.test("the embedded page is one document with scripts that parse", async () 
     assert.doesNotMatch(html.replace(/<script>[\s\S]*?<\/script>/g, ""), /<script|<link|src="\//, "nothing to load from elsewhere");
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     assert.equal(scripts.length, 3);
+    assert.match(html,/id="desk-title">会话中心/);
     for (const code of scripts) new Function(code);
     await assert.rejects(() => peer.request("resources/read", { uri: "ui://other/page.html" }), /-32002/);
   });
@@ -80,6 +81,9 @@ Deno.test("the embedded page sees and does what the web page can, and nothing el
     assert.match(String(list(opened.content)[0].text), /app-1/);
     assert.deepEqual(opened.structuredContent, { runId: "app-1" }, "the data comes later: hosts cap this result");
 
+    const queue = await ask(peer, {path:"/api/inbox",method:"POST",body:{action:"list",filter:"attention"}});
+    assert.equal(queue.status,200);
+    assert(list(queue.body.items).some(item=>item.key==="app-1/bad"));
     const status = await ask(peer, { path: "/api/status" });
     const run = list(status.body.runs)[0];
     assert.equal(run.id, "app-1");

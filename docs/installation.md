@@ -38,7 +38,7 @@
 | [Antigravity](#antigravity) | 安装本地插件目录或单独配置 MCP |
 | [OpenCode](#opencode) | 项目级 `opencode.json` 或全局配置 |
 
-每个宿主连接同一套 [24 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。[主控与工人对照表](hosts.md)列出每个本地工具的两个调用方向。
+每个宿主连接同一套 [25 个工具](reference.md#工具)。工具前缀依宿主而异。Claude Code 与 DSH 常用 `mcp__harness__*`，以宿主列出的名称为准。[主控与工人对照表](hosts.md)列出每个本地工具的两个调用方向。
 
 ### Step Code
 

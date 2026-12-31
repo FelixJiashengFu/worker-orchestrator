@@ -8,6 +8,12 @@ In v0.18.0, **15 local assistants can both assign and receive work**. The assist
 
 **New session manager**　Run `deno task bot` or open the [Session Bot](#session-bot) on the worker panel to find archived sessions, follow progress and confirm targeted stops or retries.
 
+## Agent Inbox · development preview
+
+Run `deno task inbox` from this branch to open the attention queue, grouped conversations, workspace and artifact library. Choose agents with @mentions and confirm the exact message before sending. Run `deno task inbox:herdr` to connect an existing local herdr-core instance on demand.
+
+[Guide and implementation notes](docs/agent-inbox.md). The v0.18.0 download links on this page point to the stable release. The inbox requires this branch.
+
 ## Quick start
 
 Install Git 2.38+ and [Deno 2](https://deno.com/). The release includes the Wasm module, so you can skip the Rust build. Choose one host, then install and sign in to the CLI for each worker you intend to run.
@@ -160,7 +166,7 @@ Run `deno task study:demo` to reproduce the three-second mean improvement in thi
 
 ## Connections and development
 
-[15 local hosts](docs/hosts.md) share [24 core MCP tools](docs/reference.md#工具). Choose from [twelve local CLIs](docs/engines.md), [thirteen ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
+[15 local hosts](docs/hosts.md) share [25 core MCP tools](docs/reference.md#工具). Choose from [twelve local CLIs](docs/engines.md), [thirteen ACP presets](docs/bridge.en.md), Cursor Cloud and Devin. Cloud work requires explicit authorization and can incur fees.
 
 - Use `sessions` to find local work. The `quota` tool can contact signed-in providers. A result of `unknown` means no reliable measurement was available.
 - To share runs across windows, start `deno task hub` in the plugin directory before opening new sessions. Hub and cloud sessions need Deno 2.7+. Try the [offline ACP plan](examples/acp-plan.json).

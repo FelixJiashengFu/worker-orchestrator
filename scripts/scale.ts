@@ -54,6 +54,9 @@ try {
     botIndex(knownRuns().map((entry) => ({ ...entry, states: undefined })), "summary", "", 0, 10).total);
   measure("bot/summary/with-counts", 5824, () => botIndex(knownRuns(), "summary", "", 0, 10).total);
   measure("bot/list/page", 10, () => botIndex(knownRuns(), "list", "", 5100, 10).items.length);
+  const { listInbox } = await import("../server/inbox-index.ts");
+  measure("inbox/5824-conversations", 5824, () => listInbox({limit:24}).total);
+  measure("inbox/filtered-page", 24, () => listInbox({limit:24,query:"task-1"}).items.length);
   scheduler("plan/8", 8, 0);
   scheduler("plan/1024-independent", 1024, 0);
   scheduler("plan/512-shared-512-independent", 1024, 512);
