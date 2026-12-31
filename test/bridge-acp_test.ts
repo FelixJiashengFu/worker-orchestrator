@@ -126,6 +126,9 @@ Deno.test("ACP cancellation sends session/cancel, stops the worker and protects 
     await wait(runId);
     const task = read(runId).tasks[0];
     assert.equal(task.state, "cancelled");
+    assert.equal(task.attempts[0].model, "slow");
+    assert.equal(task.attempts[0].observedEffort, "low");
+    assert.equal((await H.sessions({runId})).items[0].modelReported, true);
     assert.deepEqual(task.changed, ["cancelled"]);
     assert(task.headSha && task.headSha !== task.baseSha);
     assert.equal(Deno.readTextFileSync(task.worktree + "/cancelled"), "session-fixture");
@@ -134,3 +137,27 @@ Deno.test("ACP cancellation sends session/cancel, stops the worker and protects 
   }
 });
 Deno.test("remove temporary ACP repositories", () => Deno.removeSync(home, { recursive: true }));
+
+Deno.test("only the DSH ACP preset accepts an optional operator-selected profile overlay", async () => {
+  const { acpArgs } = await import("../server/acp.ts");
+  const { getEngine } = await import("../server/engines.ts");
+  const { cleanEnv } = await import("../server/util.ts");
+  const dsh = getEngine("dsh-acp")!;
+  const saved = Deno.env.get("DS_WORKERS_DSH_ACP_PATCH");
+  const patch = Deno.makeTempFileSync({prefix:"dsh test ", suffix:".yml"});
+  try {
+    Deno.env.delete("DS_WORKERS_DSH_ACP_PATCH");
+    assert.deepEqual(acpArgs(dsh, []), ["--profile", "acp"]);
+    Deno.env.set("DS_WORKERS_DSH_ACP_PATCH", patch);
+    assert.deepEqual(acpArgs(dsh, []), ["--profile", "acp", "--patch", patch]);
+    assert.equal(cleanEnv().DS_WORKERS_DSH_ACP_PATCH, undefined);
+    Deno.env.set("DS_WORKERS_DSH_ACP_PATCH", "relative.yml");
+    assert.throws(() => acpArgs(dsh, []), /absolute path/);
+    const other = getEngine("muse-acp")!;
+    assert.deepEqual(acpArgs(other, []), other.prefixArgs);
+  } finally {
+    Deno.removeSync(patch);
+    if (saved === undefined) Deno.env.delete("DS_WORKERS_DSH_ACP_PATCH");
+    else Deno.env.set("DS_WORKERS_DSH_ACP_PATCH", saved);
+  }
+});

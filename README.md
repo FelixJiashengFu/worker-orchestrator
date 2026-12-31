@@ -1,10 +1,12 @@
 # Worker Orchestrator
 
-[English](README.en.md) · [下载 v0.17.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.17.0) · [快速开始](#快速开始) · [主控与工人](docs/hosts.md) · [工作流程](#工作流程) · [工人面板](#工人面板) · [研究工作台](#研究工作台) · [工具手册](docs/reference.md#工具)
+[English](README.en.md) · [下载 v0.18.0](https://github.com/FelixJiashengFu/worker-orchestrator/releases/tag/v0.18.0) · [快速开始](#快速开始) · [主控与工人](docs/hosts.md) · [工作流程](#工作流程) · [工人面板](#工人面板) · [研究工作台](#研究工作台) · [工具手册](docs/reference.md#工具)
 
 **在一个对话里调度多个编程助手。** 例如，你可以在 Qoder 里让 DeepSeek Harness（DSH）排查问题，也可以在 Codex 里让 Step Code 写补丁、Antigravity 复核。每个本地工人使用独立的 Git 工作树，你可以先看差异和测试结果，再决定是否写回。
 
-v0.17.0 支持 **15 种本地助手双向协作**。发起任务的助手叫主控，接收任务的助手叫工人。同一个助手可以在不同任务中担任两种角色。
+v0.18.0 支持 **15 种本地助手双向协作**。发起任务的助手叫主控，接收任务的助手叫工人。同一个助手可以在不同任务中担任两种角色。
+
+**新版会话 Bot**　运行 `deno task bot`，或从工人面板进入[会话管理](docs/session-bot.md)，可以查看历史、跟进进度，确认后停止或重试单个任务。
 
 ## 快速开始
 
@@ -13,9 +15,9 @@ v0.17.0 支持 **15 种本地助手双向协作**。发起任务的助手叫主�
 | 在哪里发起任务 | 如何接入主控 | 作为工人时的 `engine` |
 |---|---|---|
 | [Codex](docs/installation.md#codex) | 使用下方插件市场命令 | `codex` |
-| [Qoder](docs/installation.md#qoder) | 解压 [Qoder 插件](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-qoder-0.17.0.zip)，在解压目录运行 `qoder plugins install .` | `qoder`、`qoder-acp` |
-| [StepFun Step Code](docs/installation.md#step-code) | 导入 [Step Code 插件 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-stepcode-0.17.0.zip)，或生成 TOML 配置 | `stepfun`、`stepfun-acp` |
-| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | 在桌面版插件页添加本仓库，或下载 [DSH 插件包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/dsh-parallel-workers-0.17.0.tgz) | `dsh`、`dsh-acp` |
+| [Qoder](docs/installation.md#qoder) | 解压 [Qoder 插件](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-qoder-0.18.0.zip)，在解压目录运行 `qoder plugins install .` | `qoder`、`qoder-acp` |
+| [StepFun Step Code](docs/installation.md#step-code) | 导入 [Step Code 插件 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-stepcode-0.18.0.zip)，或生成 TOML 配置 | `stepfun`、`stepfun-acp` |
+| [DeepSeek Harness](docs/installation.md#deepseek-harnessdsh) | 在桌面版插件页添加本仓库，或下载 [DSH 插件包](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/dsh-parallel-workers-0.18.0.tgz) | `dsh`、`dsh-acp` |
 | [Antigravity](docs/installation.md#antigravity) | 在插件页选择从本地目录安装，指向解压后的完整仓库 | `antigravity`、`antigravity-acp` |
 
 [查看全部 15 种接入方式](docs/hosts.md)，包括 Claude Code、OpenCode、Muse、Gemini、Kimi、ZCode、Cursor、Devin CLI、MiniMax Code 和 Grok。每个主控只需选一种接入方式，避免重复注册 `harness`。
@@ -34,7 +36,7 @@ codex mcp get harness
 
 ### 先检查连接，再预演任务
 
-**在终端离线检查。** 解压[完整仓库 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.17.0/worker-orchestrator-0.17.0.zip)，在包含 `deno.json` 的根目录运行以下命令。
+**在终端离线检查。** 解压[完整仓库 ZIP](https://github.com/FelixJiashengFu/worker-orchestrator/releases/download/v0.18.0/worker-orchestrator-0.18.0.zip)，在包含 `deno.json` 的根目录运行以下命令。
 
 ```sh
 deno task host --list
@@ -92,6 +94,12 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 - **写回和复盘。** 验收通过后，先用 `land` 的 `dryRun: true` 预览。写回后改动保留为未提交状态。用 `retrospective` 查耗时和返工，用 `lessons` 查本机项目经验。人工笔记需显式选择才会出现在计划里。
 
 [风险判定与验收步骤](docs/workflow.md) · [复核失效与重试](docs/collaboration.md#怎样避免用旧结果放行) · [协作模板](docs/recipes.md)
+
+## 会话 Bot
+
+在源码目录运行 `deno task bot`，或在工人面板点「会话 Bot」。输入 `进行中 dsh` 查找工人，打开详情跟进状态，输入 `归档` 找回已清理任务的记录。停止与重试按单个任务预览，确认后执行。查询本身不调用模型。
+
+[指令表与 DSH 配置](docs/session-bot.md) · [面板独立启动](docs/reference.md#独立窗口与提醒)
 
 ## 工人面板
 
@@ -159,7 +167,7 @@ CSV 解析器应把 `"a,b"` 当作一个字段。示例中，`edge` 和 `contrac
 
 ## 连接与开发
 
-[15 个本地主控入口](docs/hosts.md)共用 [23 个核心 MCP 工具](docs/reference.md#工具)，可接入 [12 种本地 CLI](docs/engines.md)、[13 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
+[15 个本地主控入口](docs/hosts.md)共用 [24 个核心 MCP 工具](docs/reference.md#工具)，可接入 [12 种本地 CLI](docs/engines.md)、[13 个 ACP 预设](docs/bridge.md#接入-acp)以及 Cursor Cloud 和 Devin。云端调用默认关闭，需要明确授权，可能产生费用。
 
 - 用 `sessions` 查本机任务。`quota` 按需访问已登录服务商，`unknown` 表示未取得可靠读数。
 - 多个窗口需要共享运行时，在插件根目录运行 `deno task hub`，再打开新会话。Hub 和云端会话需要 Deno 2.7+。可先预演 [ACP 示例](examples/acp-plan.json)。

@@ -68,6 +68,7 @@
         "DS_WORKERS_ZCODE_ACP",
         "DS_WORKERS_MINIMAX_ACP",
         "DS_WORKERS_DSH_ACP",
+        "DS_WORKERS_DSH_ACP_PATCH",
         "DS_WORKERS_MUSE_ACP",
         "DS_WORKERS_GROK_ACP",
         "DS_WORKERS_DEPTH",

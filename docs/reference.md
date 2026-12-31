@@ -128,6 +128,8 @@ flowchart TD
 
 ### 独立窗口与提醒
 
+从源码目录运行 `deno task panel --window` 可直接打开独立面板，`deno task bot` 直接进入[会话 Bot](session-bot.md)。两者都会启动自己的本机服务，无需先派工。
+
 「弹出独立窗口」使用 Chrome、Edge、Brave、Chromium 或 Vivaldi 的应用模式，不需要另外安装。勾选「以后都用独立窗口打开」会记在 `DS_WORKERS_HOME/preferences.json`，对 `dispatch` 自动打开的面板和 `deno task studio --open` 都有效。没有这些浏览器时退回标签页。Safari 和 Firefox 不支持这种窗口。
 
 「完成时提醒我」使用浏览器的系统通知，页面在后台时也有效，关掉页面后不再提醒。
@@ -210,6 +212,8 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 | [`retrospective`](workflow.md) | 读自动复盘，找出瓶颈、返工原因、已验证修复和未完成事项 |
 | [`lessons`](workflow.md) | 列出本项目经验，确认后记录带证据的笔记或按 ID 删除 |
 | [`acceptance`](workflow.md) | 在集成提交上执行独立审核、CI 与运行验证，用 `status` 查看缺项 |
+| [`bot`](session-bot.md) | 会话总览、筛选、归档和尝试记录。预览并确认单个工人的停止或重试 |
+
 | [`sessions`](bridge.md#本机-hub) | 按运行、偏移量和条数列出任务、引擎、会话 ID 与尝试次数，不返回提示词或代码 |
 | [`quota`](bridge.md#额度检测) | 按引擎查询余额、剩余比例、重置时间和读数来源。支持刷新缓存 |
 | [`cloud`](bridge.md#云端会话) | 显式管理 Cursor Cloud 和 Devin 会话、报告和远端分支。与本地 Git 集成分开 |
@@ -339,7 +343,7 @@ DSH 的输入栏右侧、模型选择器左边有一个 **并行** 按钮。点�
 
 - **检查结束后，自己启动的服务不见了**：`setup`、`verify`、验收命令和工人退出后，它们留在后台的进程会一并停止（macOS 和 Linux）。需要长期运行的服务请在插件之外启动。
 - **项目的 Git 钩子没有执行**：插件自己的工作树和内部提交不运行钩子，也不签名。准备工作请写进 `setup`。你自己提交时一切照常。
-- **工人面板没弹出来**：面板服务可能已经在跑（dispatch 回复里会写 (already open)），这时不会重复弹窗——直接打开 http://127.0.0.1:37421/ 即可（端口被 DS_WORKERS_PANEL_PORT 改过时用对应端口）。想让自己那次 dispatch 必弹浏览器，关掉已有的面板服务进程再派发；或设 DS_WORKERS_PANEL_OPEN=0 后永远不自动弹、只手动开地址。注意已打开的面板页面连的是启动它的那个服务进程：换了新版插件要新开会话才会看到新面板样式。
+- **工人面板没弹出来**。检查 `DS_WORKERS_PANEL` 和 `DS_WORKERS_PANEL_OPEN` 是否设为 `0`。已有面板服务时不会重复弹窗。执行 `deno task panel --window` 可重开窗口，不用停止原有服务。
 - **Unknown engine / 模型指向别家引擎被拒**：任务里的 engine 写了不存在的 id（拼错、或本机没装且没注册自定义）会在派发前报错并列出全部已知 id；模型带了别的引擎前缀（给 codex 传 deepseek:、给 muse 传 flash）同理被拒。先调 engines 工具确认 id 与本机可用性，再逐任务改对（opencode 记得写 provider/model）。
 - **dispatch 提示已到最大嵌套深度**：说明当前进程的 DS_WORKERS_DEPTH 已达 DS_WORKERS_MAX_DEPTH（默认 3）——这是防无限递归的守卫，该层工人应直接把活做完。确需更深时在启动最上层宿主的环境里调大 DS_WORKERS_MAX_DEPTH 后重启，成本和延迟按层乘上去，不建议超过 3。
 - **Codex 工人看不到嵌套工具**。核对深度、`DS_WORKERS_NESTED`、角色及 CLI 是否支持 `-c`。检查该任务的 stderr。调研与复核角色不注入嵌套工具。

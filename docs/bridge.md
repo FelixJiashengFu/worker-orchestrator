@@ -6,7 +6,7 @@
 
 建议使用最新的 Deno 2。Hub 和云端会话使用跨进程文件锁，需要 Deno 2.7 或更新版本。Windows 上的 shell 测试使用 Git for Windows 自带的 Bash。
 
-升级到 0.17.0 后，新建会话，试着对 Codex 说下面几句话。
+升级到 0.18.0 后，新建会话，试着对 Codex 说下面几句话。
 
 - 用 `engines` 列出本机可用的 ACP 客户端，先不要派工。
 - 用 `quota` 查询 Codex 和 Muse 的剩余比例及重置时间，标明数据来源。
@@ -14,6 +14,10 @@
 - 把 [acp-plan.json](../examples/acp-plan.json) 交给 `plan`，只看依赖，不启动任何模型。
 
 `plan` 与 `compose` 离线运行。`engines` 默认只看本地，发现程序或环境变量不代表账号可用。`quota` 可能访问已登录的服务商。任何真正派发的任务都可能产生费用。
+
+## 会话管理
+
+在面板点击「会话 Bot」，或调用 `bot` 并发送 `{"command":"进行中 dsh"}`。查询、归档、单任务确认与 DSH 配置见[使用说明](session-bot.md)。
 
 ## 接入 ACP
 
@@ -72,7 +76,7 @@ $env:DS_WORKERS_CUSTOM_ENGINES = '[{"id":"my-acp","kind":"acp","label":"Local AC
 需要多个窗口持续管理同一批任务时，在插件根目录启动 Hub，保留该终端，再打开新的宿主会话。GitHub 安装的 Windows Codex 插件通常位于下列目录。
 
 ```powershell
-Set-Location "$env:USERPROFILE\.codex\plugins\cache\deepseek-harness\deepseek-harness\0.17.0"
+Set-Location "$env:USERPROFILE\.codex\plugins\cache\deepseek-harness\deepseek-harness\0.18.0"
 deno task hub
 ```
 

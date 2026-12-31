@@ -2,6 +2,12 @@
 
 本项目所有值得记录的用户可见变更都写在这里，格式遵循 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [语义化版本](https://semver.org/)。
 
+## [0.18.0] - 2026-12-31
+
+- [会话 Bot](docs/session-bot.md) 支持跨宿主会话检索、归档、详情跟进以及停止和重试的二次确认。新增 `bot` MCP 工具、`deno task bot` 和 `deno task panel --window`。
+- 面板按页收集匹配任务。会话概览复用历史状态计数。ACP 在发出任务前记录协商结果，取消后仍可查看模型和推理档位。
+- 可用 `DS_WORKERS_DSH_ACP_PATCH` 为 DSH ACP 工人选择本机配置覆盖文件。
+
 ## [0.17.0] - 2026-12-30
 
 - [15 种本地主控接入方式](docs/hosts.md)均有对应工人。运行 `deno task host --list` 查看配置入口，`--check` 验证本地服务。云端任务仍需要单独授权。

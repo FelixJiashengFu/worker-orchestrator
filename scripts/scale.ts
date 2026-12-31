@@ -30,7 +30,8 @@ const home = Deno.makeTempDirSync({ prefix: "orchestrator-scale-" });
 Deno.env.set("DS_WORKERS_HOME", home);
 Deno.env.delete("DS_WORKERS_CUSTOM_ENGINES");
 try {
-  const { panelSnapshot } = await import("../server/harness.ts");
+  const { botIndex } = await import("../server/bot-index.ts");
+  const { panelSnapshot, knownRuns } = await import("../server/harness.ts");
   const origin = Date.now() - 86_400_000;
   const task = (i: number) => ({
     id: "task-" + i, title: "Review package " + i, state: "done", engine: "codex",
@@ -49,6 +50,10 @@ try {
   measure("panel/1024-tasks/paged", 24, () => panelSnapshot({}).runs[0].tasks.length);
   for (let i = 1; i <= 240; i++) addRun("run-" + i, i, 20);
   measure("panel/241-runs", 160, panel);
+  measure("bot/summary/without-counts", 5824, () =>
+    botIndex(knownRuns().map((entry) => ({ ...entry, states: undefined })), "summary", "", 0, 10).total);
+  measure("bot/summary/with-counts", 5824, () => botIndex(knownRuns(), "summary", "", 0, 10).total);
+  measure("bot/list/page", 10, () => botIndex(knownRuns(), "list", "", 5100, 10).items.length);
   scheduler("plan/8", 8, 0);
   scheduler("plan/1024-independent", 1024, 0);
   scheduler("plan/512-shared-512-independent", 1024, 512);

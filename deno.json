@@ -1,5 +1,7 @@
 {
   "tasks": {
+    "bot": "deno run --no-config -A scripts/panel.ts --window --bot",
+    "panel": "deno run --no-config -A scripts/panel.ts",
     "host": "deno run --no-config -A scripts/host.ts",
     "studio": "deno run -A --no-config server/main.ts --studio",
     "studio:window": "deno run -A --no-config server/main.ts --studio --window",

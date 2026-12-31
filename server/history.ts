@@ -2,12 +2,26 @@
 // the small fields needed for sorting and paging. Never cache a prompt, report
 // or a mutable Run across scans. Commands that mutate runs use getRun instead.
 import { join } from "node:path";
-import type { Run } from "./harness.ts";
+import type { Run, Task } from "./harness.ts";
+
+export function taskRoute(task: Task) {
+  const last = task.attempts.at(-1);
+  // A queued retry can already name another engine or model before it has an attempt.
+  const current = task.state !== "queued" && task.state !== "preparing" &&
+    (!last?.engine || last.engine === task.engine) ? last : undefined;
+  return {
+    model: String(current?.model ?? current?.requestedModel ?? task.model ?? ""),
+    effort: String(current?.observedEffort ?? current?.requestedEffort ?? task.effort ?? ""),
+    modelReported: !!current?.model,
+    effortReported: !!current?.observedEffort,
+  };
+}
 
 type Header = {
   id: string;
   createdAt: number;
   count: number;
+  states?: Readonly<Record<string, number>>;
   cleaned: boolean;
   active: boolean;
   study: boolean;
@@ -31,7 +45,10 @@ export class RunHistory {
   constructor(private root: string, private active: (r: Run) => boolean) {}
 
   private header(r: Run): Header {
+    const states: Record<string, number> = Object.create(null);
+    for (const task of r.tasks) states[task.state] = (states[task.state] ?? 0) + 1;
     return {
+      states,
       id: r.id, createdAt: r.createdAt, count: r.tasks.length,
       cleaned: !!r.cleaned, active: this.active(r), study: !!r.study,
     };
@@ -39,6 +56,11 @@ export class RunHistory {
 
   local(r: Run): HistoryItem {
     return { ...this.header(r), read: () => r };
+  }
+
+  lookup(id: string) {
+    if (!/^[a-z0-9_-]{1,80}$/i.test(id)) return;
+    return readRun(join(this.root, id, "run.json"), id);
   }
 
   scan(live: Run[]): HistoryItem[] {
