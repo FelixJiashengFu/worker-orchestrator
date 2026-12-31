@@ -4,16 +4,50 @@ import { activity } from "./inbox-activity.ts";
 import { knownRuns } from "./harness.ts";
 import { workerDepth } from "./engines.ts";
 import { STATE_HOME } from "./util.ts";
+import {projectActivity} from "./assistant/db.ts";
 import { sessionBot } from "./bot.ts";
 import { editPrefs } from "./inbox-state.ts";
 import { taskFiles } from "./inbox-files.ts";
+import { extractDocument } from "./inbox-documents.ts";
 import { createWorkspace, readProfile, savedProjects, saveProfile } from "./inbox-library.ts";
 import { filters, InboxError, listInbox, locate, threadDetail, threadFor } from "./inbox-index.ts";
 import { localEngines, previewTurn, sendTurn, workspace } from "./inbox-send.ts";
 import { herdr, herdrConfirm, herdrPreview } from "./herdr.ts";
+import {
+  assignment,
+  attachWorkspace,
+  createProject,
+  deleteProject,
+  editProject,
+  listProjects,
+  moveChat,
+  parseBundle,
+  projectAccess,
+  projectBundle,
+  projectDetail,
+  projectFields,
+  projectItem,
+  removeItem,
+  saveItems,
+  searchDocuments,
+} from "./project-store.ts";
 
 const ops = {
-  list: ["query", "project", "group", "filter", "limit", "offset", "body"],
+  list: ["query", "project", "group", "filter", "limit", "offset", "body", "projectId"],
+  projectCreate: ["repo", "data"],
+  projectWorkspace: ["projectId", "version", "repo"],
+  projectEdit: ["projectId", "version", "patch"],
+  projectDelete: ["projectId", "version", "confirmName"],
+  projectDetail: ["projectId"],
+  projectItem: ["projectId", "itemId"],
+  projectSave: ["projectId", "version", "items", "itemId"],
+  projectRemove: ["projectId", "version", "itemId"],
+  projectMove: ["projectId", "ref", "assignmentVersion"],
+  projectAccess: ["projectId", "version", "mode"],
+  projectExport: ["projectId", "version", "memory", "knowledge"],
+  projectImport: ["bundle", "name", "instructions", "knowledge", "repo"],
+  projectSearch: ["projectId", "query"],
+  documentText: ["format", "data"],
   thread: ["ref", "before", "includeContent"],
   files: ["ref", "includeContent"],
   update: ["ref", "patch", "version"],
@@ -35,6 +69,12 @@ const ops = {
     "memoryIds",
     "files",
     "useCheckpoint",
+    "projectId",
+    "projectTask",
+    "assignmentVersion",
+    "useProjectMemory",
+    "useKnowledge",
+    "attachments",
   ],
   send: ["token"],
   activity: ["date", "project"],
@@ -107,7 +147,10 @@ export async function inbox(input: unknown, client: string, surface: "mcp" | "pa
   if (
     !panel &&
     (!inboxTool.inputSchema.properties.action.enum.includes(action) || "body" in p || "shareMemory" in p ||
-      "memoryIds" in p || "files" in p || "useCheckpoint" in p)
+      "memoryIds" in p || "files" in p || "useCheckpoint" in p ||
+      ["projectId", "projectTask", "assignmentVersion", "useProjectMemory", "useKnowledge", "attachments"].some((k) =>
+        k in p
+      ))
   ) {
     throw new InboxError("此操作只允许从本机控制面板发起。", 403);
   }
@@ -116,15 +159,75 @@ export async function inbox(input: unknown, client: string, surface: "mcp" | "pa
     throw new InboxError("查看变更请明确指定 includeContent。", 403);
   }
   switch (action) {
+    case "projectSearch":
+      return searchDocuments(p.projectId, p.query);
+    case "projectExport":
+      return { bundle: projectBundle(p.projectId, p.version, p.memory, p.knowledge) };
+    case "projectImport": {
+      const { data, entries } = parseBundle(p.bundle, p.name, p.instructions, p.knowledge);
+      if (p.repo === null) return { project: createProject("", data, entries) };
+      const { repo } = p.repo === undefined ? await createWorkspace(data.name.slice(0, 64)) : await workspace(p.repo);
+      return { project: createProject(repo, data, entries) };
+    }
+    case "projectAccess":return projectAccess(p.projectId,p.version,p.mode);
+    case "documentText":
+      return await extractDocument(p.format, p.data);
+    case "projectCreate": {
+      const data = projectFields(p.data);
+      if (p.repo === null) return { project: createProject("", data) };
+      const { repo } = p.repo === undefined ? await createWorkspace(data.name.slice(0, 64)) : await workspace(p.repo);
+      return { project: createProject(repo, data) };
+    }
+    case "projectWorkspace": {
+      const { project } = projectDetail(p.projectId);
+      if (project.repo || project.archived || project.version !== p.version) {
+        throw new InboxError("项目已变化或已有工作区，请刷新后再试。", 409);
+      }
+      const { repo } = p.repo === undefined ? await createWorkspace(project.name.slice(0, 64)) : await workspace(p.repo);
+      return { project: attachWorkspace(p.projectId, p.version, repo) };
+    }
+    case "projectEdit":
+      return { project: editProject(p.projectId, p.version, p.patch) };
+    case "projectDelete":
+      return deleteProject(p.projectId, p.version, p.confirmName);
+    case "projectDetail":
+      return projectDetail(p.projectId);
+    case "projectItem":
+      return { item: projectItem(p.projectId, p.itemId) };
+    case "projectSave":
+      return saveItems(p.projectId, p.version, p.items, p.itemId);
+    case "projectRemove":
+      return removeItem(p.projectId, p.version, p.itemId);
+    case "projectMove": {
+      const { key, entries, row } = threadFor(p.ref);
+      if (row.open) throw new InboxError("请等当前工人结束后再移动会话。", 409);
+      return moveChat(key, entries[0].originalProject, p.assignmentVersion, p.projectId);
+    }
     case "list": {
-      const page = listInbox(p);
       if (panel) {
+        const directory = listProjects();
+        const page = listInbox(p, Date.now(), (key, original, at) => {
+          const { project } = assignment(directory, key, original);
+          if (project) {
+            project.chats++;
+            project.lastChat = Math.max(project.lastChat, at);
+          }
+          return project;
+        });
         const labels = new Map(savedProjects().map((item) => [item.path, item.name]));
         for (const item of page.projects) if (!labels.has(item.path)) labels.set(item.path, item.name);
+        for (const item of directory.projects.values()) {
+          if (item.repo && !labels.has(item.repo)) labels.set(item.repo, item.repo.split(/[\\/]/).at(-1) || item.repo);
+        }
         page.projects = [...labels].map(([path, name]) => ({ path, name }));
         for (const item of page.items) item.workspace = labels.get(item.repo) || item.workspace;
-        return page;
+        const direct=projectActivity();
+        return { ...page, collections: [...directory.projects.values()].map(p=>{
+          const row=direct.get(p.id);
+          return {...p,chats:p.chats+(row?.count||0),assistantChats:row?.count||0,lastChat:Math.max(p.lastChat,row?.updated||0)};
+        }) };
       }
+      const page = listInbox(p);
       return {
         counts: page.counts,
         total: page.total,
@@ -137,11 +240,18 @@ export async function inbox(input: unknown, client: string, surface: "mcp" | "pa
     }
     case "thread": {
       const detail = threadDetail(p.ref, p.before as number | undefined);
-      if (panel) return detail;
+      if (panel) {
+        const origin = detail.turns.at(-1)?.tasks[0]?.originalProject;
+        const link = assignment(listProjects(), detail.row.key, origin);
+        return { ...detail, project: link.project, assignmentVersion: link.revision };
+      }
       const { repo: _path, ...row } = detail.row;
       return {
         row,
-        turns: detail.turns.map((turn) => ({ ...turn, tasks: turn.tasks.map(({ repo: _repo, ...task }) => task) })),
+        turns: detail.turns.map((turn) => ({
+          ...turn,
+          tasks: turn.tasks.map(({ repo: _repo, originalProject: _pid, projectTask: _card, ...task }) => task),
+        })),
         more: detail.more,
       };
     }
@@ -166,10 +276,15 @@ export async function inbox(input: unknown, client: string, surface: "mcp" | "pa
       }
     }
     case "engines": {
-      const current = panel && Deno.args.includes("--inbox")
+      const current = panel && (Deno.args.includes("--inbox") || Deno.args.includes("--projects"))
         ? await workspace(Deno.cwd()).then((w) => w.repo).catch(() => undefined)
         : undefined;
-      return { engines: localEngines(), herdr: !!Deno.env.get("DS_WORKERS_HERDR_SOCKET"), current };
+      return {
+        engines: localEngines(),
+        herdr: !!Deno.env.get("DS_WORKERS_HERDR_SOCKET"),
+        current,
+
+      };
     }
     case "create":
       return await createWorkspace(p.name);

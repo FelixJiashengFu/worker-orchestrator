@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { containsSecret } from "./inbox-catalog.ts";
 
 export type ThreadPrefs = {
   pinned?: boolean;
@@ -9,6 +10,7 @@ export type ThreadPrefs = {
   alias?: string;
   note?: string;
   draft?: string;
+  outbox?: string[];
   version?: number;
 };
 const KEY = /^[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
@@ -32,12 +34,24 @@ function text(field: string, value: unknown, error: string): string {
   if (field === "note" || field === "draft" ? value.includes("\r") : /[\r\n]/.test(value)) fail(`${error}: ${field}`);
   return value;
 }
+function outbox(value: unknown, error: string): string[] {
+  if (!Array.isArray(value) || value.length > 8 || value.length !== new Set(value).size) fail(error);
+  return value.map((v) => {
+    const message = text("draft", v, error);
+    if (!message.trim() || message.includes("\0") || error === PATCH && containsSecret(message)) fail(error);
+    return message;
+  });
+}
 function patchPrefs(target: ThreadPrefs, patch: unknown): ThreadPrefs {
   if (!isRecord(patch)) fail(PATCH);
   const out: ThreadPrefs = { ...target };
   for (const field of Object.keys(patch)) {
     const value = patch[field];
-    if (BOOLS.has(field)) {
+    if (field === "outbox") {
+      const pending = outbox(value, PATCH);
+      if (pending.length) out.outbox = pending;
+      else delete out.outbox;
+    } else if (BOOLS.has(field)) {
       if (typeof value !== "boolean") fail(`${PATCH}: ${field}`);
       out[field as "pinned" | "muted"] = value;
     } else if (field === "laterUntil") {
@@ -59,7 +73,9 @@ function entry(raw: unknown): ThreadPrefs {
   const out: ThreadPrefs = {};
   for (const field of Object.keys(raw)) {
     const value = raw[field];
-    if (field === "version") {
+    if (field === "outbox") {
+      out.outbox = outbox(value, STORAGE);
+    } else if (field === "version") {
       if (!nonNegInt(value)) fail(STORAGE);
       out.version = value;
     } else if (BOOLS.has(field)) {

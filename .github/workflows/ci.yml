@@ -39,6 +39,11 @@ jobs:
         run: deno task check
       - name: Lint the server
         run: deno task lint
+      - name: Boot the portable desktop distribution offline
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then platform=win32-x64; else platform=linux-x64-glibc; fi
+          python -B desktop/package.py --cache "$RUNNER_TEMP/runtimes" --output dist "$platform"
+          python -B desktop/verify.py --launch dist/*.zip
       - name: Verify bundled panel and rebuild from locked frontend sources
         working-directory: panel-ui
         run: |

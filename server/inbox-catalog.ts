@@ -62,7 +62,8 @@ class CatalogError extends Error {}
 function fail(message: string): never {
   throw new CatalogError(message);
 }
-const secret = (s: string) => (s.includes("-----BEGIN") && PRIVATE_KEY.test(s)) || redacts(s);
+export const containsSecret = (s: string) => (s.includes("-----BEGIN") && PRIVATE_KEY.test(s)) || redacts(s);
+const secret = containsSecret;
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 type Fields = Omit<Card, "id" | "createdAt" | "updatedAt" | "version">;
 function content(o: Record<string, unknown>): Fields {

@@ -66,6 +66,8 @@ function project(run: Run, task: Task) {
     ...row,
     ref,
     thread,
+    originalProject: task.conversation?.projectId,
+    projectTask: task.conversation?.projectTask,
     repo: run.repo,
     workspace: basename(run.repo),
     name: safe(String(task.title || task.id)),
@@ -151,6 +153,7 @@ function describe(entries: Entry[], pref: ThreadPrefs, now: number) {
     muted: !!pref.muted,
     note: !!pref.note,
     draft: !!pref.draft,
+    queuedMessages: pref.outbox?.length ?? 0,
     version: pref.version ?? 0,
     updatedAt,
     state: main.state,
@@ -217,17 +220,19 @@ export function listInbox(
     filter?: string;
     query?: string;
     project?: string;
+    projectId?: string;
     group?: string;
     limit?: number;
     offset?: number;
     body?: boolean;
   },
   now = Date.now(),
+  identify?: (thread: string, original: string | undefined, at: number) => { id: string; name: string } | undefined,
 ) {
   const { filter = "inbox", query = "", project = "", group = "", limit = 40, offset = 0, body = false } = options;
   if (
     !filters.includes(filter as View) || typeof query !== "string" || query.length > 160 ||
-    typeof project !== "string" ||
+    typeof project !== "string" || (options.projectId !== undefined && typeof options.projectId !== "string") ||
     typeof group !== "string" || typeof body !== "boolean" || !Number.isSafeInteger(limit) || limit < 1 ||
     limit > 100 ||
     !Number.isSafeInteger(offset) || offset < 0
@@ -239,7 +244,7 @@ export function listInbox(
   day.setHours(0, 0, 0, 0);
   const start = day.getTime(), end = day.setDate(day.getDate() + 1);
   const q = query.toLowerCase().trim();
-  const rows: Row[] = [];
+  const rows: (Row & { projectId?: string; projectName?: string; projectTasks?: string[] })[] = [];
   // A run can own hundreds of tasks. Parse it at most once per search, keep no text across calls.
   const bodies = new Map<string, Set<string>>();
   const hit = (entry: Entry) => {
@@ -256,16 +261,33 @@ export function listInbox(
   for (const [key, entries] of scan()) {
     const pref = prefs[key] ?? {};
     const row = describe(entries, pref, now);
+    const owner = identify?.(key, entries[0].originalProject, row.updatedAt);
     projects.set(row.repo, row.workspace);
     if (row.group) groups.add(row.group);
+    if (options.projectId && options.projectId !== owner?.id) continue;
     if ((project && project !== row.repo) || (group && group !== row.group)) continue;
     if (
-      q && !matches([row.title, row.workspace, row.group, pref.note].join(" "), q) &&
+      q && !matches([row.title, row.workspace, row.group, pref.note, owner?.name].join(" "), q) &&
       !entries.some((t) => matches([t.ref, t.name, t.engine, t.agent, t.model, t.effort, t.state].join(" "), q)) &&
       !(body && entries.some(hit))
     ) continue;
     for (const k of filters) if (applies(row, k, start, end)) counts[k]++;
-    if (applies(row, filter as View, start, end)) rows.push(row);
+    if (applies(row, filter as View, start, end)) {
+      rows.push(
+        owner
+          ? {
+            ...row,
+            projectId: owner.id,
+            projectName: owner.name,
+            projectTasks: [
+              ...new Set(
+                entries.flatMap((e) => e.projectTask && e.originalProject === owner.id ? [e.projectTask] : []),
+              ),
+            ],
+          }
+          : row,
+      );
+    }
   }
   rows.sort((a, b) =>
     (filter === "today" ? 0 : rank(a) - rank(b)) || b.updatedAt - a.updatedAt || a.key.localeCompare(b.key)

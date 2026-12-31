@@ -9,7 +9,10 @@ Deno.test({
   ignore: Deno.build.os === "windows",
   fn: async () => {
     const root = Deno.makeTempDirSync({ prefix: "wo-hc-" });
-    const repo = join(root, "repo"), address = join(root, "hc.sock"), cli = join(root, ".local", "bin", "pi");
+    Deno.mkdirSync(join(root, "herdr-core"));
+    const repo = join(root, "repo"),
+      address = join(root, "herdr-core", "lab.1.sock"),
+      cli = join(root, ".local", "bin", "pi");
     Deno.mkdirSync(join(root, ".local", "bin"), { recursive: true });
     Deno.writeTextFileSync(cli, "", { mode: 0o700 });
     Deno.env.set("HOME", root);
@@ -57,6 +60,16 @@ Deno.test({
       const preview = () => herdrPreview({ terminal: "t1", text: "Please continue" }, client);
       const list = await herdr("terminals");
       assert.equal(list.terminals?.length, 1);
+      Deno.env.delete("HC_SOCKET");
+      Deno.env.set("HC_SESSION", "lab.1");
+      Deno.env.set("XDG_RUNTIME_DIR", root);
+      Deno.env.set("DS_WORKERS_HERDR_SOCKET", "auto");
+      assert.equal(
+        (await herdr("terminals")).terminals?.[0].id,
+        "t1",
+        "XDG runtime sockets sit directly inside herdr-core",
+      );
+      Deno.env.set("DS_WORKERS_HERDR_SOCKET", address);
       assert.equal((await herdr("screen", "t1")).text, "Hello");
       await assert.rejects(preview());
       await assert.rejects(herdr("screen", "machine/t1"));

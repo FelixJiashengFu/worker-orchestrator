@@ -23,7 +23,10 @@ function _staticPreview(text,kind) {
       }
     }
     const pane=document.createElement('div');pane.className='desk-static';
-    pane.append(table);return pane;
+    pane.tabIndex=0;
+    pane.setAttribute('role','region');pane.setAttribute('aria-label','表格预览');
+    pane.append(table);
+    return chartPreview(rows,pane);
   }
   if(!['html','htm','svg'].includes(kind))return;
   // Parse in inert template contents. Construct a new tree with no event, link, style or resource attributes.
@@ -61,4 +64,86 @@ function _staticPreview(text,kind) {
   }
   visit(pane,template.content,0,false);
   return pane.children.length?pane:null;
+}
+
+function chartPreview(rows,table){
+  const [names,...values]=rows;
+  if(values.length<2||names.length<2)return table;
+  const numeric=names.map((_,i)=>i).filter(i=>values.every(row=>{
+    const v=(row[i]||'').trim();
+    return /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(v)&&Number.isFinite(Number(v))&&Math.abs(Number(v))<1e100;
+  }));
+  if(!numeric.length)return table;
+  const index=numeric.find(i=>i!==0)??numeric[0];
+  const display=el('div','chart-view');
+  const plot=el('div','chart-plot');
+  const series=select(numeric.map(i=>[String(i),names[i]||'第 '+(i+1)+' 列']),String(index));
+  const mode=select([['table','表格'],['bar','柱状图'],['scatter','散点图'],['line','折线图']],'table');
+  mode.setAttribute('aria-label','数据视图');series.setAttribute('aria-label','纵轴数据');
+  const caption=node('output'),scrub=node('input');scrub.type='range';scrub.min='0';scrub.max=String(values.length-1);scrub.value='0';
+  scrub.setAttribute('aria-label','检查数据行');
+  const controls=el('div','chart-tools',mode,series);
+  const chart=el('div','chart',plot,caption,scrub);
+  const shape=(tag,attrs,text)=>{
+    const svg=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for(const [k,v] of Object.entries(attrs))svg.setAttribute(k,String(v));
+    if(text!==undefined)svg.textContent=text;
+    return svg;
+  };
+  const fmt=n=>String(Number(n.toPrecision(4)));
+  function draw(){
+    const show=mode.value!=='table';
+    chart.hidden=series.hidden=!show;table.hidden=show;
+    if(!show)return;
+    const yIndex=Number(series.value),bars=mode.value==='bar';
+    const xNumeric=!bars&&numeric.includes(0)&&yIndex!==0;
+    const rowNumbers=yIndex===0;
+    const xName=rowNumbers?'行号':names[0]||'第 1 列',yName=names[yIndex]||'第 '+(yIndex+1)+' 列';
+    const xs=values.map((r,i)=>xNumeric?Number(r[0]):i);
+    const ys=values.map(row=>Number(row[yIndex]));
+    const xMin=Math.min(...xs),xMax=Math.max(...xs);
+    let yMin=Math.min(...ys),yMax=Math.max(...ys);
+    if(bars){yMin=Math.min(0,yMin);yMax=Math.max(0,yMax);}
+    if(yMin===yMax){const pad=Math.abs(yMin)*.05||1;yMin-=pad;yMax+=pad;}
+    const px=i=>bars?75+(i+.5)*456/xs.length:75+456*(xMin===xMax?.5:(xs[i]-xMin)/(xMax-xMin));
+    const py=v=>232-(v-yMin)/(yMax-yMin)*198;
+    const xLabel=i=>rowNumbers?String(i+1):values[i][0];
+    const graph=shape('svg',{viewBox:'0 0 580 280',role:'img','aria-label':xName+' 与 '+yName+' · '+values.length+' 行'});
+    graph.append(shape('text',{x:75,y:17},yName.slice(0,42)));
+    for(let tick=0;tick<=4;tick++){
+      const value=yMin+(yMax-yMin)*tick/4;
+      graph.append(shape('line',{x1:75,x2:531,y1:py(value),y2:py(value),class:'gridline'}),
+        shape('text',{x:67,y:py(value)+4,'text-anchor':'end'},fmt(value)));
+    }
+    if(mode.value==='line'){
+      graph.append(shape('polyline',{points:ys.map((y,i)=>px(i)+','+py(y)).join(' '),fill:'none',stroke:'currentColor','stroke-width':1.6}));
+    }
+    const points=[];
+    const inspect=i=>{
+      const active=Math.max(0,Math.min(i,values.length-1));
+      for(const [k,dot] of points.entries())dot.setAttribute('data-selected',String(k===active));
+      caption.textContent=xName+'  '+xLabel(active)+'     ·     '+yName+'  '+values[active][yIndex];
+      scrub.value=String(active);
+    };
+    const step=Math.max(1,Math.ceil(values.length/5));
+    const width=Math.max(1,Math.min(36,320/values.length));
+    for(const [i,y] of ys.entries()){
+      const point=bars?shape('rect',{x:px(i)-width/2,y:Math.min(py(y),py(0)),height:Math.max(1,Math.abs(py(0)-py(y))),width,rx:1}):
+        shape('circle',{cx:px(i),cy:py(y),r:3.9});
+      point.addEventListener('pointerenter',()=>inspect(i));
+      point.addEventListener('click',()=>inspect(i));
+      point.append(shape('title',{},xLabel(i)+' · '+values[i][yIndex]));
+      graph.append(point);points.push(point);
+      if(!xNumeric&&i%step===0)graph.append(shape('text',{x:px(i),y:252,'text-anchor':'middle'},String(xLabel(i)).slice(0,8)));
+    }
+    if(xNumeric){
+      const ticks=xMax===xMin?1:5;
+      for(let i=0;i<ticks;i++)graph.append(shape('text',{x:75+456*(ticks===1?.5:i/4),y:252,'text-anchor':'middle'},fmt(xMin+(xMax-xMin)*i/4)));
+    }
+    graph.append(shape('text',{x:303,y:275,'text-anchor':'middle'},xName.slice(0,42)));
+    plot.replaceChildren(graph);scrub.oninput=()=>inspect(Number(scrub.value));inspect(Number(scrub.value));
+  }
+  mode.onchange=series.onchange=draw;
+  display.append(controls,table,chart);draw();
+  return display;
 }

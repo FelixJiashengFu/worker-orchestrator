@@ -20,18 +20,23 @@ function label(s: unknown, max: number) {
 function endpoint() {
   let socket = Deno.env.get("DS_WORKERS_HERDR_SOCKET")?.trim();
   if (socket === "auto") {
-    const session = Deno.env.get("HC_SESSION") || "default";
-    if (!/^[A-Za-z0-9_-]+$/.test(session)) return;
+    const session = Deno.env.get("HC_SESSION")?.trim() || "default";
+    if (!/^[A-Za-z0-9_.-]+$/.test(session) || session === "." || session === "..") return;
+    const windows = Deno.build.os === "windows";
+    const runtime = Deno.env.get("XDG_RUNTIME_DIR") || (windows ? "" : "/run/user/" + Deno.uid());
+    const state = Deno.env.get("XDG_STATE_HOME") || join(HOME, ".local", "state");
+    const account = (Deno.env.get("USERNAME") || "").replace(/[^A-Za-z0-9]/g, "");
     const candidates = [
       Deno.env.get("HC_SOCKET"),
-      ...[Deno.env.get("XDG_RUNTIME_DIR"), Deno.env.get("XDG_STATE_HOME") || join(HOME, ".local", "state")].filter(
-        Boolean,
-      )
-        .map((p) => join(p!, "herdr-core", session, session + ".sock")),
+      ...(windows ? ["\\\\.\\pipe\\herdr-core-" + account + "-" + session + ".sock"] : [
+        join(runtime, "herdr-core", session + ".sock"),
+        join(state, "herdr-core", session, session + ".sock"),
+        join(runtime, "herdr-core", session, session + ".sock"),
+      ]),
     ];
     socket = candidates.find((p) => {
       try {
-        return !!p && (Deno.build.os === "windows" || Deno.lstatSync(p).isSocket);
+        return !!p && (windows || Deno.lstatSync(p).isSocket);
       } catch {
         return false;
       }
@@ -105,8 +110,11 @@ export function herdrRows(result: Dict) {
     const state = live ? label(status.state, 32) || "live" : "finished";
     return [{
       id,
-      name: label(t.name, 80) || label(t.title, 80) || id,
-      agent: label(status.app, 60) || label(t.template, 60),
+      name: label(t.name, 80) || label(t.title, 80) || label(status.title, 80) || id,
+      agent: label(status.app, 60) || label(t.template, 60) || label((t.labels as Dict | undefined)?.["wo-agent"], 60),
+      progress: typeof status.progress === "number" && status.progress >= 0 && status.progress <= 100
+        ? Math.round(status.progress)
+        : null,
       state,
       reason: label(status.kind, 32),
       managed: typeof (t.labels as Dict | undefined)?.["wo-agent"] === "string",
@@ -139,6 +147,9 @@ export async function herdr(action: "terminals" | "screen", terminal?: unknown) 
   return {
     connected: true,
     terminal,
+    status: label((program.status as Dict|null)?.state,32),
+    reason: label((program.status as Dict|null)?.kind,32),
+    message:label((program.status as Dict|null)?.msg,600),
     canReply: canReply(program),
     text: text.slice(-32000),
     truncated: text.length > 32000 || r.complete === false,
@@ -147,11 +158,12 @@ export async function herdr(action: "terminals" | "screen", terminal?: unknown) 
 
 function agentPrograms() {
   if (Deno.env.get("DS_WORKERS_HERDR_CONTROL") !== "1") return [];
-  return ["codex", "claude", "pi", "opencode", "agy", "dsh"].flatMap((name) => {
-    const bin = findOnPath("", name);
-    if (!bin || !isAbsolute(bin) || /\.(cmd|bat)$/i.test(bin)) return [];
-    return [{ name, argv: name === "dsh" ? [bin, "--profile", "tui"] : [bin] }];
-  });
+  return ["codex", "claude", "pi", "omp", "amp", "opencode", "agy", "grok", "devin", "hermes", "codebuddy", "dsh"]
+    .flatMap((name) => {
+      const bin = findOnPath("", name);
+      if (!bin || !isAbsolute(bin) || /\.(cmd|bat)$/i.test(bin)) return [];
+      return [{ name, argv: name === "dsh" ? [bin, "--profile", "tui"] : [bin] }];
+    });
 }
 
 // Only an idle coding program launched here can receive messages. Never force an approval or type in a shell.

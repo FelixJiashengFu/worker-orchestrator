@@ -1,0 +1,28 @@
+// swift-tools-version: 5.9
+import PackageDescription
+import AppleProductTypes
+
+let package = Package(
+    name: "Orchestrator",
+    platforms: [.iOS("17.0")],
+    products: [
+        .iOSApplication(
+            name: "Orchestrator",
+            targets: ["Phone"],
+            bundleIdentifier: "io.github.felixjiashengfu.orchestrator",
+            displayVersion: "@VERSION@",
+            bundleVersion: "1",
+            appIcon: .placeholder(icon: .pencil),
+            accentColor: .presetColor(.orange),
+            supportedDeviceFamilies: [.pad, .phone],
+            supportedInterfaceOrientations: [
+                .portrait, .landscapeRight, .landscapeLeft,
+                .portraitUpsideDown(.when(deviceFamilies: [.pad]))
+            ],
+            additionalInfoPlistContentFilePath: "Privacy.plist"
+        )
+    ],
+    targets: [
+        .executableTarget(name: "Phone", path: ".", exclude: ["Privacy.plist"], resources: [.process("index.html")])
+    ]
+)

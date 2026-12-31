@@ -90,6 +90,11 @@ function visit(base: string, target: string) {
   return base + "open/" + code;
 }
 
+/** A single-use entry passed to our own desktop window over its private process pipe. */
+export function desktopEntry(base:string,control:string) {
+  return visit(base,"/?inbox=1&view=assistant&window=1"+control);
+}
+
 /** Serves /open/<code>, once. */
 export function visitHandler(pathname: string): Response | null {
   if (!pathname.startsWith("/open/")) return null;
