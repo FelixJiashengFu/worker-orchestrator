@@ -7,6 +7,7 @@
 // DS_WORKERS_PANEL_PORT picks the port (default 37421; 0 = ephemeral, for tests).
 
 import { allEngines, BUILTIN_ENGINES, type EngineSpec } from "./engines.ts";
+import { closeTerminalStreams } from "./terminal-stream.ts";
 import { inbox } from "./inbox.ts";
 import { assistant,stopAssistant } from "./assistant/core.ts";
 import { InboxError } from "./inbox-index.ts";
@@ -69,6 +70,11 @@ async function windowSettings(req: Request, url: URL): Promise<Response> {
     if (body?.action === "remember") {
       rememberOpenIn(body.openIn);
       return Response.json({ openIn: openIn() });
+    }
+    if(body?.action==="assistantBrowser"){
+      if(req.headers.get("X-Panel-Session")!==CONTROL_KEY)return settingsError(403,"请通过本机独立窗口打开。");
+      const opened=openPage(url.origin+"/","?inbox=1&view=assistant"+controlPage,"browser");
+      return opened?Response.json({opened}):settingsError(500,"请检查默认浏览器。");
     }
     if (body?.action !== "open") return settingsError(400, "没看懂这个操作，请刷新页面再试。");
     // Hand the key on only to a page that already has it.
@@ -150,6 +156,8 @@ async function updateSettings(req: Request, url: URL, runId: string, taskId: str
 }
 
 const ASSETS = new Map([
+  ["/assets/xterm.css",{path:"./panel-assets/xterm.css",contentType:"text/css; charset=utf-8"}],
+  ["/assets/xterm.js",{path:"./panel-assets/xterm.js",contentType:"text/javascript; charset=utf-8"}],
   ["/assets/panel.css", { path: "./panel.css", contentType: "text/css; charset=utf-8" }],
   ["/assets/liquid-glass.css", { path: "./panel-assets/liquid-glass.css", contentType: "text/css; charset=utf-8" }],
   ["/assets/liquid-glass.js", { path: "./panel-assets/liquid-glass.js", contentType: "text/javascript; charset=utf-8" }],
@@ -241,8 +249,8 @@ async function inboxResponse(req: Request, url: URL, client: string) {
       const result=await assistant(input,client);
       return Response.json(result,{headers:{"cache-control":"no-store","cross-origin-resource-policy":"same-origin","x-content-type-options":"nosniff"}});
     }
-    const upload = url.pathname === "/api/inbox/document" ? "documentText" : url.pathname === "/api/inbox/import" ? "projectImport" : "";
-    const input = await readJson(req.body, upload ? (upload==="documentText" ? 9 : 24) * 1024 * 1024 : 512 * 1024);
+    const upload = url.pathname === "/api/inbox/attachment"?"terminalPreview":url.pathname === "/api/inbox/document" ? "documentText" : url.pathname === "/api/inbox/import" ? "projectImport" : "";
+    const input = await readJson(req.body, upload ? (upload==="projectImport" ? 24 : 9) * 1024 * 1024 : 512 * 1024);
     if (upload && (input as { action?: string } | null)?.action !== upload) return settingsError(400,"请检查上传内容。");
     const result = await inbox(input, client, "panel");
     return Response.json(result, { headers: { "cache-control": "no-store" } });
@@ -253,7 +261,7 @@ async function inboxResponse(req: Request, url: URL, client: string) {
 
 /** Everything the panel page asks for. The web page gets here over HTTP, the embedded one over MCP. */
 function api(req: Request, url: URL, client = "panel"): Response | Promise<Response> | null {
-  if (["/api/inbox","/api/inbox/document","/api/inbox/import","/api/assistant"].includes(url.pathname)) return inboxResponse(req, url, client);
+  if (["/api/inbox","/api/inbox/document","/api/inbox/import","/api/inbox/attachment","/api/assistant"].includes(url.pathname)) return inboxResponse(req, url, client);
   if (url.pathname === "/api/bot") return botResponse(req, url, client);
   const settings = /^\/api\/runs\/([a-z0-9][a-z0-9_-]{0,39})\/tasks\/([a-z0-9][a-z0-9_-]{0,39})\/settings$/i.exec(url.pathname);
   if (settings) return updateSettings(req, url, settings[1], settings[2]);
@@ -370,7 +378,7 @@ export async function openStudio(open: boolean | OpenIn = false) {
 }
 
 export async function shutdownPanel(): Promise<void> {
-  await stopAssistant();
+  closeTerminalStreams();await stopAssistant();
   clearStudio();
   starting = null;
   const s = server;
@@ -417,7 +425,7 @@ const MODEL_OPTIONS = buildModelOptions();
 const inboxAsset = (file: string) => Deno.readTextFileSync(new URL("./inbox/" + file, import.meta.url));
 const inboxStyle = ["style.css", "workbench.css","assistant.css"].map(inboxAsset).join("\n");
 const inboxMarkup = inboxAsset("index.html");
-const inboxClient = ["format.js","previews.js","projects.js","composer.js","direct.js","direct-compose.js","direct-thread.js","artifacts.js","customize.js","web-view.js","terminal-view.js","../mobile/rtc.js","devices.js","app.js"].map(inboxAsset).join("\n").replaceAll(/<\/script/gi, "<\\/script");
+const inboxClient = ["../panel-assets/rich-text.js","format.js","previews.js","projects.js","composer.js","direct.js","agenda.js","direct-compose.js","direct-thread.js","artifacts.js","customize.js","web-view.js","terminal-view.js","../mobile/rtc.js","devices.js","app.js"].map(inboxAsset).join("\n").replaceAll(/<\/script/gi, "<\\/script");
 
 /** The panel page. `app` holds the inlined assets when it runs inside a host instead of a browser. */
 const page = (app?: { head: string; tail: string }) => `<!doctype html>

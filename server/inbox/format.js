@@ -76,8 +76,12 @@ function deskNode(tag,text,cls){
   if(text!=null)n.textContent=String(text);
   return n;
 }
+function deskFormula(source,display=false){
+  if(typeof WorkerRichText==='undefined'||!WorkerRichText.formula)return;
+  return WorkerRichText.formula(source,display);
+}
 function deskInline(node,text){
-  const tokens=/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|\[[^\]\n]{1,180}\]\(https?:\/\/[^\s)]{1,800}\))/g;
+  const tokens=/(\x60[^\x60\n]+\x60|\\\([^\n]{1,1024}?\\\)|(?<![\\$])\$(?![\s$])[^$\n]{1,1024}?(?<!\s)\$(?!\$)|\*\*[^*\n]+\*\*|\[[^\]\n]{1,180}\]\(https?:\/\/[^\s)]{1,800}\))/g;
   for(const part of text.split(tokens)){
     if(!part)continue;
     if(part.startsWith('`')&&part.endsWith('`')&&part.length>2)node.append(deskNode('code',part.slice(1,-1)));
@@ -88,6 +92,10 @@ function deskInline(node,text){
       const url=part.slice(split+2,-1);
       if(/^https?:\/\//i.test(url)){a.href=url;a.target='_blank';a.rel='noopener noreferrer';node.append(a);}
       else node.append(part);
+    }else if(part.startsWith('\\(')&&part.endsWith('\\)')){
+      node.append(deskFormula(part.slice(2,-2))||part);
+    }else if(part.startsWith('$')&&part.endsWith('$')&&part.length>2){
+      node.append(deskFormula(part.slice(1,-1))||part);
     }else node.append(part);
   }
 }
@@ -129,6 +137,7 @@ function deskMarkdown(source,onCopy,onPreview){
     const marker=raw.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if(code){
       if(marker&&marker[1][0]===fence[0]&&marker[1].length>=fence.length&&!marker[2].trim()){
+        if(typeof WorkerRichText!=='undefined')WorkerRichText.highlight(code,code.dataset.language);
         code=null;fence='';
       }else code.append(raw+'\n');
       continue;
@@ -138,6 +147,7 @@ function deskMarkdown(source,onCopy,onPreview){
       const box=deskNode('div',null,'code'),head=deskNode('div',marker[2].trim().slice(0,45)||'代码');
       const pre=deskNode('pre'),copy=deskNode('button','复制');
       code=deskNode('code');const active=code;
+      code.dataset.language=marker[2].trim().split(/\s+/)[0].slice(0,22).toLowerCase();
       const buttons=deskNode('span',null,'row');
       if(onPreview){
         const lang=marker[2].trim().split(/\s+/)[0].toLowerCase()||'text';
@@ -147,6 +157,17 @@ function deskMarkdown(source,onCopy,onPreview){
       }
       copy.type='button';copy.onclick=()=>onCopy(active.textContent);buttons.append(copy);head.append(buttons);
       pre.append(code);box.append(head,pre);body.append(box);continue;
+    }
+    const trimmed=raw.trim();
+    const open=trimmed.startsWith('$$')?'$$':trimmed.startsWith('\\[')?'\\[':null;
+    if(open){
+      const closing=open==='$$'?'$$':'\\]';
+      let end=index,source=trimmed.slice(2);
+      while(!source.endsWith(closing)&&source.length<=4096&&end+1<lines.length&&end-index<80)source+='\n'+lines[++end].trimEnd();
+      if(source.endsWith(closing)){
+        const math=deskFormula(source.slice(0,-2),true);
+        if(math){body.append(math);index=end;list=para=null;continue;}
+      }
     }
     const table=deskTable(lines,index);
     if(table){body.append(table.wrap);index=table.end;list=para=null;continue;}

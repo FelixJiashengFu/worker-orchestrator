@@ -38,8 +38,11 @@ function blankAI() {
     memories: [],
     tools: [],
     effort: 'auto',
-    stream: true,
-    historyChars: 24000,
+    stream: ai.defaults?.stream ?? true,
+    historyChars: ai.defaults?.historyChars ?? 24000,
+    autoTools: !!ai.defaults?.autoTools,
+    autoSkills: !!ai.defaults?.autoSkills,
+    recall: !!ai.defaults?.recall,
     useKnowledge: true,
     useProjectMemory: true,
   };
@@ -78,6 +81,8 @@ function clearAi() {
 function _assistantView(kind) {
   rememberAiDraft();
   clearAi();
+  desk.dataset.canvas = '';
+  $('inspect').setAttribute('aria-label', '会话信息');
   $('direct').hidden = true;
   $('direct').replaceChildren();
   if (kind === 'assistant') _workbenchMode('assistant');
@@ -105,6 +110,7 @@ function aiView(view) {
 }
 function aiNav() {
   const items = [
+    ['today', '今日动态', 'today', () => _daily()],
     ['history', '所有对话', 'clock', () => aiDirectory()],
     ['artifact', '产物', 'art', () => _customize('artifact')],
     ['personal', '自定义', 'settings', () => _customize('bot')],
@@ -113,6 +119,10 @@ function aiNav() {
   const tab = ai.view === 'library' ? (ai.shelf === 'artifact' ? 'artifact' : 'personal') : ai.view;
   $('ai-nav').replaceChildren(...items.map(([id, label, svg, fn]) => {
     const b = btn(label, fn, svg);
+    if (id === 'today') {
+      b.id = 'desk-today-link';
+      b.setAttribute('aria-label', '今日动态');
+    }
     b.setAttribute('aria-current', String(tab === id));
     return b;
   }));
@@ -120,6 +130,7 @@ function aiNav() {
     btn('模型与连接', () => _customize('models'), 'plug'),
     ib('用量统计', () => _customize('usage'), 'today'),
     ib('连接其他设备', () => _devices(), 'device'),
+    ib('通用设置', () => _general(), 'settings'),
   );
 }
 function _assistantSearch() {
@@ -223,9 +234,15 @@ async function aiDirectory(project = '') {
     'div',
     'directory-head',
     node('h1', '对话'),
-    el('div', 'row', btn('导入记录', _importChat, 'upload'), btn('新建对话', () => _startChat(), 'plus', 'primary')),
+    el(
+      'div',
+      'row',
+      btn('导入记录', _importChat, 'upload'),
+      !embedded ? ib('备份和恢复对话', _archiveDialog, 'download') : null,
+      btn('新建对话', () => _startChat(), 'plus', 'primary'),
+    ),
   );
-  const search = textbox('', '搜索标题、消息或笔记', 150);
+  const search = textbox('', '搜索标题、消息、model: 或 before:', 150);
   search.type = 'search';
   search.setAttribute('aria-label', '查找助手消息');
   const picker = select([['', '全部项目'], ...(state.list?.collections || []).map((p) => [p.id, p.name])], project);
@@ -295,11 +312,16 @@ async function _linkedChats(p, content) {
 async function aiHome() {
   const info = await direct('home');
   ai.home = info;
+  _applyDefaults(info.preferences);
   return info;
 }
 function aiDefaultSettings(previous) {
   const prefs = { ...blankAI(), ...previous };
   const list = ai.home.providers.filter((p) => p.enabled && p.models.length);
+  if (!previous?.provider && list.some((p) => p.id === ai.defaults?.provider && p.models.includes(ai.defaults.model))) {
+    prefs.provider = ai.defaults.provider;
+    prefs.model = ai.defaults.model;
+  }
   const provider = list.find((p) => p.id === prefs.provider);
   if (!provider && !previous?.provider && list.length) {
     prefs.provider = list[0].id;
@@ -333,7 +355,8 @@ async function _startChat({ project = null, seed, settings } = {}) {
     : hour < 18
     ? '下午好，聊点什么？'
     : '晚上好，聊点什么？';
-  const h = el('div', 'ai-hello', icon('weave'), node('h1', project ? project.name : greeting));
+  const named = info.preferences.data.name ? greeting.split('，')[0] + '，' + info.preferences.data.name : greeting;
+  const h = el('div', 'ai-hello', icon('weave'), node('h1', project ? project.name : named));
   if (project) hero.append(h, node('p', project.description || '此对话会使用项目指令。', 'ai-subtitle'));
   else hero.append(h);
   const shortcuts = el('div', 'ai-starters');
@@ -356,6 +379,7 @@ async function _startChat({ project = null, seed, settings } = {}) {
   if (!mobile.matches) $('ai-input').focus({ preventScroll: true });
 }
 function _assistantRefresh() {
+  if (ai.view === 'today') return _daily();
   if (ai.view === 'chat') return _readChat(ai.detail.chat.id);
   if (ai.view === 'history') return aiDirectory();
   if (ai.view === 'library') return _customize(ai.shelf);
@@ -364,6 +388,8 @@ function _assistantRefresh() {
   return _startChat({ project: ai.project, settings: ai.prefs });
 }
 function _initAssistant() {
+  desk.addEventListener('close', _stopPulse);
+  desk.addEventListener('close', () => canvasDrafts.clear());
   addEventListener('pagehide', _disconnectAll);
   desk.addEventListener('close', _disconnectAll);
   $('devices').onclick = act(() => _devices());
@@ -377,6 +403,11 @@ function _initAssistant() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || sheet.open || !desk.open || !e.metaKey && !e.ctrlKey) return;
+    if (e.shiftKey && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      _daily().catch(problem);
+      return;
+    }
     if (e.key === ',' && aiMode()) {
       e.preventDefault();
       _customize('models').catch(problem);

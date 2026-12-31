@@ -47,6 +47,8 @@ Deno.test({
         calls.push({ method, params });
         const result = method === "terminal.list"
           ? { terminals: [t] }
+          : method === "terminal.put"
+          ? { path: "/fixture/check.md", bytes: 4 }
           : method === "terminal.read"
           ? { text: "\x1b[31mHello\x1b[0m", complete: true }
           : t;
@@ -88,6 +90,14 @@ Deno.test({
       t.foreground.name = "sh";
       await assert.rejects(preview());
       t.foreground.name = "pi";
+      const file = { name: "check.md", data: btoa("docs") };
+      await assert.rejects(herdrPreview({ terminal: "t1", file }, "embedded"));
+      await assert.rejects(herdrPreview({ terminal: "t1", file: { ...file, name: "../check.md" } }, client));
+      const upload = await herdrPreview({ terminal: "t1", file }, client);
+      assert(!("data" in upload.preview));
+      assert.equal((await herdrConfirm(upload.preview.token, client)).path, "/fixture/check.md");
+      await assert.rejects(herdrConfirm(upload.preview.token, client));
+      assert.equal(calls.filter((c) => c.method === "terminal.put").length, 1);
       const active = await preview();
       await herdrConfirm(active.preview.token, client);
       await assert.rejects(herdrConfirm(active.preview.token, client));

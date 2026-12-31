@@ -12,7 +12,8 @@ import { extractDocument } from "./inbox-documents.ts";
 import { createWorkspace, readProfile, savedProjects, saveProfile } from "./inbox-library.ts";
 import { filters, InboxError, listInbox, locate, threadDetail, threadFor } from "./inbox-index.ts";
 import { localEngines, previewTurn, sendTurn, workspace } from "./inbox-send.ts";
-import { herdr, herdrConfirm, herdrPreview } from "./herdr.ts";
+import { terminalStream } from "./terminal-stream.ts";
+import { herdr, herdrConfirm, herdrPreview, herdrEndpoint } from "./herdr.ts";
 import {
   assignment,
   attachWorkspace,
@@ -84,8 +85,9 @@ const ops = {
   card: ["repo", "id"],
   collect: ["repo", "card"],
   forget: ["repo", "id", "version"],
-  terminalPreview: ["terminal", "text", "agent", "repo"],
+  terminalPreview: ["terminal", "text", "agent", "repo","file"],
   terminalConfirm: ["token"],
+  terminalView:["mode","terminal","id"],
   terminals: [],
   screen: ["terminal"],
 } as const;
@@ -374,6 +376,7 @@ export async function inbox(input: unknown, client: string, surface: "mcp" | "pa
         throw new InboxError("操作未完成，请检查条目长度、敏感信息或版本冲突。", 409);
       }
     }
+    case "terminalView":return await terminalStream(client,p,herdrEndpoint);
     case "terminalPreview":
     case "terminalConfirm":
     case "terminals":

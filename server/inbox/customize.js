@@ -613,9 +613,17 @@ async function aiRecords(kind, content, version) {
 }
 function _confirmTool(p, insert) {
   modal('确认工具调用', [
-    note('服务 · ' + p.server),
+    note('服务 · ' + p.server + (p.origin ? ' · ' + p.origin : '')),
     sectionHeading(p.name),
     node('pre', JSON.stringify(p.args, null, 2), 'proposal'),
+    ...(p.workspace ? [note(p.workspace.repo + ' · ' + p.workspace.base)] : []),
+    ...(p.workspace?.branch
+      ? [
+        note('确认后只在新分支 ' + p.workspace.branch + ' 上提交变更，保留你当前的文件、分支与暂存区。'),
+        detailBox('原始文件', p.workspace.before || '（将新建文件）'),
+        detailBox('修改后', p.workspace.after, true),
+      ]
+      : []),
     note('工具可能访问本机文件或外部服务。请核对参数，只对你信任的服务授权本次调用。'),
   ], async () => {
     const result = await direct('toolConfirm', { token: p.token });
@@ -636,7 +644,9 @@ async function toolList(content, v) {
   content.append(sectionHeading('已配置的 MCP 服务'));
   if (!data.servers.length) {
     content.append(
-      note('可在调度器数据目录的 assistant-mcp.json 内添加受信任的 stdio 服务。程序使用绝对路径，连接前不会启动。'),
+      note(
+        '可在调度器数据目录的 assistant-mcp.json 内添加受信任的 stdio 或 Streamable HTTP 服务。连接前不会启动程序或访问服务器。',
+      ),
     );
   }
   for (const s of data.servers) {
@@ -644,8 +654,12 @@ async function toolList(content, v) {
       s.ready ? '重新连接' : '连接',
       () =>
         modal(
-          '启动本机服务',
-          [note('将运行配置文件中的 ' + s.id + ' 并读取工具目录。请先检查程序和参数。')],
+          s.origin ? '连接 MCP 服务' : '启动本机服务',
+          [note(
+            s.origin
+              ? '从 ' + s.origin + ' 获取工具列表。请确认这是你信任的服务器。'
+              : '将运行配置文件中的 ' + s.id + ' 并读取工具目录。请先检查程序和参数。',
+          )],
           async () => {
             await direct('discover', { id: s.id });
             await _customize('tools');
@@ -660,7 +674,12 @@ async function toolList(content, v) {
   content.append(sectionHeading('可用工具', data.tools.length + ' 项'));
   for (const tool of data.tools) {
     const open = btn('查看与运行', () => {
-      const args = textbox(tool.name === 'current_time' ? '{}' : '{\n  "query": ""\n}', 'JSON 参数', 24000, 5);
+      const sample = Object.fromEntries(
+        Object.entries(tool.schema?.properties || {}).map((
+          [k, v],
+        ) => [k, v.type === 'integer' ? 0 : v.type === 'array' ? [] : v.type === 'boolean' ? false : '']),
+      );
+      const args = textbox(JSON.stringify(sample, null, 2), 'JSON 参数', 24000, 5);
       const project = select([
         ['', '选择项目'],
         ...state.list.collections.filter((p) => !p.archived).map((p) => [p.id, p.name]),
@@ -670,7 +689,9 @@ async function toolList(content, v) {
         detailBox('参数结构', JSON.stringify(tool.schema, null, 2)),
         field('调用参数', args),
       ];
-      if (tool.name === 'project_search') parts.push(field('知识来源', project));
+      if (
+        ['project_search', 'list_files', 'read_file', 'find_in_files', 'write_file', 'edit_file'].includes(tool.name)
+      ) parts.push(field('来源项目', project));
       modal(tool.original, parts, async () => {
         let params;
         try {

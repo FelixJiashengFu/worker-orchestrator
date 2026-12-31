@@ -2,6 +2,8 @@ import { search } from "./search.ts";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { Buffer } from "node:buffer";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { InboxError } from "../inbox-index.ts";
 import { choose, fail, type Fields, fields, number, scrub, string, uid } from "./common.ts";
 
@@ -44,7 +46,7 @@ export async function checkPublic(raw: string) {
   if (!addresses.length || addresses.some((a) => !publicAddress(a.address))) fail("不允许读取内部网络。", 403);
   return target;
 }
-type Link = { title: string; url: string };
+type Link = { title: string; url: string; rect?: number[] };
 type Reader = {
   visit: (url: string) => Promise<void>;
   snapshot: () => Promise<{ text: string; title: string; links: Link[]; image: string; top: number; height: number }>;
@@ -67,7 +69,12 @@ const sessions = new Map<
 >();
 let launches = 0;
 async function openReader(): Promise<Reader> {
+  const bundled = fileURLToPath(new URL("../../desktop/reader/index.js", import.meta.url));
   const moduleName = "npm:playwright-core@1.66.1";
+  let packaged = false;
+  try {
+    packaged = Deno.lstatSync(bundled).isFile;
+  } catch { /* Source-only installation. */ }
   type RequestRoute = {
     request: () => { url: () => string; method: () => string; resourceType: () => string };
     abort: () => Promise<void>;
@@ -75,8 +82,34 @@ async function openReader(): Promise<Reader> {
   };
   type Socket = { close: () => Promise<void> };
   try {
-    const { chromium } = await import(moduleName);
-    const executablePath = Deno.env.get("WO_CHROMIUM_PATH") || undefined;
+    const { chromium } = packaged ? createRequire(import.meta.url)(bundled) : await import(moduleName);
+    const candidates = Deno.build.os === "windows"
+      ? ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"].flatMap((k) => {
+        const root = Deno.env.get(k);
+        return root
+          ? [root + "\\Google\\Chrome\\Application\\chrome.exe", root + "\\Microsoft\\Edge\\Application\\msedge.exe"]
+          : [];
+      })
+      : Deno.build.os === "darwin"
+      ? [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      ]
+      : [
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/microsoft-edge",
+      ];
+    const executablePath = Deno.env.get("WO_CHROMIUM_PATH") || candidates.find((p) => {
+      try {
+        return Deno.statSync(p).isFile;
+      } catch {
+        return false;
+      }
+    });
     const browser = await chromium.launch({
       channel: executablePath ? undefined : "chrome",
       executablePath,
@@ -112,7 +145,8 @@ async function openReader(): Promise<Reader> {
       return {
         visit: async (url) => {
           const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
-          if (!response || response.status() >= 400) {
+          // Chromium returns null for a same-document fragment navigation.
+          if ((!response && page.url() !== url) || response?.status() >= 400) {
             fail("网页返回 HTTP " + (response?.status() || "错误") + "，未能打开。", 409);
           }
           webUrl(page.url());
@@ -126,7 +160,15 @@ async function openReader(): Promise<Reader> {
           const doc = await page.evaluate(() => {
             type PageText = {
               innerText: string;
-              querySelectorAll(selector: string): ArrayLike<{ innerText: string; href: string }>;
+              querySelectorAll(
+                selector: string,
+              ): ArrayLike<
+                {
+                  innerText: string;
+                  href: string;
+                  getBoundingClientRect(): { left: number; top: number; right: number; bottom: number };
+                }
+              >;
             };
             const { document, scrollY } = globalThis as unknown as {
               scrollY: number;
@@ -139,16 +181,23 @@ async function openReader(): Promise<Reader> {
             };
             const root = document.querySelector("article, main, [role=main]") || document.body;
             const links: Link[] = [];
-            for (const link of Array.from(root.querySelectorAll("a[href]"))) {
+            for (const link of Array.from(document.body.querySelectorAll("a[href]")).slice(0, 1200)) {
               const title = link.innerText.trim().replace(/\s+/g, " ").slice(0, 120);
-              if (!title || !link.href.startsWith("https://") || links.some((l) => l.url === link.href)) continue;
-              links.push({ title, url: link.href });
-              if (links.length >= 80) break;
+              if (!title || !link.href.startsWith("https://")) continue;
+              const { left, top, right, bottom } = link.getBoundingClientRect();
+              const x = Math.max(0, left),
+                y = Math.max(0, top),
+                w = Math.min(right, 1180) - x,
+                h = Math.min(bottom, 780) - y;
+              const rect = w > 4 && h > 4 && w * h < 160000 ? [x / 11.8, y / 7.8, w / 11.8, h / 7.8] : undefined;
+              if (!rect && links.some((l) => l.url === link.href)) continue;
+              links.push({ title, url: link.href, rect });
             }
+            links.sort((a, b) => Number(!!b.rect) - Number(!!a.rect));
             return {
               title: document.title,
               text: root.innerText.slice(0, 60000),
-              links,
+              links: links.slice(0, 80),
               top: Math.round(scrollY),
               height: document.documentElement.scrollHeight,
             };
@@ -159,7 +208,7 @@ async function openReader(): Promise<Reader> {
             text: scrub(doc.text, 32000),
             links: doc.links.flatMap((l: Link) => {
               try {
-                return [{ title: scrub(l.title, 120), url: webUrl(l.url).href }];
+                return [{ title: scrub(l.title, 120), url: webUrl(l.url).href, rect: l.rect }];
               } catch {
                 return [];
               }
@@ -178,7 +227,10 @@ async function openReader(): Promise<Reader> {
       throw e;
     }
   } catch {
-    fail("未能启动隔离浏览器。请确认已安装 Chrome 或设置 WO_CHROMIUM_PATH，首次启用需要加载 Playwright 驱动。", 409);
+    fail(
+      "未能启动隔离浏览器。请确认已安装 Chrome、Edge 或 Chromium，也可设置 WO_CHROMIUM_PATH。源码版首次启用需要加载 Playwright 驱动。",
+      409,
+    );
   }
 }
 async function expire() {

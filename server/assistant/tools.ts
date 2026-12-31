@@ -8,11 +8,14 @@ import { retrieve } from "../project-search.ts";
 import { type Peer, withPeer } from "../rpc.ts";
 import { Confirmations, fail, type Fields, fields, identifier, obj, rows, scrub, stale, string } from "./common.ts";
 import type { ToolSpec } from "./protocol.ts";
-import { getMessage } from "./threads.ts";
+import { getMessage, handleTool } from "./threads.ts";
 import { webTool } from "./browser.ts";
+import { files, runWorkspace, type WorkspacePlan, workspacePreview } from "./workspace.ts";
+import { type Remote, remoteServer, withRemote } from "./mcp-http.ts";
 
 interface Server {
   id: string;
+  remote?: Remote;
   command: string;
   args: string[];
   cwd: string;
@@ -38,10 +41,15 @@ function servers(): Server[] {
   }
   const all = Object.entries(fields(raw.mcpServers));
   if (all.length > 32) fail("最多配置 32 个 MCP 服务。");
-  return all.flatMap(([id, row]) => {
+  return all.flatMap<Server>(([id, row]) => {
     const r = fields(row);
     if (r.disabled === true) return [];
     if (!/^[a-z0-9][a-z0-9_-]{0,30}$/i.test(id) || id === "builtin") fail("请检查服务名。");
+    if (r.url !== undefined) {
+      fields(r, ["url", "tokenEnv", "disabled", "type"]);
+      const remote = remoteServer(r);
+      return [{ id, remote, command: "", args: [], cwd: "", env: {}, version: digest([id, r]) }];
+    }
     const command = string(r.command, "服务程序", 2048);
     const cwd = string(r.cwd ?? dirname(path), "目录", 2048);
     if (!isAbsolute(command) || !isAbsolute(cwd) || /\.(bat|cmd)$/i.test(command)) {
@@ -70,17 +78,19 @@ function servers(): Server[] {
 }
 async function session<T>(s: Server, run: (peer: Peer) => Promise<T>) {
   try {
+    const start = async (peer: Peer) => {
+      await peer.request("initialize", {
+        protocolVersion: "2025-06-18",
+        clientInfo: { name: "worker-orchestrator", version: "1" },
+        capabilities: {},
+      });
+      await peer.notify("notifications/initialized");
+      return run(peer);
+    };
+    if (s.remote) return await withRemote(s.remote, start);
     return await withPeer(
       { cmd: s.command, args: s.args, cwd: s.cwd, env: s.env, signal: AbortSignal.timeout(40000) },
-      async (peer) => {
-        await peer.request("initialize", {
-          protocolVersion: "2025-06-18",
-          clientInfo: { name: "worker-orchestrator", version: "1" },
-          capabilities: {},
-        });
-        await peer.notify("notifications/initialized");
-        return run(peer);
-      },
+      start,
     );
   } catch {
     fail("MCP 连接未完成，请检查本机配置、服务状态或执行权限。不会自动重试。", 409);
@@ -94,6 +104,20 @@ const querySchema = {
   additionalProperties: false,
 };
 const builtin: Definition[] = [
+  ...files,
+  {
+    name: "ask_user",
+    description: "提出一个需要用户确认的问题，并给出 2 至 9 个简短选项，等待对方回复。",
+    schema: {
+      type: "object",
+      properties: {
+        question: { type: "string" },
+        choices: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 9 },
+      },
+      required: ["question", "choices"],
+      additionalProperties: false,
+    },
+  },
   { name: "search_web", description: "在隔离浏览器中用公开搜索词查找网页", schema: querySchema },
   {
     name: "read_web",
@@ -118,6 +142,7 @@ export function connectorList() {
   return {
     servers: servers().map((s) => ({
       id: s.id,
+      origin: s.remote ? new URL(s.remote.url).origin : undefined,
       ready: discovered.get(s.id)?.every((d) => d.version === s.version) ?? false,
     })),
     tools: availableTools(),
@@ -153,13 +178,26 @@ export function specs(ids: string[], project: string) {
   const defs = availableTools();
   return ids.map((id) => {
     const d = defs.find((t) => t.name === id);
-    if (!d || id === "project_search" && !project) fail("工具已不可用，请检查服务和当前项目。");
+    if (!d || (id === "project_search" || files.some((f) => f.name === id)) && !project) {
+      fail("工具已不可用，请检查服务和当前项目。");
+    }
+    if (files.some((f) => f.name === id) && !listProjects().projects.get(project)?.repo) {
+      fail("请为项目关联 Git 工作区后再选择文件工具。");
+    }
     return d;
   });
 }
-type Plan = { tool: Definition; args: Fields; project: string; revision?: number; message?: string; index?: number };
+type Plan = {
+  tool: Definition;
+  args: Fields;
+  project: string;
+  revision?: number;
+  workspace?: WorkspacePlan;
+  message?: string;
+  index?: number;
+};
 const grants = new Confirmations<Plan>();
-export function previewTool(p: Fields, client: string) {
+export async function previewTool(p: Fields, client: string) {
   const project = p.project ? identifier(p.project) : "";
   const [tool] = specs([identifier(p.name)], project);
   const args = fields(p.args);
@@ -172,16 +210,39 @@ export function previewTool(p: Fields, client: string) {
   }
   const revision = project ? listProjects().projects.get(project)?.version : undefined;
   if (project && !revision) stale();
-  const grant = grants.preview(client, { tool, args, project, revision });
-  return { preview: { ...grant, name: tool.original, server: tool.server, args } };
+  const workspace = files.some((f) => f.name === tool.name)
+    ? await workspacePreview(tool.name, project, args)
+    : undefined;
+  const grant = grants.preview(client, {
+    tool,
+    args,
+    project,
+    revision,
+    workspace,
+    message: source?.id,
+    index: source ? Number(p.index) : undefined,
+  });
+  const origin = servers().find((s) => s.id === tool.server)?.remote?.url;
+  return {
+    preview: {
+      ...grant,
+      name: tool.original,
+      server: tool.server,
+      args,
+      workspace,
+      origin: origin ? new URL(origin).origin : undefined,
+    },
+  };
 }
 export async function runTool(token: unknown, client: string) {
-  const { tool, args, project, revision } = grants.take(client, token);
+  const { tool, args, project, revision, workspace, message, index } = grants.take(client, token);
   if (digest(specs([tool.name], project)[0]) !== digest(tool)) stale();
   if (project && listProjects().projects.get(project)?.version !== revision) stale();
+  if (message) handleTool(message, index, project, "confirmed");
   let text: string;
   try {
-    if (tool.server !== "builtin") {
+    if (workspace) text = await runWorkspace(workspace, args);
+    else if (tool.server !== "builtin") {
       const server = servers().find((s) => s.id === tool.server && s.version === tool.version);
       if (!server) stale();
       const result = await session(
@@ -193,11 +254,18 @@ export async function runTool(token: unknown, client: string) {
         c.text
       );
       text = scrub(lines.join("\n") || JSON.stringify(obj(result.structuredContent)), 16000);
+      if (server.remote?.token) text = text.replaceAll(server.remote.token, "[hidden]");
       for (const [key, value] of Object.entries(server.env)) {
         if (value && /key|secret|token|password|auth/i.test(key)) text = text.replaceAll(value, "[hidden]");
       }
     } else if (tool.name === "search_web" || tool.name === "read_web") {
       text = JSON.stringify(await webTool(tool.name, args), null, 2);
+    } else if (tool.name === "ask_user") {
+      fields(args, ["question", "choices"]);
+      if (!Array.isArray(args.choices) || args.choices.length < 2 || args.choices.length > 9) {
+        fail("请提供 2 至 9 个选项。");
+      }
+      text = [string(args.question, "问题", 800), ...args.choices.map((v) => string(v, "选项", 280))].join("\n");
     } else if (tool.name === "current_time") {
       fields(args, []);
       text = new Date().toLocaleString() + " · " + Intl.DateTimeFormat().resolvedOptions().timeZone;

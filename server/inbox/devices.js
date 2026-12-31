@@ -341,7 +341,16 @@ async function devicePreview(d, msg) {
     const data = await direct('chat', { id: row.id }), t = data.chat;
     if (t.busy || t.archived) throw new Error('对话已更改。');
     p = (await direct('preview', {
-      data: { ...t.settings, id: t.id, revision: t.revision, text: msg.text, project: t.project, tools: [], images },
+      data: {
+        ...t.settings,
+        id: t.id,
+        revision: t.revision,
+        text: msg.text,
+        project: t.project,
+        tools: [],
+        autoTools: false,
+        images,
+      },
     })).preview;
   } else {
     const data = await request('thread', { ref: row.id });
@@ -557,6 +566,15 @@ function _devices() {
         .replaceAll('\\n', '\n'),
     ),
   );
+  if (!embedded && (!navigator.mediaDevices?.getDisplayMedia || !globalThis.RTCPeerConnection)) {
+    box.append(
+      note('当前窗口可能不支持画面共享。可以在系统浏览器中打开同一工作台，然后从新窗口重新配对。'),
+      btn('在系统浏览器打开助手', async () => {
+        await post({ action: 'assistantBrowser' }, '/api/window');
+        toast('请保持本机应用运行。');
+      }, 'globe'),
+    );
+  }
   $('body').append(box);
   paintDevices();
   aiRecents().catch(problem);

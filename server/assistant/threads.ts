@@ -81,7 +81,7 @@ export function clearExpired() {
   });
 }
 export function listThreads(p: Fields) {
-  const q = string(p.query ?? "", "搜索词", 150, true).toLowerCase();
+  let q = string(p.query ?? "", "搜索词", 150, true).toLowerCase();
   const offset = number(p.offset, 1000000), limit = number(p.limit, 100, 40, 1);
   const folder = string(p.folder ?? "", "分组", 80, true), project = string(p.project ?? "", "项目", 80, true);
   const mode = p.filter ?? "all";
@@ -95,6 +95,28 @@ export function listThreads(p: Fields) {
   };
   if (typeof mode !== "string" || !Object.hasOwn(condition, mode)) fail("无效的会话筛选。");
   const where = [condition[mode]], args: string[] = [];
+  q = q.replace(/(?:^|\s)(model|before|after|from|is):(\S+)/gi, (match, kind, value) => {
+    if (kind === "model" || kind === "from") {
+      where.push(
+        "EXISTS (SELECT 1 FROM message m WHERE m.chat=c.id AND instr(lower(m." +
+          (kind === "model" ? "model" : "author") + "),?)>0)",
+      );
+      args.push(value);
+      return " ";
+    }
+    if (
+      (kind === "before" || kind === "after") && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value))
+    ) {
+      where.push("date(c.updated/1000,'unixepoch','localtime')" + (kind === "before" ? "<" : ">=") + "?");
+      args.push(value);
+      return " ";
+    }
+    if (kind === "is" && ["unread", "saved", "pinned", "busy"].includes(value)) {
+      where.push(condition[value]);
+      return " ";
+    }
+    return match;
+  }).trim().replace(/\s+/g, " ");
   if (project) {
     where.push("c.project=?");
     args.push(project);
@@ -124,6 +146,27 @@ export function listThreads(p: Fields) {
     return { items: rows, folders, total, limit, offset };
   });
 }
+export function queuedDrafts(p: Fields) {
+  const id = identifier(p.id);
+  return database(p.text !== undefined || p.remove !== undefined, (db) => {
+    const chat = thread(db, id);
+    if (p.remove !== undefined) {
+      if (
+        p.text !== undefined ||
+        !db.prepare("DELETE FROM outbox WHERE id=? AND chat=?").run(identifier(p.remove), id).changes
+      ) stale();
+    } else if (p.text !== undefined) {
+      if (chat.archived) stale();
+      const text = string(p.text, "待发消息", 12000, false, true).trim();
+      if (Number(db.prepare("SELECT count(*) AS n FROM outbox WHERE chat=?").get(id)?.n) >= 8) {
+        fail("待发列表最多保留 8 条。");
+      }
+      db.prepare("INSERT INTO outbox VALUES(?,?,?,?)").run(uid(), id, text, Date.now());
+      if (chat.draft.trim() === text) db.prepare("UPDATE chat SET draft='' WHERE id=?").run(id);
+    }
+    return { items: db.prepare("SELECT id,text,created FROM outbox WHERE chat=? ORDER BY created,id").all(id) };
+  });
+}
 export function details(id: unknown, before?: unknown) {
   return database(false, (db) => {
     const chat = thread(db, id);
@@ -143,7 +186,8 @@ export function details(id: unknown, before?: unknown) {
       size += m.text.length + String(row.meta).length;
     }
     messages.reverse();
-    return { chat, messages, before: more ? messages[0].seq : null };
+    const queued = Number(db.prepare("SELECT count(*) AS n FROM outbox WHERE chat=?").get(chat.id)?.n);
+    return { chat, messages, before: more ? messages[0].seq : null, queued };
   });
 }
 export function getMessage(id: unknown) {
@@ -151,6 +195,26 @@ export function getMessage(id: unknown) {
     const row = db.prepare("SELECT * FROM message WHERE id=?").get(identifier(id));
     if (!row) fail("消息不存在。", 404);
     return message(row);
+  });
+}
+export function handleTool(
+  messageId: unknown,
+  position: unknown,
+  project: unknown,
+  decision: "confirmed" | "dismissed",
+) {
+  return database(true, (db) => {
+    const id = identifier(messageId), index = number(position, 100, -1);
+    const row = db.prepare(
+      "SELECT m.meta,c.project,c.archived,c.owner,m.chat FROM message m JOIN chat c ON c.id=m.chat WHERE m.id=? AND m.state='done' AND m.role='assistant'",
+    ).get(id);
+    if (!row || row.archived || row.owner || row.project !== (project ?? "")) stale();
+    const meta = JSON.parse(String(row.meta));
+    const handled = meta.handled || [];
+    if (!meta.tools?.[index] || handled.some((s: { index: number }) => s.index === index)) stale();
+    meta.handled = [...handled, { index, decision, at: Date.now() }];
+    db.prepare("UPDATE message SET meta=?,updated=? WHERE id=?").run(JSON.stringify(meta), Date.now(), id);
+    return { ok: true };
   });
 }
 export function readImages(id: unknown) {
@@ -300,12 +364,16 @@ export function beginTurn(
     images: ImagePart[];
     meta: Fields;
     targets: Target[];
+    queued?: string;
   },
 ) {
   return database(true, (db) => {
     const chat = p.thread ? checked(db, p.thread, p.revision) : null;
     if (chat && (chat.archived || chat.project !== p.project)) stale();
     const id = chat?.id || newChat(db, p.title, p.project, p.settings);
+    if (
+      p.queued && !db.prepare("DELETE FROM outbox WHERE id=? AND chat=? AND text=?").run(p.queued, id, p.text).changes
+    ) stale();
     const owner = uid(), start = Date.now();
     db.prepare(
       `UPDATE chat SET owner=?,heartbeat=?,cancelled=0,revision=revision+1,updated=?,unread=0,settings=?,draft=CASE WHEN draft=? THEN '' ELSE draft END WHERE id=?`,

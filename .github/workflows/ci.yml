@@ -53,6 +53,13 @@ jobs:
           npm run build
           npm run verify
           git diff --exit-code --stat -- ../server/panel-assets
+      - name: Verify chat, projects, embedded UI, paired mobile views and accessibility
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --prefix test/browser --no-audit --no-fund --ignore-scripts
+          export NODE_PATH="$PWD/test/browser/node_modules" WO_A11Y=1
+          deno task test:assistant-ui
+          deno task test:inbox-ui
       - name: Offline integration tests on the shipped Wasm
         run: |
           deno task test

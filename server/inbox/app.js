@@ -1130,6 +1130,7 @@ async function terminals(){
     $('body').replaceChildren(empty('连接本机 herdr-core','先在终端运行 hc server start，再点「重新连接」。如地址不同，可在启动面板前设置 DS_WORKERS_HERDR_SOCKET。',[btn('复制启动命令',()=>copy('hc server start'),'copy'),btn('重新连接',terminals,'refresh')],'terminal'));
     return;
   }
+  state.devices=data.terminals;
   const rows=el('div','entries');
   const filter=textbox('','搜索终端名、状态或程序',100);filter.type='search';filter.setAttribute('aria-label','筛选本机终端');
   const controls=el('div','row');
@@ -1140,7 +1141,7 @@ async function terminals(){
   for(const t of data.terminals){
     const b=btn('',()=>screen(t),'terminal');
     const reason=({permission:'等待授权',question:'等待回答',auth:'等待登录'})[t.reason]||t.reason;
-    b.append(el('div',null,node('strong',t.name),node('small',[t.id,t.agent,reason,t.progress!=null?t.progress+'%':'',time(t.at)].filter(Boolean).join(' · '))),
+    b.append(el('div',null,node('strong',t.name),node('small',[t.id,t.agent,t.parent?'来自 '+t.parent:'',t.children?.length?t.children.length+' 个子终端':'',reason,t.progress!=null?t.progress+'%':'',time(t.at)].filter(Boolean).join(' · '))),
       badge(statusNames[t.state]||t.state,t.attention?'attention':t.state==='finished'?'done':'active'));
     rows.append(b);
   }
@@ -1148,7 +1149,9 @@ async function terminals(){
   if(data.total>data.terminals.length)box.append(note('仅显示最近的 200 个终端。'));
   $('body').replaceChildren(box);
 }
+function _openRelatedTerminal(t){return screen(t);}
 function screen(t){
+  if(state.view!=='hc'){stashDraft();visible('hc');state.detail=null;state.ref=null;}
   const version=++state.version;
   state.device=t;
   title(t.name,'herdr · '+t.id+' · '+(statusNames[t.state]||t.state));

@@ -79,7 +79,17 @@ async function _webView() {
         node('small', Math.min(page.height, page.top + 780) + ' / ' + page.height + ' px'),
         btn('下一屏', () => navigate({ mode: 'scroll', delta: 630 }), 'down'),
       );
-      pane.append(image, step);
+      const frame = el('div', 'web-frame', image);
+      page.links.forEach((link, index) => {
+        if (!link.rect) return;
+        const hit = btn('', () => navigate({ mode: 'link', index }), null, 'web-hit');
+        hit.setAttribute('aria-label', '打开链接 ' + link.title);
+        hit.title = link.title + ' · ' + link.url;
+        const [left, top, width, height] = link.rect;
+        Object.assign(hit.style, { left: left + '%', top: top + '%', width: width + '%', height: height + '%' });
+        frame.append(hit);
+      });
+      pane.append(frame, step);
     } else if (pageReader.mode === 'text') {
       pane.append(node('div', page.text || '此页面没有可读取的正文。', 'web-text'));
     } else {

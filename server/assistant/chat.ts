@@ -39,6 +39,7 @@ interface Recipient {
   route: Route;
 }
 interface Plan {
+  queued?: string;
   thread?: string;
   revision?: number;
   title: string;
@@ -112,6 +113,7 @@ function selectMembers(p: Fields, text: string, refs: Resource[]) {
 const inputFields = [
   "id",
   "revision",
+  "queued",
   "project",
   "title",
   "text",
@@ -131,6 +133,8 @@ const inputFields = [
   "useKnowledge",
   "useProjectMemory",
   "recall",
+  "autoTools",
+  "autoSkills",
   "attachments",
   "images",
 ];
@@ -154,6 +158,16 @@ export function previewConversation(input: unknown, client: string) {
   const members = selectMembers(p, text, refs);
   const skillIds = strings(p.skills, 5), memoryIds = strings(p.memories, 8), tools = strings(p.tools, 16);
   const skills = skillIds.map((id) => enabled(item("skill", id)));
+  const autoSkills = flag(p.autoSkills), autoTools = flag(p.autoTools);
+  if (autoSkills && skills.length < 5) {
+    const words = text.toLowerCase();
+    const matches = library("skill").filter((s) =>
+      s.data.enabled && !skillIds.includes(s.id) &&
+      (words.includes("$" + s.data.title.toLowerCase()) ||
+        s.data.tags.some((t) => t.length > 1 && !["内置", "本机"].includes(t) && words.includes(t.toLowerCase())))
+    );
+    skills.push(...matches.slice(0, Math.min(2, 5 - skills.length)));
+  }
   const memories = memoryIds.map((id) => enabled(item("memory", id)));
   const recall = flag(p.recall);
   if (recall && memories.length < 8) {
@@ -194,7 +208,20 @@ export function previewConversation(input: unknown, client: string) {
   const lines = chat && keep ? history(chat.id, keep) : [];
   if (lines.at(-1)?.role === "user") lines.push({ role: "assistant", text: "（上一轮未完成）" });
   lines.push({ role: "user", text: body, images });
-  const selectedTools = specs(tools, selectedProject);
+  const hints: string[] = [];
+  if (autoTools) {
+    if (/搜[索寻]|查找|检索|search|look up|find online/i.test(text)) hints.push("search_web");
+    if (/https:\/\//i.test(text)) hints.push("read_web");
+    if (/时间|几点|日期|今天|time|date/i.test(text)) hints.push("current_time");
+    if (/论文|文献|引文|crossref|paper|literature/i.test(text)) hints.push("literature");
+    if (/github|开源项目/i.test(text)) hints.push("repositories");
+    if (project && /资料|知识|文档|documents?|project files/i.test(text)) hints.push("project_search");
+    if (project?.repo && /代码|仓库|repo|source code/i.test(text)) {
+      hints.push("list_files", "read_file", "find_in_files");
+    }
+    if (/问我|让我选择|选择题|ask me|clarify|multiple.choice/i.test(text)) hints.push("ask_user");
+  }
+  const selectedTools = specs([...new Set([...tools, ...hints])].slice(0, 16), selectedProject);
   const effort = choose(p.effort ?? "auto", efforts);
   const temperature = p.temperature;
   if (
@@ -225,11 +252,14 @@ export function previewConversation(input: unknown, client: string) {
     stream: generation.stream,
     historyChars: keep,
     recall,
+    autoTools,
+    autoSkills,
     useKnowledge: flag(p.useKnowledge, true),
     useProjectMemory: flag(p.useProjectMemory, true),
   };
   const plan: Plan = {
     thread: chat?.id,
+    queued: p.queued ? identifier(p.queued) : undefined,
     revision: chat?.revision,
     project: selectedProject,
     title,
@@ -269,7 +299,7 @@ function guard(plan: Plan) {
     if (resourceTag(item(r.kind as Parameters<typeof item>[0], r.id)) !== r.stamp) stale();
   }
   for (const member of plan.members) guardRoute(member.route);
-  if (digest(specs(plan.settings.tools as string[], plan.project)) !== plan.toolTag) stale();
+  if (digest(specs(plan.generation.tools.map((t) => t.name), plan.project)) !== plan.toolTag) stale();
 }
 async function run(plan: Plan, job: Work, controller: AbortController) {
   const { signal } = controller;

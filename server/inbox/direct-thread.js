@@ -8,6 +8,22 @@ const aiStatus = {
   done: '已完成',
 };
 function aiToolCall(m, call, index) {
+  const handled = m.meta.handled?.find((v) => v.index === index);
+  if (handled) return badge(call.name + ' · ' + (handled.decision === 'confirmed' ? '已确认' : '已略过'), 'other');
+  const skip = ib('略过 ' + call.name, async () => {
+    await direct('dismissTool', { message: m.id, index, project: ai.detail.chat.project });
+    m.meta.handled = [...(m.meta.handled || []), { index, decision: 'dismissed' }];
+    aiTranscript(true);
+  }, 'close');
+  skip.disabled = !ai.home.standalone || ai.detail.chat.busy;
+  if (call.name === 'ask_user' && typeof call.args?.question === 'string' && Array.isArray(call.args.choices)) {
+    const answers = el('div', 'row');
+    for (const [i, choice] of call.args.choices.slice(0, 9).entries()) {
+      if (typeof choice !== 'string') continue;
+      answers.append(btn((i + 1) + ' · ' + choice.slice(0, 280), () => appendDraft(choice.slice(0, 280))));
+    }
+    return el('div', 'question', node('strong', call.args.question.slice(0, 800)), answers, skip);
+  }
   const open = btn(
     '查看工具请求 · ' + call.name,
     async () => {
@@ -36,7 +52,7 @@ function aiToolCall(m, call, index) {
     'tool-call',
   );
   open.disabled = ai.detail.chat.busy || !ai.home.standalone;
-  return open;
+  return el('div', 'row', open, skip);
 }
 function aiMessage(m) {
   const you = m.role === 'user';
@@ -74,7 +90,7 @@ function aiMessage(m) {
       markdown(
         m.text,
         copy,
-        (text, lang) => _previewDirect({ title: m.author + ' · ' + lang, body: text, format: lang }),
+        (text, lang) => _artifactPane({ title: m.author + ' · ' + lang, body: text, format: lang }),
       ),
     );
   } else if (['queued', 'running'].includes(m.state)) item.append(el('div', 'pulse', node('i'), node('i'), node('i')));
@@ -104,6 +120,24 @@ function aiMessage(m) {
         ),
         ib(
           '保存为个人记忆',
+          () => _resourceEditor('memory', null, { title: ai.detail.chat.title, body: m.text.slice(0, 4000) }),
+          'note',
+        ),
+      );
+    }
+    if (!you && m.state === 'done') {
+      actions.append(
+        ib(
+          '在侧边编辑回复',
+          () => _artifactPane({ title: ai.detail.chat.title, body: m.text, format: 'markdown' }),
+          'panels',
+        ),
+      );
+    }
+    if (you) {
+      actions.append(
+        ib(
+          '将我的消息记住',
           () => _resourceEditor('memory', null, { title: ai.detail.chat.title, body: m.text.slice(0, 4000) }),
           'note',
         ),
@@ -334,6 +368,10 @@ function watchAI(version) {
     try {
       const fresh = await direct('chat', { id: t.id });
       if (!aiCurrent(version) || ai.detail !== d) return;
+      if (fresh.queued !== d.queued) {
+        d.queued = fresh.queued;
+        updateQueueChip();
+      }
       const changed = fresh.chat.revision !== t.revision || fresh.chat.busy !== t.busy ||
         fresh.messages.at(-1)?.updated !== d.messages.at(-1)?.updated ||
         fresh.messages.some((m, i) => m.updated !== d.messages[d.messages.length - fresh.messages.length + i]?.updated);

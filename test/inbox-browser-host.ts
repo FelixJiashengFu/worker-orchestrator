@@ -11,6 +11,18 @@ for (
   ]
 ) Deno.env.delete(name);
 Deno.env.set("DS_WORKERS_DEPTH", "0");
+for (
+  const key of [
+    "WO_MOBILE_HOST",
+    "WO_MOBILE_PORT",
+    "WO_MOBILE_ORIGIN",
+    "WO_MOBILE_TLS_KEY",
+    "WO_MOBILE_TLS_CERT",
+    "DS_WORKERS_MCP_FILE",
+    "DS_WORKERS_SKILL_DIRS",
+    "WO_LLAMA_SERVER",
+  ]
+) Deno.env.delete(key);
 Deno.env.set("DS_WORKERS_PANEL_OPEN", "0");
 Deno.env.set(
   "DS_WORKERS_CUSTOM_ENGINES",
@@ -150,10 +162,47 @@ for (const [i, [title, text]] of samples.entries()) {
     }),
   );
 }
+const direct = Deno.args.includes("--assistant");
+const local = direct
+  ? Deno.serve({ hostname: "127.0.0.1", port: 0, onListen: () => {} }, async (req) => {
+    const path = new URL(req.url).pathname;
+    if (path === "/v1/models") return Response.json({ data: [{ id: "Review" }, { id: "Notes" }] });
+    if (req.method !== "POST" || path !== "/v1/chat/completions") return new Response(null, { status: 404 });
+    const { messages, model } = await req.json();
+    const input = JSON.stringify(messages);
+    if (input.includes("not-for-preview") || !["Review", "Notes"].includes(model)) {
+      return new Response(null, { status: 400 });
+    }
+    const source = input.includes("400 MHz") && input.includes("CDCl3");
+    const reply = source
+      ? model === "Review"
+        ? "## 样品 A 的复核清单\n\n记录中的测量频率为 **400 MHz**，使用 **CDCl3** 作为溶剂，以 TMS 为参考物。\n\n1. 核对谱图文件头的仪器频率和溶剂。\n2. 在原始谱图中检查参考峰的位置。\n3. 将化学位移记录为 ppm，耦合常数记录为 Hz。\n\n化学位移可用 $\\delta = (\\nu - \\nu_0)/\\nu_0$ 表示。还缺少峰位和积分数据，暂时不能完成结构归属。"
+        : "## 实验条件\n\n- 样品编号为 A\n- 测量频率为 400 MHz\n- 溶剂为 CDCl3\n- 参考物为 TMS\n\n请把这些条件与实测文件逐项对照。"
+      : input.includes("MathML")
+      ? "$$\\ce{2H2 + O2 -> 2H2O}$$\n\n\x60\x60\x60python\nprint('sample')\n\x60\x60\x60"
+      : input.includes("image_url")
+      ? "已收到一张照片。"
+      : "已收到这条测试消息。";
+    const packets = [{ choices: [{ delta: { content: reply } }] }, {
+      choices: [{ delta: {}, finish_reason: "stop" }],
+      usage: { prompt_tokens: 160, completion_tokens: 85 },
+    }];
+    return new Response(packets.map((v) => "data: " + JSON.stringify(v) + "\n\n").join("") + "data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  })
+  : null;
 const panel = await ensurePanel({ port: 0, open: false });
 assert(panel && !panel.existed);
 await Deno.writeTextFile(join(root, "sandbox.html"), await panelAppPage());
-console.log(panel.baseUrl + "?inbox=1&view=projects" + controlPage);
+console.log(
+  local
+    ? JSON.stringify({
+      url: panel.baseUrl + "?inbox=1&view=assistant" + controlPage,
+      base: "http://127.0.0.1:" + local.addr.port + "/v1",
+    })
+    : panel.baseUrl + "?inbox=1&view=projects" + controlPage,
+);
 let partial = "";
 for await (const chunk of Deno.stdin.readable.pipeThrough(new TextDecoderStream())) {
   partial += chunk;
@@ -172,4 +221,5 @@ for await (const chunk of Deno.stdin.readable.pipeThrough(new TextDecoderStream(
   }
 }
 await shutdownPanel();
+await local?.shutdown();
 await shutdown();

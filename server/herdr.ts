@@ -1,5 +1,7 @@
 // The operator selects the local herdr-core endpoint. UI requests never supply a path, command or RPC name.
 import { connect } from "node:net";
+import { Buffer } from "node:buffer";
+import { checkPath } from "./inbox-tree.ts";
 import { isAbsolute } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { findOnPath, HOME, join, redact } from "./util.ts";
@@ -17,7 +19,7 @@ function label(s: unknown, max: number) {
   return redact(stripVTControlCharacters(s)).replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, max);
 }
 
-function endpoint() {
+export function herdrEndpoint() {
   let socket = Deno.env.get("DS_WORKERS_HERDR_SOCKET")?.trim();
   if (socket === "auto") {
     const session = Deno.env.get("HC_SESSION")?.trim() || "default";
@@ -53,7 +55,7 @@ function endpoint() {
 
 async function request(
   path: string,
-  method: "terminal.list" | "terminal.read" | "terminal.get" | "terminal.send" | "terminal.run",
+  method: "terminal.list" | "terminal.read" | "terminal.get" | "terminal.send" | "terminal.run" | "terminal.put",
   params: Dict,
 ) {
   return await new Promise<Dict>((resolve, reject) => {
@@ -101,6 +103,13 @@ async function request(
 const localId = /^t[a-z0-9]{1,32}$/i;
 export function herdrRows(result: Dict) {
   if (!Array.isArray(result.terminals)) throw new Error("无法识别终端列表。");
+  const children = new Map<string, string[]>();
+  for (const r of result.terminals) {
+    if (typeof r?.parent !== "string" || !localId.test(r.parent) || !localId.test(r.address)) continue;
+    const group = children.get(r.parent) || [];
+    if (group.length < 30) group.push(r.address);
+    children.set(r.parent, group);
+  }
   return result.terminals.flatMap((v) => {
     const t = record(v);
     const id = t.address;
@@ -117,6 +126,15 @@ export function herdrRows(result: Dict) {
         : null,
       state,
       reason: label(status.kind, 32),
+      parent: typeof t.parent === "string" && localId.test(t.parent) ? t.parent : undefined,
+      children: children.get(id) || [],
+      steps: t.records && typeof t.records === "object"
+        ? Object.values(t.records as Dict).filter((r) => r && typeof r === "object").slice(0, 40).map((r) => ({
+          app: label((r as Dict).app, 50),
+          title: label((r as Dict).title, 100),
+          state: label((r as Dict).state, 32),
+        }))
+        : [],
       managed: typeof (t.labels as Dict | undefined)?.["wo-agent"] === "string",
       attention: live && (state === "blocked" || state === "error"),
       turn: Number(t.turn) || 0,
@@ -127,7 +145,7 @@ export function herdrRows(result: Dict) {
 }
 
 export async function herdr(action: "terminals" | "screen", terminal?: unknown) {
-  const socket = endpoint();
+  const socket = herdrEndpoint();
   if (!socket) return { connected: false, terminals: [] };
   if (action === "terminals") {
     const rows = herdrRows(await request(socket, "terminal.list", { all: true }));
@@ -147,9 +165,9 @@ export async function herdr(action: "terminals" | "screen", terminal?: unknown) 
   return {
     connected: true,
     terminal,
-    status: label((program.status as Dict|null)?.state,32),
-    reason: label((program.status as Dict|null)?.kind,32),
-    message:label((program.status as Dict|null)?.msg,600),
+    status: label((program.status as Dict | null)?.state, 32),
+    reason: label((program.status as Dict | null)?.kind, 32),
+    message: label((program.status as Dict | null)?.msg, 600),
     canReply: canReply(program),
     text: text.slice(-32000),
     truncated: text.length > 32000 || r.complete === false,
@@ -188,16 +206,33 @@ type Ticket = {
   socket: string;
   plan:
     | { action: "start"; repo: string; argv: string[]; agent: string }
+    | { action: "put"; terminal: string; stamp: string; name: string; data: string; bytes: number }
     | { action: "reply"; terminal: string; text: string; stamp: string; status: string };
 };
 const pending = new Map<string, Ticket>();
 const stamp = (t: Dict) =>
   digest([t.address, t.created_ms, t.pid, t.turn, t.status_ms, t.foreground, t.state, t.labels, t.status]);
 export async function herdrPreview(p: Dict, client: string) {
-  const socket = endpoint();
+  const socket = herdrEndpoint();
   if (!socket || Deno.env.get("DS_WORKERS_HERDR_CONTROL") !== "1") throw new InboxError("当前连接只读。", 403);
   let plan: Ticket["plan"];
-  if (p.terminal !== undefined) {
+  if (p.file !== undefined) {
+    if (
+      client !== "panel" || typeof p.terminal !== "string" || !localId.test(p.terminal) || p.text !== undefined ||
+      p.agent !== undefined || p.repo !== undefined
+    ) throw new InboxError("请选择本机受管终端。");
+    const file = record(p.file);
+    if (
+      typeof file.name !== "string" || !/^[\p{L}\p{N}_][\p{L}\p{N}_ .()-]{0,154}\.[a-z0-9]{1,10}$/iu.test(file.name) ||
+      !/\.(txt|csv|tsv|md|json|png|jpg|jpeg|webp|pdf|docx|xlsx|pptx)$/i.test(file.name) ||
+      typeof file.data !== "string" || !file.data || file.data.length > 8388608
+    ) throw new InboxError("请检查文件类型、名称和大小。");
+    const name = checkPath(file.name, false), raw = Buffer.from(file.data, "base64");
+    if (raw.toString("base64") !== file.data) throw new InboxError("无法读取附件。");
+    const t = await request(socket, "terminal.get", { terminal: p.terminal });
+    if (!canReply(t)) throw new InboxError("仅可向已就绪的受管助手传输文件。", 409);
+    plan = { action: "put", terminal: p.terminal, stamp: stamp(t), name, bytes: raw.length, data: file.data };
+  } else if (p.terminal !== undefined) {
     if (
       typeof p.terminal !== "string" || !localId.test(p.terminal) || typeof p.text !== "string" || !p.text.trim() ||
       p.text.length > 2000 || /\p{Cc}|\p{Cf}/u.test(p.text) || /^[!/$]/.test(p.text.trim()) ||
@@ -216,13 +251,19 @@ export async function herdrPreview(p: Dict, client: string) {
   if (pending.size >= 32) throw new InboxError("预览过多，请稍后再试。", 429);
   const token = crypto.randomUUID(), until = Date.now() + 60000;
   pending.set(token, { client, socket, plan, until });
+  if (plan.action === "put") {
+    const { data: _, ...safe } = plan;
+    return { preview: { ...safe, until, token } };
+  }
   return { preview: { ...structuredClone(plan), until, token } };
 }
 
 export async function herdrConfirm(token: unknown, client: string) {
   const ticket = typeof token === "string" ? pending.get(token) : undefined;
   const old = () => new InboxError("目标已变化或确认已过期，请先刷新。", 409);
-  if (!ticket || ticket.client !== client || ticket.until <= Date.now() || ticket.socket !== endpoint()) throw old();
+  if (!ticket || ticket.client !== client || ticket.until <= Date.now() || ticket.socket !== herdrEndpoint()) {
+    throw old();
+  }
   pending.delete(token as string);
   const { socket, plan } = ticket;
   if (plan.action === "start") {
@@ -245,6 +286,15 @@ export async function herdrConfirm(token: unknown, client: string) {
   }
   const t = await request(socket, "terminal.get", { terminal: plan.terminal });
   if (!canReply(t) || stamp(t) !== plan.stamp || ticket.until <= Date.now()) throw old();
+  if (plan.action === "put") {
+    const delivered = await request(socket, "terminal.put", {
+      terminal: plan.terminal,
+      name: plan.name,
+      data: plan.data,
+    });
+    if (delivered.bytes !== plan.bytes || typeof delivered.path !== "string") throw old();
+    return { terminal: plan.terminal, path: label(delivered.path, 2000), message: "已传输文件，尚未向助手发送消息。" };
+  }
   await request(socket, "terminal.send", {
     terminal: plan.terminal,
     text: plan.text,

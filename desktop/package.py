@@ -37,6 +37,40 @@ ASSETS = (
 APP = "Worker Orchestrator"
 
 
+def bundle_reader(dest, cache):
+    info = json.loads((ROOT / "test/browser/package-lock.json").read_text())["packages"][
+        "node_modules/playwright-core"
+    ]
+    archive = cache / ("playwright-core-" + info["version"] + ".tgz")
+    if not archive.exists():
+        if not info["resolved"].startswith("https://registry.npmjs.org/playwright-core/-/"):
+            raise ValueError("Unexpected driver source")
+        subprocess.run(
+            ["curl", "--proto", "=https", "-fsSL", "--retry", "3", "-o", archive, info["resolved"]],
+            check=True,
+        )
+    with archive.open("rb") as f:
+        integrity = "sha512-" + base64.b64encode(hashlib.file_digest(f, "sha512").digest()).decode()
+    if integrity != info["integrity"]:
+        raise ValueError("Playwright package checksum mismatch")
+    driver = dest / "desktop/reader"
+    with tarfile.open(archive) as pkg:
+        for member in pkg.getmembers():
+            if not member.isfile():
+                continue
+            path = Path(member.name).relative_to("package")
+            if path.is_absolute() or ".." in path.parts or "\\" in member.name:
+                raise ValueError("Invalid driver path")
+            if path.suffix in [".exe", ".dll", ".ps1", ".bat", ".cmd", ".sh"]:
+                continue
+            output = driver / path
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with pkg.extractfile(member) as src, output.open("wb") as out:
+                shutil.copyfileobj(src, out)
+    if not (driver / "LICENSE").is_file() or not (driver / "index.mjs").is_file():
+        raise ValueError("Incomplete driver package")
+
+
 def copy_workspace(dest):
     for name in ASSETS:
         src = ROOT / name
@@ -87,6 +121,7 @@ def mac_bundle(staging, platform, cache):
     dest = staging / (APP + ".app") / "Contents"
     res = dest / "Resources"
     copy_workspace(res / "workspace")
+    bundle_reader(res / "workspace", cache)
     runtime = dest / "Helpers/deno"
     get_runtime(platform, cache, runtime)
     bundle_inference(platform, cache, runtime.parent / "inference")
@@ -107,6 +142,20 @@ def mac_bundle(staging, platform, cache):
         ],
         check=True,
     )
+    documents = runtime.parent / "OrchestratorDocuments"
+    subprocess.run(
+        [
+            *swift,
+            "-O",
+            "-target",
+            cpu + "-apple-macosx13.0",
+            str(source / "Document.swift"),
+            "-o",
+            str(documents),
+        ],
+        check=True,
+    )
+    subprocess.run(["codesign", "--force", "--sign", "-", str(documents)], check=True)
     icon = cache / "Orchestrator.iconset"
     icon.mkdir(exist_ok=True)
     renderer = cache / "draw-icon"
@@ -140,6 +189,7 @@ def mac_bundle(staging, platform, cache):
 def portable(staging, platform, cache):
     root = staging / "Worker-Orchestrator"
     copy_workspace(root)
+    bundle_reader(root, cache)
     windows = platform.startswith("win32-")
     get_runtime(platform, cache, root / ("runtime/deno.exe" if windows else "runtime/deno"))
     bundle_inference(platform, cache, root / "runtime/inference")

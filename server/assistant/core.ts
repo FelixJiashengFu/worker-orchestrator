@@ -1,5 +1,7 @@
+import { backup, clearBackup } from "./backup.ts";
 import { search, searchEngines } from "./search.ts";
 import { workerDepth } from "../engines.ts";
+import { preferences, pulse, savePreferences } from "./settings.ts";
 import { localAction, localStatus, stopLocal } from "./local.ts";
 import { clearImports, transfer } from "./transfers.ts";
 import { closePairing, pairing } from "./pairing.ts";
@@ -7,11 +9,17 @@ import { browse, closeReaders } from "./browser.ts";
 import { choose, fail, fields } from "./common.ts";
 import { listProviders, lockKeys, presets, providerAction } from "./providers.ts";
 import { libraryAction, overview } from "./library.ts";
-import { details, editThread, listThreads, usage } from "./threads.ts";
+import { details, editThread, handleTool, listThreads, queuedDrafts, usage } from "./threads.ts";
 import { previewConversation, reconcile, sendConversation, stopConversation, stopConversations } from "./chat.ts";
 import { clearTools, connectorList, discover, previewTool, runTool } from "./tools.ts";
 
 const actions = {
+  exportArchive: ["project", "archived", "offset"],
+  restorePreview: ["copy"],
+  restoreConfirm: ["token"],
+  savePreferences: ["id", "revision", "data"],
+  pulse: [],
+  dismissTool: ["message", "index", "project"],
   local: ["mode", "id", "sha256"],
   importPreview: ["title", "content"],
   importConfirm: ["token"],
@@ -44,6 +52,7 @@ const actions = {
   fork: ["id", "message", "revision", "exclude"],
   starMessage: ["id", "message", "saved"],
   draft: ["id", "text", "expected"],
+  queued: ["id", "text", "remove"],
   read: ["id"],
   preview: ["data"],
   send: ["token"],
@@ -59,11 +68,24 @@ export async function assistant(input: unknown, client: string): Promise<unknown
   if (
     client === "embedded" &&
     (action.startsWith("provider") && action !== "providers" ||
-      ["discover", "toolConfirm", "toolPreview"].includes(action))
+      ["discover", "toolConfirm", "toolPreview", "savePreferences", "dismissTool"].includes(action))
   ) {
     fail("请在独立窗口中管理模型密钥和工具授权。", 403);
   }
   switch (action) {
+    case "exportArchive":
+    case "restorePreview":
+    case "restoreConfirm":
+      return backup(action, p, client);
+    case "queued":
+      return queuedDrafts(p);
+    case "pulse":
+      reconcile();
+      return pulse();
+    case "savePreferences":
+      return savePreferences(p);
+    case "dismissTool":
+      return handleTool(p.message, p.index, p.project, "dismissed");
     case "local":
       return await localAction(p, client);
     case "transcript":
@@ -81,6 +103,7 @@ export async function assistant(input: unknown, client: string): Promise<unknown
     case "home":
       reconcile();
       return {
+        preferences: preferences(),
         providers: listProviders(),
         ...overview(),
         searchEngines: searchEngines(),
@@ -136,6 +159,7 @@ export async function assistant(input: unknown, client: string): Promise<unknown
 }
 export async function stopAssistant() {
   clearImports();
+  clearBackup();
   await closePairing();
   await closeReaders();
   await stopConversations();

@@ -283,9 +283,15 @@ Deno.test("rooms address only named roles; one-shot tool approval; stop and arch
     const offered = fields(
       (await ask("toolPreview", { name: "current_time", args: {}, message: msg.id, index: 0 })).preview,
     );
+    const duplicate = fields(
+      (await ask("toolPreview", { name: "current_time", args: {}, message: msg.id, index: 0 })).preview,
+    );
+    assert.equal(rows((await ask("pulse")).chats).find((c) => c.id === msg.chat)?.pending, 1);
     await assert.rejects(assistant({ action: "toolConfirm", token: offered.token }, "embedded"));
     assert((await ask("toolConfirm", { token: offered.token })).text);
     await assert.rejects(ask("toolConfirm", { token: offered.token }));
+    await assert.rejects(ask("toolConfirm", { token: duplicate.token }));
+    assert.equal(rows((await ask("pulse")).chats).find((c) => c.id === msg.chat)?.pending, 0);
     hang = true;
     const hold = previewConversation({ provider: p.id, text: "hold turn" }, "panel").preview;
     const id = sendConversation(hold.token, "panel").id;

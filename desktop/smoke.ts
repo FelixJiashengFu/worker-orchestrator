@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import { basename, dirname, resolve } from "node:path";
 
 const home = Deno.env.get("DS_WORKERS_HOME")!;
@@ -8,6 +9,8 @@ assert(basename(dirname(home)).startsWith("wo-verify-"));
 const workspace = pathToFileURL(resolve("server")).href + "/";
 const { STATE_HOME } = await import(workspace + "util.ts");
 assert.equal(STATE_HOME, home);
+const driver = createRequire(import.meta.url)(resolve("desktop/reader/index.js"));
+assert.equal(typeof driver.chromium.launch, "function");
 const { ensurePanel, shutdownPanel, panelRequest } = await import(workspace + "panel.ts");
 const { assistant } = await import(workspace + "assistant/core.ts");
 const { inbox } = await import(workspace + "inbox.ts");

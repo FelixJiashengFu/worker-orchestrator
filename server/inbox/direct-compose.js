@@ -1,3 +1,74 @@
+function updateQueueChip() {
+  const existing = $('ai-queue');
+  if (!existing) return;
+  existing.dataset.count = ai.detail.queued ? String(ai.detail.queued) : '';
+  existing.title = '待发列表 · ' + (ai.detail.queued || 0);
+}
+async function openOutbox() {
+  const chat = ai.detail.chat, input = $('ai-input');
+  const { items } = await direct('queued', { id: chat.id });
+  if (chat.id !== ai.detail?.chat.id) return;
+  ai.detail.queued = items.length;
+  updateQueueChip();
+  const box = el('div', 'entries');
+  for (const draft of items) {
+    const load = () => {
+      sheet.close();
+      input.value = draft.text;
+      input.dataset.queued = draft.id;
+      input.dataset.original = draft.text;
+      input.oninput();
+      input.focus();
+    };
+    const line = btn('', () => {
+      if (!input.value.trim() || input.value === draft.text) return load();
+      modal(
+        '替换当前草稿',
+        [note('将输入框里的文字替换为这条待发消息。'), node('pre', draft.text, 'proposal')],
+        load,
+        '替换',
+      );
+    }, 'pen');
+    line.append(
+      el(
+        'div',
+        null,
+        node('strong', draft.text.slice(0, 110)),
+        node('small', day(draft.created) + ' ' + time(draft.created)),
+      ),
+    );
+    const remove = ib('从待发列表移除', async () => {
+      await direct('queued', { id: chat.id, remove: draft.id });
+      if (input.dataset.queued === draft.id) delete input.dataset.queued;
+      await openOutbox();
+    }, 'trash');
+    box.append(el('div', 'queued-row', line, remove));
+  }
+  const parts = [note('保留最多 8 条文字消息。点击一条可带回输入框，核对发送后才从列表移除。修改文字时会保留原稿。')];
+  if (items.length) parts.push(box);
+  else parts.push(note('待发列表为空。'));
+  if (input.value.trim()) parts.push(detailBox('当前草稿', input.value, true));
+  modal(
+    '待发列表 · ' + items.length,
+    parts,
+    input.value.trim()
+      ? async () => {
+        if (ai.attachments.length || ai.images.length) throw new Error('待发列表只保存文字，请先处理附件。');
+        const text = input.value;
+        const result = await direct('queued', { id: chat.id, text });
+        ai.detail.queued = result.items.length;
+        updateQueueChip();
+        if (chat.draft?.trim() === text.trim()) chat.draft = '';
+        if (input.value === text) {
+          input.value = '';
+          input.oninput();
+        }
+        toast('已加入待发列表。点击时钟选择草稿。');
+      }
+      : null,
+    '将草稿加入待发列表',
+  );
+}
 function aiTargets() {
   return ai.home.providers.filter((p) => p.enabled).flatMap((p) =>
     p.models.map((model) => ({ provider: p.id, model, label: p.name + ' · ' + model, locked: p.locked }))
@@ -76,7 +147,10 @@ function aiFiles() {
       ));
     }
   }
-  if ($('ai-route')) $('ai-route').replaceChildren(node('span', selectedRoute()), icon('down'));
+  if ($('ai-route')) {
+    $('ai-route').replaceChildren(node('span', selectedRoute()), icon('down'));
+    $('ai-route').setAttribute('aria-label', selectedRoute() + '，选择对话模型');
+  }
 }
 function aiImage(item) {
   const img = node('img');
@@ -98,12 +172,17 @@ function _composeAI(host, value) {
   input.id = 'desk-ai-input';
   input.setAttribute('aria-label', '给助手的消息');
   input.oninput = () => {
+    if (input.dataset.queued && input.value.trim() !== input.dataset.original) {
+      delete input.dataset.queued;
+      delete input.dataset.original;
+    }
     rememberAiDraft();
     aiResize();
   };
   input.onkeydown = (e) => {
     if (e.isComposing || e.key !== 'Enter' || e.shiftKey || e.altKey) return;
-    if (mobile.matches && !e.ctrlKey && !e.metaKey) return;
+    const enter = ai.defaults?.enter || 'desktop';
+    if ((enter === 'modifier' || enter === 'desktop' && mobile.matches) && !e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     if (!ai.detail?.chat.busy) $('ai-send').click();
   };
@@ -114,6 +193,9 @@ function _composeAI(host, value) {
     ib('选择技能和工具', () => aiContextPicker('skills'), 'settings'),
   );
   if (ai.detail) {
+    const queue = ib('助手待发列表', openOutbox, 'clock');
+    queue.id = 'desk-ai-queue';
+    start.append(queue);
     start.append(ib('保存对话草稿', async () => {
       const chat = ai.detail.chat, text = input.value;
       const saved = await direct('draft', { id: chat.id, text, expected: chat.draft || '' });
@@ -142,6 +224,7 @@ function _composeAI(host, value) {
   wrap.append(tags, input, el('div', 'direct-bar', start, end));
   const hint = node('small', '发送前可检查模型、上下文和附件', 'private-label');
   host.append(wrap, hint);
+  if (ai.detail) updateQueueChip();
   wrap.ondragover = (e) => {
     e.preventDefault();
     wrap.dataset.drag = 'yes';
@@ -295,7 +378,9 @@ function _chatOptions() {
     field('历史上下文', history, '只带入之前的文字，不会再次发送原图或附件。'),
     stream.label,
   ];
-  parts.push(recall.label);
+  const tools = boolField('根据问题推荐只读工具，每次调用仍需确认', p.autoTools);
+  const skills = boolField('用 $技能名 或标签匹配技能', p.autoSkills);
+  parts.push(recall.label, tools.label, skills.label);
   if (ai.project) parts.push(knowledge.label, memory.label);
   parts.push(note('推理强度由供应商实现。若当前模型不支持，请恢复默认。'));
   modal('对话设置', parts, () => {
@@ -310,6 +395,8 @@ function _chatOptions() {
       useKnowledge: knowledge.input.checked,
     });
     p.recall = recall.input.checked;
+    p.autoTools = tools.input.checked;
+    p.autoSkills = skills.input.checked;
     aiFiles();
   }, '用于后续消息');
 }
@@ -449,6 +536,7 @@ async function previewAI() {
     ...ai.prefs,
     text: input.value,
     id: chat?.id,
+    queued: input.dataset.queued,
     revision: chat?.revision,
     project: ai.project?.id || chat?.project || '',
     images: ai.images,
