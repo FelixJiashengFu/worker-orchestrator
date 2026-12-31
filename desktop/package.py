@@ -171,7 +171,7 @@ def mac_bundle(staging, platform, cache):
         "CFBundleIconFile": "AppIcon",
         "CFBundleVersion": VERSION.split("-")[0],
         "CFBundleShortVersionString": VERSION.split("-")[0],
-        "LSMinimumSystemVersion": "13.0",
+        "LSMinimumSystemVersion": "13.3" if cpu == "arm64" else "13.0",
         "NSHighResolutionCapable": True,
         "NSPrincipalClass": "NSApplication",
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},

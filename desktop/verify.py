@@ -89,6 +89,11 @@ def validate(path, launch):
                     "LD_LIBRARY_PATH": str(engine.parent),
                 }
             )
+            if mac:
+                env["WO_VERIFY_HOME"] = str(root)
+                subprocess.run(
+                    [content / "MacOS/Orchestrator", "--verify-ui"], check=True, env=env, timeout=65
+                )
             version = subprocess.check_output([deno, "--version"], text=True, env=env)
             assert "deno " + RUNTIME in version
             subprocess.run([engine, "--version"], check=True, env=env, timeout=30)

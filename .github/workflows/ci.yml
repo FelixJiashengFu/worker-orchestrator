@@ -44,6 +44,14 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then platform=win32-x64; else platform=linux-x64-glibc; fi
           python -B desktop/package.py --cache "$RUNNER_TEMP/runtimes" --output dist "$platform"
           python -B desktop/verify.py --launch dist/*.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: desktop-${{ matrix.os }}
+          path: dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
       - name: Verify bundled panel and rebuild from locked frontend sources
         working-directory: panel-ui
         run: |
