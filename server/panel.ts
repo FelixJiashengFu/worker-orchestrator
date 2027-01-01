@@ -445,7 +445,7 @@ ${app ? app.head : `<link rel="icon" href="/studio/icon.svg">
 <div class="hrow">
 <div class="brand"><span aria-hidden="true">${PANEL_LOGO}</span><div><h1>调度与工人</h1><div class="sub">DeepSeek Harness · <span id="connection-mode">本地会话</span></div></div></div>
 <div class="tools">
-<a class="star-project" href="https://github.com/FelixJiashengFu/worker-orchestrator" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上给 Worker Orchestrator 点星"><span aria-hidden="true">★</span> GitHub 点星</a>
+<a class="star-project" href="https://github.com/FelixJiashengFu/worker-orchestrator" target="_blank" rel="noopener noreferrer" title="在 GitHub 上给 Worker Orchestrator 点星"><span aria-hidden="true">★</span> GitHub 点星</a>
 <a id="studio-link" href="/studio"${app ? " hidden" : ""} title="在这里可以预览计划和分析数据。要启动研究，请对助手说「打开研究工作台」。">研究工作台</a>
 <button type="button" id="notify" aria-pressed="false" hidden>完成时提醒我</button>
 <button type="button" id="pop-out" hidden>弹出独立窗口</button>
