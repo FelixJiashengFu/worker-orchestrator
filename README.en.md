@@ -8,6 +8,8 @@
 
 <p><a href="README.md">简体中文</a> · <a href="#downloads"><strong>Download v0.20.0</strong></a> · <a href="#quick-start">Quick start</a> · <a href="#phone-pairing">Mobile</a> · <a href="#coding-agents">Agents</a></p>
 
+<p align="center"><a href="https://github.com/FelixJiashengFu/worker-orchestrator#start-of-content" title="Open the repository and select Star at the top right"><img src=".github/star.svg" width="192" height="36" alt="Star on GitHub · worker-orchestrator"></a></p>
+
 <p><a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main" alt="Core tests"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml/badge.svg?branch=main" alt="Desktop builds"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml/badge.svg?branch=main" alt="Mobile builds"></a></p>
 
 </div>

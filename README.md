@@ -8,6 +8,8 @@
 
 <p><a href="README.en.md">English</a> · <a href="#下载"><strong>下载 v0.20.0</strong></a> · <a href="#快速开始">快速开始</a> · <a href="#手机配对">手机配对</a> · <a href="#编程助手">编程助手</a></p>
 
+<p align="center"><a href="https://github.com/FelixJiashengFu/worker-orchestrator#start-of-content" title="打开仓库后，点击右上角的 Star"><img src=".github/star-zh.svg" width="182" height="36" alt="在 GitHub 点星 · worker-orchestrator"></a></p>
+
 <p><a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main" alt="主分支测试"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/desktop.yml/badge.svg?branch=main" alt="桌面构建"></a> <a href="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml"><img src="https://github.com/FelixJiashengFu/worker-orchestrator/actions/workflows/mobile.yml/badge.svg?branch=main" alt="移动端构建"></a></p>
 
 </div>

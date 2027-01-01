@@ -120,6 +120,20 @@ h1 {
   font-weight: 600;
 }
 
+.tools .star-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  background: var(--blue-bg);
+  text-decoration: none;
+}
+.tools .star-project:is(:hover, :focus-visible) {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
 .tools button {
   min-height: 32px;
   font-size: 13px;
